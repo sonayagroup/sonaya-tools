@@ -3815,6 +3815,8 @@ const GM_MONTH_ITEMS=[{k:"inventory",label:"Next month’s inventory submitted o
 const GM_W={qc:20,reach:20,pri:20,train:15,rhythm:15,sched:10};
 const GM_DAY_START="2026-10-30"; // Daily Five checkboxes started; earlier days show grey, not missed
 const GM_START="2026-10-30";
+// Days every salon is closed: not scored on the checklist (Daily Five skipped; a weekly item due that day is excused if not done).
+const GC_CLOSED=new Set(["2026-11-26","2026-12-25","2027-11-25","2027-12-25"]);
 const GM_LAUNCH="2026-10-30"; // first 30 days after launch: "never"/overdue-before-launch show grey/amber, not red
 function gmGrace(today){return (today||gmToday())<gmAdd(GM_LAUNCH,30);} // first week (ending Fri) the Weekly Rhythm existed; earlier weeks are not scored
 
@@ -3947,7 +3949,7 @@ function gmScore(sid,today){today=today||gmToday();const R=gmRoster(sid,today);i
   c.train=td?tn/td:null;
   // weekly rhythm: last 4 completed weeks
   const curWe=gmWeekEnd(today);let rp=0,rd=0;
-  for(let i=1;i<=4;i++){const we=gmAdd(curWe,-7*i);if(we<GM_START)continue;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,we))return;rd++;rp+=gmItemPts(sid,we,it);});}
+  for(let i=1;i<=4;i++){const we=gmAdd(curWe,-7*i);if(we<GM_START)continue;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,we)||gmItemExc(sid,we,it))return;rd++;rp+=gmItemPts(sid,we,it);});}
   c.rhythm=rd?rp/rd:null;
   // schedules: share of the last 4 completed weeks (since launch) where "Are schedules up to date and entered?" was checked; late counts half
   {let sp=0,sd=0;const it=GM_WEEK_ITEMS.find(x=>x.k==="sched_through");for(let i=1;i<=4;i++){const we=gmAdd(curWe,-7*i);if(we<GM_START)continue;sd++;sp+=gmItemPts(sid,we,it);}c.sched=sd?sp/sd:null;}
@@ -3958,6 +3960,7 @@ function gmTask(sid,ptype,pdate,k){return GM.tasks.find(t=>String(t.salon_id)===
 function gmDue(it,we){return (it.oldDue&&we<it.oldDue.before)?it.oldDue.due:it.due;}
 function gmItemOn(it,we){return !it.since||we>=it.since;}
 function gmItemDone(t,it){return !!t&&(it.type==="date"?!!t.value:!!t.completed);}
+function gmItemExc(sid,we,it){return GC_CLOSED.has(gmAdd(we,gmDue(it,we)))&&!gmItemDone(gmTask(sid,"week",we,it.k),it);} // due on a closed day and not done: not scored
 function gmItemPts(sid,we,it){const t=gmTask(sid,"week",we,it.k);if(!gmItemDone(t,it))return 0;const dd=gmLocalDate(t.completed_at);return (dd&&dd>gmAdd(we,gmDue(it,we)))?0.5:1;}
 function gmSchedThrough(sid){const t=GM.tasks.filter(x=>String(x.salon_id)===String(sid)&&x.item_key==="sched_through"&&x.value).sort((a,b)=>(b.period_date+(b.completed_at||"")).localeCompare(a.period_date+(a.completed_at||"")))[0];return t?t.value:null;}
 function gmScoreCol(s){return s==null?"#9aa5a2":s>=80?GREEN:s>=60?AMBER:RED;}
@@ -4175,7 +4178,7 @@ function gmDaily(){const host=$("#gmDaily");if(!host)return;const sid=current,to
     h+='<label class="gm-ditem"><input type="checkbox" data-act="dtask" data-day="'+day+'" data-k="'+it.k+'"'+(ok?" checked":"")+'><span class="n">'+(i+1)+'</span><span class="tx"><span class="lb">'+esc(it.label)+'</span>'+((it.hint||extra)?'<span class="gm-why">'+esc(it.hint||"")+extra+'</span>':'')+'</span><span class="st">'+(ok?esc(t.completed_by||"")+(t.completed_at?" · "+new Date(t.completed_at).toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}):""):"")+'</span></label>';});
   // last 7 days strip
   h+='<div class="gm-dstrip"><span class="gm-why" style="margin:0">Last 7 days:</span>'+days.slice().reverse().map(d=>{let n=0;GM_DAY_ITEMS.forEach(it=>{const t=gmTask(sid,"day",d,it.k);if(t&&t.completed)n++;});
-    const cls=n===GM_DAY_ITEMS.length?"gm-g":n>0?"gm-a":(d===today||d<GM_DAY_START?"gm-n":"gm-r");return '<span class="gm-chip '+cls+'" title="'+fmtDate(d)+'">'+gmD(d).toLocaleDateString("en-US",{weekday:"short"})+' '+n+'/'+GM_DAY_ITEMS.length+'</span>';}).join(" ")+'</div>';
+    const cls=n===GM_DAY_ITEMS.length?"gm-g":n>0?"gm-a":(d===today||d<GM_DAY_START||GC_CLOSED.has(d)?"gm-n":"gm-r");return '<span class="gm-chip '+cls+'" title="'+fmtDate(d)+(GC_CLOSED.has(d)?' · closed, not scored':'')+'">'+gmD(d).toLocaleDateString("en-US",{weekday:"short"})+' '+n+'/'+GM_DAY_ITEMS.length+'</span>';}).join(" ")+'</div>';
   h+='<div class="gm-actions" style="justify-content:space-between;margin-top:8px"><span class="legend-note" style="margin:0">Delivering GREAT: <b>G</b>reet and introduce · <b>R</b>eview Clip Notes and connect through consultation · <b>E</b>ngage to create the cut · <b>A</b>sk questions to confirm satisfaction · <b>T</b>hank and invite back</span><span><span class="gm-err" id="gmDErr"></span> <span class="gm-why" style="display:inline">Checking as <b>'+esc(gmWho().n||"(set your name)")+'</b></span> <button class="gm-link" data-act="who"'+(gmAcct()?' hidden':'')+'>Change</button></span></div>';
   host.innerHTML=h;$("#gmDDay").onchange=function(){gmDailyDay=this.value;gmDaily();};}
 
@@ -4188,7 +4191,7 @@ function gmRhythm(host){const sid=current,today=gmToday();const curWe=gmWeekEnd(
   h+='<div class="sec-title">Weekly Rhythm</div>';
   const we=gmRhythmWeek;
   GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,we))return;const t=gmTask(sid,"week",we,it.k);const done=gmItemDone(t,it);const dueD=gmAdd(we,gmDue(it,we));const dd=t&&t.completed_at?gmLocalDate(t.completed_at):null;const late=done&&dd&&dd>dueD;
-    let st=done?(late?'<span class="gm-chip gm-a">Late</span> ':'<span class="gm-chip gm-g">Done</span> ')+esc(t.completed_by||"")+(t.completed_at?' · '+new Date(t.completed_at).toLocaleString([], {month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):""):(today>dueD?'<span class="gm-chip gm-r">Not done</span>':'<span class="gm-chip gm-n">Due '+gmShort(dueD)+'</span>');
+    let st=done?(late?'<span class="gm-chip gm-a">Late</span> ':'<span class="gm-chip gm-g">Done</span> ')+esc(t.completed_by||"")+(t.completed_at?' · '+new Date(t.completed_at).toLocaleString([], {month:"numeric",day:"numeric",hour:"numeric",minute:"2-digit"}):""):(GC_CLOSED.has(dueD)?'<span class="gm-chip gm-n">Closed '+gmShort(dueD)+' · not scored</span>':today>dueD?'<span class="gm-chip gm-r">Not done</span>':'<span class="gm-chip gm-n">Due '+gmShort(dueD)+'</span>');
     if(it.type==="date"){const v=t&&t.value?t.value:"";const ahead=v?gmDiff(today,v):null;
       h+='<div class="gm-item"><span style="font-size:18px">📅</span><div><div class="dy">'+esc(it.days)+'</div><div class="lb">'+esc(it.label)+'</div><div class="gm-why">'+esc(it.hint)+(v?' · <b style="color:'+(ahead>=28?GREEN:ahead>=14?AMBER:RED)+'">'+Math.max(0,Math.floor(ahead/7))+' weeks ahead</b>':'')+'</div></div>'
         +'<div class="st"><input type="date" data-act="sched" data-week="'+we+'" value="'+esc(v)+'"><div style="margin-top:4px">'+st+'</div></div></div>';}
@@ -4204,7 +4207,7 @@ function gmRhythm(host){const sid=current,today=gmToday();const curWe=gmWeekEnd(
     if(it.type==="date"&&t&&t.value)return '<td><span style="color:'+(p===1?GREEN:AMBER)+';font-weight:700">'+gmShort(t.value)+'</span></td>';
     if(w<GM_START||!gmItemOn(it,w))return '<td><span style="color:var(--muted)">—</span></td>';
     return '<td>'+(p===1?'<span style="color:'+GREEN+';font-weight:800">✓</span>':p===0.5?'<span style="color:'+AMBER+';font-weight:800">½</span>':(w===curWe?'<span style="color:var(--muted)">·</span>':'<span style="color:'+RED+';font-weight:800">✗</span>'))+'</td>';}).join("")+'</tr>';});
-  h+='<tr><td><b>Completion</b></td>'+wks.map(w=>{if(w<GM_START)return '<td><span style="color:var(--muted)">—</span></td>';let p=0,n=0;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,w))return;n++;p+=gmItemPts(sid,w,it);});const pct=n?Math.round(p/n*100):0;return '<td><b style="color:'+(pct>=85?GREEN:pct>=60?AMBER:RED)+'">'+pct+'%</b></td>';}).join("")+'</tr>';
+  h+='<tr><td><b>Completion</b></td>'+wks.map(w=>{if(w<GM_START)return '<td><span style="color:var(--muted)">—</span></td>';let p=0,n=0;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,w)||gmItemExc(sid,w,it))return;n++;p+=gmItemPts(sid,w,it);});const pct=n?Math.round(p/n*100):0;return '<td><b style="color:'+(pct>=85?GREEN:pct>=60?AMBER:RED)+'">'+pct+'%</b></td>';}).join("")+'</tr>';
   h+='</tbody></table></div></div>';
   host.innerHTML=h;$("#gmRWeek").onchange=function(){gmRhythmWeek=this.value;renderManager();};}
 function gmEnsureWho(){const w=gmWho();if(w.n)return Promise.resolve(w);return new Promise(res=>{gmModal('<h3>Who is checking items?</h3><div class="gm-form">'+gmWhoFields("gmW")+'</div><div class="gm-actions"><span class="gm-err" id="gmWErr"></span><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmWSave">Save</button></div>');
@@ -4357,7 +4360,7 @@ function svHint(sid,h){const today=gmToday();
     return {tone:q.length?"g":"a",txt:q.length+" Quality Connection observation"+(q.length===1?"":"s")+" logged in the last 30 days — watch a full service yourself"};}
   if(h==="google"){const g=(GRATE||{})[sid];if(!g)return null;const rv=((GREVIEWS||{})[sid]||[]);const low=rv.filter(x=>+x[1]<=3).length;
     return {tone:g[0]>=4.5?"g":g[0]>=4.2?"a":"r",txt:"Google "+(+g[0]).toFixed(1)+"★ from "+(g[1]||0)+" reviews"+(rv.length?" · "+low+" of the latest "+rv.length+" are 3★ or lower":"")};}
-  if(h==="rhythm"){const cur=gmWeekEnd(today),prev=gmAdd(cur,-7);if(prev<GM_START)return null;let p=0,n=0;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,prev))return;n++;p+=gmItemPts(sid,prev,it);});
+  if(h==="rhythm"){const cur=gmWeekEnd(today),prev=gmAdd(cur,-7);if(prev<GM_START)return null;let p=0,n=0;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,prev)||gmItemExc(sid,prev,it))return;n++;p+=gmItemPts(sid,prev,it);});
     let dn=0,dd=0;for(let i=1;i<=7;i++){const day=gmAdd(today,-i);if(day<GM_DAY_START)continue;GM_DAY_ITEMS.forEach(it=>{dd++;const t=gmTask(sid,"day",day,it.k);if(t&&t.completed)dn++;});}
     const pct=n?Math.round(p/n*100):0,dp=dd?Math.round(dn/dd*100):null;const lo=Math.min(pct,dp==null?100:dp);
     return {tone:lo>=85?"g":lo>=60?"a":"r",txt:"Weekly Rhythm last week "+pct+"%"+(dp!=null?" · Daily Five last 7 days "+dp+"%":"")};}
@@ -6598,19 +6601,19 @@ function tkStats(sid,mode,anchor){
   const P={day:[0,0],week:[0,0],month:[0,0]};const missed=[];
   if(from>today)return {pct:null,d:0,n:0,parts:P,missed,from,to,open:true}; // a period that hasn't started has nothing to score yet
   // Daily Five
-  for(let d=from;d<=to&&d<=today;d=gmAdd(d,1)){if(d<GM_DAY_START)continue;
-    GM_DAY_ITEMS.forEach(it=>{const t=gmTask(sid,"day",d,it.k),done=!!(t&&t.completed);if(!done&&d>=today)return; // today's items count once done
+  for(let d=from;d<=to&&d<=today;d=gmAdd(d,1)){if(d<GM_DAY_START||GC_CLOSED.has(d))continue;
+    GM_DAY_ITEMS.forEach(it=>{const t=gmTask(sid,"day",d,it.k),done=!!(t&&t.completed); // today's items count too, so a week in progress shows progress so far
       P.day[1]++;if(done)P.day[0]++;else missed.push({type:"day",date:d,label:it.label});});}
   // Weekly Rhythm: every week whose Friday falls in the range (day view: the week that contains the day, items due that day)
   const weeks=[];if(mode==="day")weeks.push(gmWeekEnd(from));else{for(let we=gmWeekEnd(from);we<=to||(mode==="week"&&we===gmWeekEnd(to));we=gmAdd(we,7)){if(we>=from&&we<=gmAdd(to,6))weeks.push(we);if(weeks.length>6)break;}}
   weeks.forEach(we=>{if(we<GM_START)return;GM_WEEK_ITEMS.forEach(it=>{if(!gmItemOn(it,we))return;const due=gmAdd(we,gmDue(it,we));
       if(mode==="day"&&due!==from)return; if(mode==="month"&&(we<from||we>to))return;
-      const t=gmTask(sid,"week",we,it.k),done=gmItemDone(t,it);if(!done&&due>=today)return;P.week[1]++;
+      const t=gmTask(sid,"week",we,it.k),done=gmItemDone(t,it);if(!done&&(due>today||GC_CLOSED.has(due)))return;P.week[1]++;
       if(done)P.week[0]++;else missed.push({type:"week",date:due,label:it.label+(it.days?" ("+it.days+")":"")});});});
   // Monthly items (inventory due 5 days before month end)
   const months=mode==="month"?[from]:[tkMonthStart(from)].concat(tkMonthStart(to)!==tkMonthStart(from)?[tkMonthStart(to)]:[]);
   months.forEach(m=>{const due=tkFirstTue(m);if(due<from||due>to)return; if(mode==="day"&&due!==from)return;
-    GM_MONTH_ITEMS.forEach(it=>{const t=gmTask(sid,"month",m,it.k),done=gmItemDone(t,it);if(!done&&due>=today)return;P.month[1]++;
+    GM_MONTH_ITEMS.forEach(it=>{const t=gmTask(sid,"month",m,it.k),done=gmItemDone(t,it);if(!done&&(due>today||GC_CLOSED.has(due)))return;P.month[1]++;
       if(done)P.month[0]++;else missed.push({type:"month",date:due,label:it.label});});});
   const n=P.day[1]+P.week[1]+P.month[1],d=P.day[0]+P.week[0]+P.month[0];
   return {pct:n?Math.round(d/n*100):null,d,n,parts:P,missed:missed.sort((a,b)=>b.date.localeCompare(a.date)),from,to,open:to>=today};}
@@ -6642,7 +6645,7 @@ function tkStrip(){const host=$("#tkStrip");if(!host)return;
     '<span class="det-mode tk-mode">'+[["day","Day"],["week","Week"],["month","Month"]].map(([k,l])=>'<button data-m="'+k+'"'+(TK.mode===k?' class="active"':'')+'>'+l+'</button>').join("")+'</span>'+
     '<span class="tk-nav"><button type="button" class="tk-arrow" data-nav="-1" aria-label="Previous">◀</button><span>'+esc(tkLabel(TK.mode,TK.anchor))+'</span><button type="button" class="tk-arrow" data-nav="1" aria-label="Next">▶</button>'+
     (tkRange(TK.mode,TK.anchor)[0]!==tkRange(TK.mode,home())[0]?'<button type="button" class="tk-today" data-nav="0">'+(TK.mode==="week"?"Last full week":TK.mode==="day"?"Today":"This month")+'</button>':'')+'</span>'+
-    '<span class="tk-sp"></span><span class="tk-all">All salons <b style="color:'+tkCol(allP)+'">'+(allP==null?"—":allP+"%")+'</b></span>'+
+    (tkRange(TK.mode,TK.anchor)[1]>=today&&tkRange(TK.mode,TK.anchor)[0]<=today?'<span class="tk-key" style="font-weight:700">In progress · counts items due through today</span>':'')+'<span class="tk-sp"></span><span class="tk-all">All salons <b style="color:'+tkCol(allP)+'">'+(allP==null?"—":allP+"%")+'</b></span>'+
     '<span class="tk-key" title="Daily Five every day, Weekly Rhythm items once due, monthly inventory 5 days before month end. Hover a ring to see what was missed."><i style="background:'+GREEN+'"></i>'+TK_GOOD+'%+<i style="background:'+AMBER+'"></i>'+TK_OK+'–'+(TK_GOOD-1)+'%<i style="background:'+RED+'"></i>under '+TK_OK+'%</span></div>'+
     '<div class="tk-rings">'+rings+'</div></div>';
   tkBalance();

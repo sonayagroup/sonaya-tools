@@ -2869,7 +2869,8 @@ function buildOOS(id,wk){
   const hasDailyNotes=Object.keys(dknKpiMerge).length>0||Object.keys(dknStyMerge).length>0;
   const jobs=[Promise.resolve(((DATA.weeklies&&DATA.weeklies[wk]&&DATA.weeklies[wk].EPP))||{})];
   DAYKPIS.forEach(k=>jobs.push(Promise.resolve(dTrend(id,k[0]))));
-  Promise.all(jobs).then(res=>{
+  const gmReady=(typeof gmLoad==="function"&&typeof GM!=="undefined"&&!GM.loaded)?Promise.resolve(gmLoad()).catch(()=>{}):Promise.resolve();
+  Promise.all(jobs.concat([gmReady])).then(res=>{
     if(token!==buildOOS._t)return; // a newer render superseded this one
     const epp=res[0], trends=res.slice(1);
     // 1. salon KPIs out of standard, by day
@@ -2886,7 +2887,7 @@ function buildOOS(id,wk){
       if(typeof r[9]==="number"&&r[9]<21)reasons.push("New return "+r[9].toFixed(1)+"% (<21%)");
       if(typeof r[10]==="number"&&r[10]<72)reasons.push("Repeat return "+r[10].toFixed(1)+"% (<72%)");
       if(reasons.length)flagged.push({name:r[0],reasons});});
-    const emps=styRows.map(r=>r[0]);
+    const emps=styRows.map(r=>r[0]).filter(n=>gcInContacts(n,id)||qcSaved[n]||rcSaved[n]); // only people on the Contacts list (keeps anyone already answered)
     let h='<div class="oos-wrap">';
     if(hasDailyNotes)h+='<div style="background:#dbeafe;color:#1e40af;padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:10px">📋 <strong>Pre-filled from daily notes</strong> — review and edit as needed before finalizing.</div>';
     h+='<div class="oos-h">📉 KPIs out of standard by day'+(dayFlags.length?' <span class="oos-badge">'+dayFlags.length+'</span>':'')+'</div>';
@@ -3871,6 +3872,16 @@ function gmLoad(force){
 // their floor hours in the last 30 days). One-off floater shifts don't put someone on another salon's
 // board; they're listed separately ("also worked here") and can still have a conversation logged.
 // Area Managers (AM_DEF) are never on a board: they coach, they aren't coached by salon managers.
+// Is this POS name ("Last, First M") on the Contacts list? Contacts use nicknames and married names, so it matches a
+// surname part (one letter off is fine: Moralas/Morales) plus the first initial (or middle initial), or any first name at the same salon.
+function gcLev1(a,b){if(a===b)return true;if(Math.abs(a.length-b.length)>1||Math.min(a.length,b.length)<4)return false;let i=0,j=0,e=0;
+  while(i<a.length&&j<b.length){if(a[i]===b[j]){i++;j++;continue;}if(++e>1)return false;if(a.length>b.length)i++;else if(b.length>a.length)j++;else{i++;j++;}}return e+(a.length-i)+(b.length-j)<=1;}
+function gcInContacts(name,sid){const C=(typeof GM!=="undefined"&&GM.contacts)||[];if(!C.length)return true; // contacts not loaded: don't hide anyone
+  const p=String(name).toLowerCase().split(",");if(p.length<2)return true;const ln=p[0].split(/[\s-]+/).filter(Boolean),fn=p[1].trim().split(/\s+/);const f=fn[0]||"",m=fn[1]||"";
+  return C.some(c=>{if(!/stylist|manager/i.test(c.role||"Stylist"))return false;const t=String(c.name||"").toLowerCase().replace(/[^a-z\s-]/g,"").trim().split(/\s+/);if(t.length<2)return false;
+    const cf=t[0],cl=t.slice(1).join(" ").split(/[\s-]+/);const sameSalon=String(c.salon_id)===String(sid);
+    const lastOk=ln.some(a=>cl.some(b=>gcLev1(a,b)));if(lastOk&&(cf[0]===f[0]||(m&&cf[0]===m[0])||sameSalon))return true;
+    return sameSalon&&cf===f;});}
 function gmAmKeys(){const s=new Set();try{Object.keys(AM_DEF).forEach(n=>{const p=n.trim().split(/\s+/);s.add(gmKey(p.slice(1).join(" ")+", "+p[0]));});}catch(e){}return s;}
 function gmHours(asOf){asOf=asOf||gmToday();const from=gmAdd(asOf,-30);const hrs={},names={};
   const add=(sid,n,h)=>{if(!n||/product refunds/i.test(n)||!(h>0))return;const k=gmKey(n);if(!names[k]||n.length>names[k].length)names[k]=n;(hrs[k]=hrs[k]||{})[sid]=(hrs[k][sid]||0)+h;};
@@ -3881,7 +3892,7 @@ function gmHours(asOf){asOf=asOf||gmToday();const from=gmAdd(asOf,-30);const hrs
   return {hrs,names};}
 function gmRosterSplit(sid,asOf){const {hrs,names}=gmHours(asOf);const am=gmAmKeys();
   const inactive=new Set(GM.prof.filter(p=>p.inactive).map(p=>gmKey(p.stylist_name)));const core=[],floaters=[];
-  Object.keys(hrs).forEach(k=>{const h=hrs[k];if(!h[sid]||am.has(k)||inactive.has(k))return;const tot=Object.values(h).reduce((a,b)=>a+b,0);
+  Object.keys(hrs).forEach(k=>{const h=hrs[k];if(!h[sid]||am.has(k)||inactive.has(k)||!gcInContacts(names[k],sid))return;const tot=Object.values(h).reduce((a,b)=>a+b,0);
     const top=Object.keys(h).sort((a,b)=>h[b]-h[a])[0];const st={key:k,name:names[k],home:top,hrs:h[sid]};
     if(top===sid||h[sid]>=0.25*tot)core.push(st);else floaters.push(st);});
   const by=(a,b)=>a.name.localeCompare(b.name);return {core:core.sort(by),floaters:floaters.sort(by)};}

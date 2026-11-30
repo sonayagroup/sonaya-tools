@@ -1229,7 +1229,10 @@ body.of-touring { overflow-x: hidden; }
     </div>
     <div class="kpi-summary" id="crmKpiRow"></div>
 
-    <div class="section-title">Estimator Health <span class="section-title-sub">— 0–100 score for how well each rep is working the prospecting + estimating pipeline. Weighted by role. <b>Click any line with a › (Follow-ups set, Touched in 14 days, Estimates decided, Prospecting touches) to see every account in it.</b> Green 80+, amber 60–79, red under 60.</span></div>
+    <div class="section-title">2-2-1 Daily Prospecting <span class="section-title-sub">— every workday: 2 emails, 2 phone calls and 1 in-person prospecting visit. Log each one here instead of emailing it in. Part of each estimator's health score.</span></div>
+    <div id="t221Root" style="margin-bottom:24px;"></div>
+
+    <div class="section-title">Estimator Health <span class="section-title-sub">— 0–100 score for how well each rep is working the prospecting + estimating pipeline. Weighted by role. <b>Click any line with a › (Follow-ups set, Touched in 14 days, Estimates decided, Prospecting touches, 2-2-1) to see every account or day in it.</b> Green 80+, amber 60–79, red under 60.</span></div>
     <div class="eh-grid" id="ehGrid"></div>
     <div class="section-title">Bids Due Soon <span class="section-title-sub">— estimating deals with a bid deadline in the next 48 hours (or already passed) that haven't moved to Estimate Completed. Rule: send 24+ hours before the deadline.</span></div>
     <div id="ehBidsDue" style="margin-bottom:24px;"></div>
@@ -4305,9 +4308,11 @@ function renderCrmBoards() {
   }
 }
 function crmCardHtml(d) {
-  const due = crmDueBadge(d.due_date, d.due_complete, d.due_time);
+  // Won / lost / dead deals are closed: no follow-up prompt, no overdue flag (11/30/2026, per Frank).
+  const closed = CRM_TERMINAL_STAGES.has(d.stage);
+  const due = crmDueBadge(d.due_date, d.due_complete || closed, d.due_time);
   const age = crmAgeBadge(crmDaysStale(d.last_activity_at));
-  const followup = crmFollowupBadge(d, localTodayISO());
+  const followup = closed ? '' : crmFollowupBadge(d, localTodayISO());
   const marketHtml = d.market ? `<div style="margin-bottom:6px;">${crmMarketBadge(d.market)}</div>` : '';
   const valueHtml = d.value != null ? `<div class="crm-card-value">${fmtMoneyCompact(d.value)}</div>` : '';
   const notesIcon = d.notes && d.notes.trim()
@@ -4451,7 +4456,7 @@ function openCrmDealModal(id, presetStage) {
     </div>
     <div class="crm-form-row"><label class="crm-form-check"><input type="checkbox" id="crmFDueComplete" ${deal && deal.due_complete ? 'checked' : ''}> Due date complete</label></div>
     <div class="crm-form-row">
-      <label>Follow Up On <span style="font-weight:400;color:var(--text-muted);">(when to reach back out — different from Due Date; drives the Follow-Ups panel above the board and the sales TV alert)</span></label>
+      <label>Follow Up On <span style="font-weight:400;color:var(--text-muted);">(when to reach back out — different from Due Date; drives the Follow-Ups panel above the board and the sales TV alert. Cleared automatically once the deal is won or lost.)</span></label>
       <div style="display:flex; gap:8px; align-items:center;">
         <input class="crm-form-input" id="crmFFollowup" type="date" style="flex:1;" value="${deal && deal.next_followup_date ? deal.next_followup_date : ''}">
         <button type="button" class="crm-btn crm-btn-secondary" style="padding:7px 10px;font-size:12px;white-space:nowrap;" onclick="crmSetFollowupQuick(7)">+7d</button>
@@ -4508,8 +4513,10 @@ async function crmSaveCurrentDeal() {
   // A due_time with no due_date is meaningless (and the "time" input can't be filled in without a
   // date picked first anyway per the UI order) — only persist it alongside a real due_date.
   const dueTime = dueDate ? dueTimeRaw : null;
-  const dueComplete = document.getElementById('crmFDueComplete').checked;
-  const nextFollowupDate = document.getElementById('crmFFollowup').value || null;
+  // Closing a deal (won / lost / dead) stops its follow-ups — same rule as the crm_deals_closed_stop_followups trigger.
+  const closedStage = CRM_TERMINAL_STAGES.has(stage);
+  const dueComplete = document.getElementById('crmFDueComplete').checked || (closedStage && !!dueDate);
+  const nextFollowupDate = closedStage ? null : (document.getElementById('crmFFollowup').value || null);
   const notes = document.getElementById('crmFNotes').value.trim() || null;
   const nowIso = new Date().toISOString();
   const saveBtn = document.querySelector('#crmStageModalFooter .crm-btn-primary');
@@ -4744,6 +4751,7 @@ async function renderCrmTab() {
   crmInitActorPicker();
   renderEstimatorHealth();
   ehRefreshViews({ maxAge: 30000 }).catch(e => console.warn('estimator health failed', e));
+  if (window.t221Refresh) t221Refresh().catch(e => console.warn('2-2-1 failed', e));
 
   const counts = {};
   crmDeals.forEach(d => { counts[d.stage] = (counts[d.stage] || 0) + 1; });
@@ -5707,14 +5715,15 @@ const EH_REPS = [
   { name: 'Joel Alvarado', short: 'Joel', role: 'res' },
 ];
 const EH_WEIGHTS = {
-  com: { bids: 30, followups: 25, fresh: 15, outcomes: 15, prospecting: 10, commitments: 5 },
-  res: { followups: 30, prospecting: 25, fresh: 15, outcomes: 15, bids: 10, commitments: 5 },
+  // p221 = 2-2-1 daily prospecting (added 11/30/2026, per Pranav) — weight 20, other weights unchanged.
+  com: { bids: 30, followups: 25, fresh: 15, outcomes: 15, prospecting: 10, commitments: 5, p221: 20 },
+  res: { followups: 30, prospecting: 25, fresh: 15, outcomes: 15, bids: 10, commitments: 5, p221: 20 },
 };
 const EH_ROLE_LABEL = { com: 'Commercial weighting', res: 'Residential / blend weighting' };
-const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through' };
+const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through', p221: '2-2-1 (emails · calls · visits)' };
 // Components whose row opens the "all accounts" pop-up (2026-11-13, per Pranav).
-const EH_POPUP = new Set(['followups', 'fresh', 'prospecting', 'outcomes']);
-const EH_ORDER = ['followups', 'bids', 'fresh', 'outcomes', 'prospecting', 'commitments'];
+const EH_POPUP = new Set(['followups', 'fresh', 'prospecting', 'outcomes', 'p221']);
+const EH_ORDER = ['followups', 'bids', 'fresh', 'outcomes', 'prospecting', 'p221', 'commitments'];
 const EH_FOLLOWUP_STAGES = new Set(['Prospecting 1st Contact', 'Prospecting 2nd Contact', 'Prospecting 3rd Contact', 'Estimate Completed']);
 const EH_FRESH_STAGES = new Set(['Prospecting 1st Contact', 'Prospecting 2nd Contact', 'Prospecting 3rd Contact', 'Plans Received', 'Takeoff In Process', 'Estimate Completed']);
 const EH_PRESEND_STAGES = new Set(['Plans Received', 'Takeoff In Process']);
@@ -5766,7 +5775,7 @@ function ehLoad(opts) {
   eh.inflight = (async () => {
     try {
       eh.dirty = false;
-      const [deals, moves, touches, commitments, proposals, snaps, archived] = await Promise.all([
+      const [deals, moves, touches, commitments, proposals, snaps, archived, t221rows, decisions] = await Promise.all([
         crmFetchDeals(),
         ehFetchJSON(`${CRM_ACTIVITY_REST}?action=eq.stage_change&detail=ilike.*${encodeURIComponent('to Estimate Completed')}*&created_at=gte.${iso(150)}&select=deal_id,detail,created_at&order=created_at.asc&limit=5000`),
         ehFetchJSON(`${CRM_ACTIVITY_REST}?created_at=gte.${iso(8)}&action=in.(note,stage_change,created,trello_comment)&select=deal_id,action,detail,created_at&limit=5000`),
@@ -5774,8 +5783,10 @@ function ehLoad(opts) {
         liveProposals.status === 'ready' ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => r.allProposals || []),
         ehFetchJSON(`${EH_REST_SNAP}?snap_date=gte.${suAddDays(today, -21)}&select=snap_date,rep,score&limit=500`).catch(() => []),
         ehFetchJSON(`${CRM_REST}?archived=eq.true&select=id,name,stage,reps,next_followup_date&limit=3000`).catch(() => []),
+        ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_221_log?logged_on=gte.${suAddDays(today, -16)}&select=rep,kind,logged_on&limit=5000`).catch(() => []),
+        ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?select=proposal_id,decision,decided_by_name,decided_at&limit=5000`).catch(() => []),
       ]);
-      eh.result = ehCompute({ deals: deals || [], archived: archived || [], moves: moves || [], touches: touches || [], commitments: commitments || [], proposals: proposals || [], snaps: snaps || [], now: Date.now(), today });
+      eh.result = ehCompute({ deals: deals || [], archived: archived || [], moves: moves || [], touches: touches || [], commitments: commitments || [], proposals: proposals || [], snaps: snaps || [], t221rows: t221rows || [], decisions: decisions || [], now: Date.now(), today });
       eh.status = 'ready'; eh.error = null; eh.at = Date.now();
       ehSaveSnapshots(eh.result, today);
     } catch (err) {
@@ -5792,14 +5803,30 @@ function ehLoad(opts) {
 // Matches a ServiceMinder customer name to a CRM deal (active or archived) — CRM names often carry a builder in
 // parentheses, e.g. "Lakins Residence (Connected Construction)". Prefers a deal owned by the same rep.
 function ehNormName(s) { return String(s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9]+/g, ''); }
+// 11/30/2026 (Frank): names often differ word-for-word ("NM Dept of Public Safety Abq Metro Complex" vs the card
+// "NM Dept. of Public Safety ABQ Metropolitan Complex"), so if the strict match finds nothing, fall back to shared
+// words: 2+ meaningful words in common covering 60%+ of the shorter name. Exact matches win ties.
+const EH_STOPWORDS = new Set(['the', 'of', 'and', 'at', 'an', 'for', 'to', 'nm', 'new', 'mexico', 'inc', 'llc', 'co', 'residence', 'building', 'bldg', 'insulation', 'thermal', 'division', '07', 'moisture', 'protection', 'project', 'renovation', 'renovations', 'construction', 'phase', 'addition', 'improvements', 'tenant', 'ti']);
+function ehTokens(s) { return [...new Set(String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !EH_STOPWORDS.has(w)))]; }
 function ehMatchDeal(name, rep, pool) {
   const k = ehNormName(name);
   if (k.length < 4) return null;
+  const owned = (d) => (d.reps || []).some(r => suSameRep(r, rep));
   const c = pool.filter(d => { const dk = d._nk || (d._nk = ehNormName(d.name)); return dk && (dk === k || (k.length >= 6 && dk.includes(k)) || (dk.length >= 6 && k.includes(dk))); });
-  return c.find(d => (d.reps || []).some(r => suSameRep(r, rep))) || c[0] || null;
+  if (c.length) return c.find(d => d._nk === k && owned(d)) || c.find(d => d._nk === k) || c.find(owned) || c[0];
+  const tk = ehTokens(name);
+  if (tk.length < 2) return null;
+  const scored = pool.map(d => { const dt = d._tk || (d._tk = ehTokens(d.name)); const common = tk.filter(w => dt.includes(w)).length; return { d, common, ratio: dt.length ? common / Math.min(tk.length, dt.length) : 0 }; })
+    .filter(x => x.common >= 2 && x.ratio >= 0.6).sort((a, b) => b.ratio - a.ratio || b.common - a.common);
+  if (!scored.length) return null;
+  const top = scored.filter(x => x.ratio === scored[0].ratio && x.common === scored[0].common);
+  return (top.find(x => owned(x.d)) || top[0]).d;
 }
-function ehCompute({ deals, archived, moves, touches, commitments, proposals, snaps, now, today }) {
+function ehCompute({ deals, archived, moves, touches, commitments, proposals, snaps, t221rows, decisions, now, today }) {
   const matchPool = deals.concat(archived || []);
+  // Won / Lost tapped on the dashboard for a ServiceMinder estimate (crm_estimate_decisions, 11/30/2026).
+  const decMap = new Map((decisions || []).map(x => [String(x.proposal_id), x]));
+  eh.pidInfo = {};
   const firstMove = new Map();   // deal id -> epoch ms of its first move into Estimate Completed
   for (const m of moves) {
     if (!/\bto Estimate Completed\b/i.test(m.detail || '')) continue;
@@ -5876,9 +5903,13 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
       if (!suSameRep(p[3], cfg.name)) continue;
       const sent = suSmISO(p[5]);
       if (!sent || sent < lo || sent > hi) continue;
-      const base = { name: p[6], value: Number(p[0]) || 0, sent, smStatus: p[1] };
+      const pid = /^\d+$/.test(String(p[7] || '')) ? String(p[7]) : null;
+      const base = { name: p[6], value: Number(p[0]) || 0, sent, smStatus: p[1], pid };
+      if (pid) eh.pidInfo[pid] = { rep: cfg.name, name: p[6] };
+      const dec = pid ? decMap.get(pid) : null;
       if (EH_WON.has(p[1])) smPool.push({ ...base, decided: true, how: 'won' });
       else if (p[1] === 'Declined') smPool.push({ ...base, decided: true, how: 'declined' });
+      else if (p[1] === 'Expired' && dec) smPool.push({ ...base, decided: true, how: dec.decision === 'won' ? 'rep-won' : 'rep-lost', dec });
       else if (p[1] === 'Expired') {
         const d = ehMatchDeal(p[6], cfg.name, matchPool);
         if (d && (d.stage === 'Estimate Lost' || d.stage === 'Dead Prospecting List')) smPool.push({ ...base, d, decided: true, how: 'crm-lost' });
@@ -5901,19 +5932,21 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
         case 'crm-overdue': return `expired · CRM follow-up overdue since ${fu}`;
         case 'crm-nofu': return 'expired · CRM deal has no follow-up date';
         case 'crm-other': return `expired · CRM deal is in ${x.d ? x.d.stage : ''}`;
+        case 'rep-won': case 'rep-lost': return `expired · marked ${x.how === 'rep-won' ? 'won' : 'lost'} on the dashboard${x.dec && x.dec.decided_by_name ? ' by ' + x.dec.decided_by_name : ''}${x.dec && x.dec.decided_at ? ' ' + suShort(x.dec.decided_at.slice(0, 10)) : ''}`;
         default: return 'expired · no CRM deal or follow-up';
       }
     };
-    const smRow = (x) => ({ d: x.d || null, name: x.name, status: `sent ${suShort(x.sent)} · ${fmtMoney(x.value)} · ${howTxt(x)}`, bad: !x.decided });
+    const smRow = (x) => ({ d: x.d || null, name: x.name, status: `sent ${suShort(x.sent)} · ${fmtMoney(x.value)} · ${howTxt(x)}`, bad: !x.decided,
+      pid: x.pid, act: x.pid ? (!x.decided ? 'decide' : x.how.startsWith('rep-') ? 'undo' : null) : null });
     parts.outcomes = smPool.length >= 3 ? { value: 100 * (smPool.length - expired.length) / smPool.length, ok: smPool.length - expired.length, n: smPool.length,
       detail: `${smPool.length - expired.length} of ${smPool.length} estimates sent ${suShort(lo)}–${suShort(hi)} were won, declined, or are closed out / still followed up in the CRM · ${expired.length} expired with no follow-up`,
       items: expired.map(x => ({ d: x.d || null, name: x.name, note: `sent ${suShort(x.sent)} · ${fmtMoney(x.value)} · ${howTxt(x).replace(/^expired · /, '')}` })),
       groups: [
         { title: 'Expired — no follow-up (counts against)', bad: true, rows: expired.map(smRow) },
-        { title: 'Expired but handled in the CRM', rows: smPool.filter(x => x.decided && x.how.startsWith('crm')).sort((a, b) => b.sent.localeCompare(a.sent)).map(smRow) },
+        { title: 'Expired but closed out (CRM card, or marked won / lost here)', rows: smPool.filter(x => x.decided && (x.how.startsWith('crm') || x.how.startsWith('rep-'))).sort((a, b) => b.sent.localeCompare(a.sent)).map(smRow) },
         { title: 'Won or declined in ServiceMinder', rows: smPool.filter(x => x.how === 'won' || x.how === 'declined').sort((a, b) => b.sent.localeCompare(a.sent)).map(smRow) },
       ],
-      rule: `ServiceMinder estimates sent ${suShort(lo)}–${suShort(hi)} (every estimate gets 2 months before it counts). Handled = won, marked Declined in ServiceMinder, or — for long-lead jobs that expired — the CRM deal is marked lost/won or still has an upcoming follow-up date. To fix one: mark it Declined in ServiceMinder, or set a follow-up date / mark it lost on its CRM deal.` } : null;
+      rule: `ServiceMinder estimates sent ${suShort(lo)}–${suShort(hi)} (every estimate gets 2 months before it counts). Handled = won, marked Declined in ServiceMinder, or — for long-lead jobs that expired — the CRM deal is marked lost/won or still has an upcoming follow-up date. To fix one: tap Won or Lost next to it, mark it Declined in ServiceMinder, or set a follow-up date / mark it lost on its CRM card.` } : null;
 
     // Prospecting touches (last 7 days) vs weekly target
     const targets = commitments.filter(c => c.kind === 'prospecting_target' && suSameRep(c.rep, cfg.name) && c.target != null);
@@ -5943,6 +5976,27 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
         { title: 'Prospects not touched in the last 7 days', bad: true, rows: untouched },
       ],
       rule: `A touch = a note, stage move, new card or Trello comment on one of the rep's prospecting deals. Target ${weekly} a week (${daily}/day — Mark sets this in the stand-up).` };
+
+    // 2-2-1 daily prospecting (11/30/2026): 2 emails + 2 calls + 1 in-person visit per workday, logged in the
+    // 2-2-1 section. Last 5 workdays; today joins once it's complete. Extra of one kind doesn't cover another.
+    parts.p221 = null;
+    if (typeof t221ScoreDays === 'function') {
+      const days221 = t221ScoreDays(t221rows || [], cfg.name, today);
+      if (days221.length) {
+        const info = days221.map(d => { const c = t221Counts(t221DayRows(t221rows || [], cfg.name, d)); return { d, c, n: t221Credit(c) }; });
+        const sum221 = info.reduce((a, x) => a + x.n, 0), full = info.filter(x => x.n >= 5);
+        const lbl = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
+        const txt = (c) => `✉️ ${c.email}/2 · 📞 ${c.call}/2 · 🚶 ${c.visit}/1`;
+        parts.p221 = { value: 100 * sum221 / (5 * info.length), ok: full.length, n: info.length,
+          detail: `${full.length} of ${info.length} workday${info.length === 1 ? '' : 's'} hit 2-2-1 · ${sum221} of ${5 * info.length} activities counted (2 emails + 2 calls + 1 visit a day)`,
+          items: info.filter(x => x.n < 5).map(x => ({ name: lbl(x.d), note: `${txt(x.c)} — ${x.n} of 5`, bad: true })),
+          groups: [
+            { title: 'Short of 2-2-1', bad: true, rows: info.filter(x => x.n < 5).map(x => ({ name: lbl(x.d), meta: '2-2-1 log', status: `${txt(x.c)} — ${x.n} of 5`, bad: true })) },
+            { title: '2-2-1 done', rows: full.map(x => ({ name: lbl(x.d), meta: '2-2-1 log', status: `${txt(x.c)} ✓` })) },
+          ],
+          rule: 'Every workday: 2 emails, 2 phone calls and 1 in-person prospecting visit, logged in 2-2-1 Daily Prospecting at the top of this tab. Scored over the last 5 workdays — today counts as soon as it’s complete, so an unfinished today never counts against you. Extras in one kind don’t make up for another.' };
+      }
+    }
 
     // Stand-up commitments
     // Only commitments that were actually reviewed in a stand-up (Done / Missed / Carried) count — a rep
@@ -6065,8 +6119,11 @@ function renderEhModal(keepFocus) {
   const rowHtml = (row) => {
     const d = row.d;
     const name = d ? `<a href="#" onclick="ehModalOpenDeal('${d.id}');return false;">${ehEsc(d.name)}</a>` : ehEsc(row.name || '');
-    const meta = d ? `${ehEsc(d.stage)}${d.value ? ' · ' + fmtMoney(Number(d.value)) : ''}${d.market ? ' · ' + ehEsc(d.market) : ''}` : 'ServiceMinder only';
-    return `<tr><td>${name}<div class="eh-row-meta">${meta}</div></td><td class="eh-row-status${row.bad ? ' bad' : ''}">${ehEsc(row.status)}</td></tr>`;
+    const meta = row.meta != null ? ehEsc(row.meta) : d ? `${ehEsc(d.stage)}${d.value ? ' · ' + fmtMoney(Number(d.value)) : ''}${d.market ? ' · ' + ehEsc(d.market) : ''}` : 'ServiceMinder only';
+    const act = row.pid && row.act === 'decide'
+      ? `<span class="eh-dec"><button type="button" class="won" title="Mark this estimate won" onclick="ehDecide('${row.pid}','won',this)">Won</button><button type="button" class="lost" title="Mark this estimate lost — no more follow-up" onclick="ehDecide('${row.pid}','lost',this)">Lost</button></span>`
+      : row.pid && row.act === 'undo' ? `<span class="eh-dec"><button type="button" onclick="ehUndecide('${row.pid}',this)">Undo</button></span>` : '';
+    return `<tr><td>${name}<div class="eh-row-meta">${meta}</div></td><td class="eh-row-status${row.bad ? ' bad' : ''}">${ehEsc(row.status)}${act}</td></tr>`;
   };
   const groups = (p.groups || []).map(g => {
     const rows = q ? g.rows.filter(x => ((x.d && x.d.name) || x.name || '').toLowerCase().includes(q)) : g.rows;
@@ -6081,6 +6138,31 @@ function renderEhModal(keepFocus) {
     ${groups}
     <div class="eh-mfoot">Click an account to open it — set a follow-up date, log a note or change the stage, and this list and the score update right away.</div>`;
   if (keepFocus || caret != null) { const f = document.getElementById('ehModalFilter'); if (f) { f.focus(); const c = caret != null ? caret : f.value.length; f.setSelectionRange(c, c); } }
+}
+// Won / Lost on an expired ServiceMinder estimate (11/30/2026, per Frank): closes it out for "Estimates decided".
+async function ehDecide(pid, decision, btn) {
+  if (!/^\d+$/.test(pid)) return;
+  const info = (eh.pidInfo || {})[pid] || {};
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+  try {
+    const res = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?on_conflict=proposal_id`, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ proposal_id: pid, decision, rep: info.rep || null, name: info.name || null }) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    await ehRefreshViews(true);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Couldn’t save — retry'; }
+  }
+}
+async function ehUndecide(pid, btn) {
+  if (!/^\d+$/.test(pid)) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Undoing…'; }
+  try {
+    const res = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?proposal_id=eq.${pid}`, { method: 'DELETE', headers: CRM_HEADERS });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    await ehRefreshViews(true);
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = 'Couldn’t undo — retry'; }
+  }
 }
 // Esc closes the pop-up only when no deal window is open on top of it (captured before the deal window's own handler).
 document.addEventListener('keydown', (e) => {
@@ -8203,6 +8285,282 @@ ${staff.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+esc(c.role||'')+'</td><
 
 const tab=document.querySelector('.tab-btn[data-tab="contacts"]');if(tab)tab.addEventListener("click",load);
 })();
+</script>
+<style>
+/* ===== 2-2-1 DAILY PROSPECTING (11/30/2026, per Pranav): 2 emails, 2 calls, 1 in-person visit per estimator per workday ===== */
+.t221 { background: var(--surface-card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; }
+.t221-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 14px; }
+.t221-who { font-size: 13px; color: var(--text-secondary); display: flex; align-items: center; gap: 8px; }
+.t221-who b { color: var(--text-primary); }
+.t221-who select { padding: 6px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-card); color: var(--text-primary); font: inherit; font-size: 13px; }
+.t221-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.t221-btn { border: 1px solid var(--brand-teal); background: var(--brand-teal); color: var(--surface-card); border-radius: 9px; padding: 9px 14px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.t221-btn.ghost { background: transparent; color: var(--text-primary); border-color: var(--border); }
+.t221-btn:disabled { opacity: .6; cursor: default; }
+.t221-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.t221-m { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
+.t221-m .l { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); font-weight: 700; }
+.t221-m .v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.t221-m .v span { font-size: 13px; color: var(--text-muted); font-weight: 600; margin-left: 2px; }
+.t221-m.done { border-color: var(--status-good); background: var(--status-good-bg); }
+.t221-m.done .v { color: var(--status-good); }
+.t221-banner { border-radius: 9px; padding: 8px 12px; font-size: 13px; font-weight: 600; margin-bottom: 12px; }
+.t221-banner.good { background: var(--status-good-bg); color: var(--status-good); }
+.t221-banner.todo { background: var(--status-warn-bg); color: var(--status-warn); }
+.t221-week { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.t221-day { border: 1px solid var(--border); border-radius: 8px; padding: 5px 9px; font-size: 12px; color: var(--text-secondary); min-width: 66px; text-align: center; }
+.t221-day b { display: block; font-size: 14px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.t221-day.full { border-color: var(--status-good); background: var(--status-good-bg); }
+.t221-day.full b { color: var(--status-good); }
+.t221-day.short b { color: var(--status-critical); }
+.t221-day.today { outline: 2px solid var(--brand-teal); outline-offset: -1px; }
+.t221-day.na { opacity: .55; }
+.t221 a { color: var(--brand-teal); font-weight: 600; }
+.t221-h { font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); margin: 14px 0 6px; }
+.t221-list { list-style: none; margin: 0; padding: 0; }
+.t221-list li { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-top: 1px solid var(--border); font-size: 13px; }
+.t221-list li:first-child { border-top: none; }
+.t221-ic { width: 26px; height: 26px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--brand-teal-light); flex: 0 0 auto; font-size: 13px; }
+.t221-list .t221-main { flex: 1; min-width: 0; }
+.t221-list .t221-sub { color: var(--text-muted); font-size: 12px; margin-top: 1px; overflow-wrap: anywhere; }
+.t221-list .t221-del { background: none; border: 1px solid var(--border); color: var(--text-secondary); border-radius: 7px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; white-space: nowrap; }
+.t221-list .t221-del.sure { border-color: var(--status-critical); color: var(--status-critical); font-weight: 700; }
+.t221-empty { color: var(--text-muted); font-size: 13px; padding: 6px 0; }
+.t221-form { border: 1px solid var(--brand-teal); border-radius: 10px; padding: 12px; margin-bottom: 14px; background: var(--surface-chart); }
+.t221-form .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.t221-form label { display: block; font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; color: var(--text-muted); margin: 8px 0 4px; }
+.t221-form input, .t221-form textarea, .t221-form select { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-card); color: var(--text-primary); font: inherit; font-size: 14px; }
+.t221-form textarea { min-height: 54px; resize: vertical; }
+.t221-kinds { display: inline-flex; border: 1px solid var(--border); border-radius: 9px; overflow: hidden; }
+.t221-kinds button { border: none; border-right: 1px solid var(--border); background: transparent; color: var(--text-primary); padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.t221-kinds button:last-child { border-right: none; }
+.t221-kinds button[aria-pressed="true"] { background: var(--brand-teal); color: var(--surface-card); }
+.t221-form .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 12px; }
+.t221-form .err { color: var(--status-critical); font-size: 13px; font-weight: 600; margin-right: auto; }
+.t221-form .hint { font-size: 12px; color: var(--text-muted); margin-top: 3px; }
+.t221-team { width: 100%; border-collapse: collapse; font-size: 13px; }
+.t221-team th { text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: .3px; color: var(--text-muted); padding: 6px 8px; border-bottom: 2px solid var(--border); white-space: nowrap; }
+.t221-team td { padding: 7px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.t221-team .ok { color: var(--status-good); font-weight: 700; }
+.t221-team .no { color: var(--status-critical); font-weight: 700; }
+.t221-team-wrap { overflow-x: auto; }
+.t221-toast { font-size: 13px; font-weight: 600; color: var(--status-good); }
+.eh-dec { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
+.eh-dec button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 7px; padding: 2px 9px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+.eh-dec button.won { border-color: var(--status-good); color: var(--status-good); }
+.eh-dec button.lost { border-color: var(--status-critical); color: var(--status-critical); }
+@media (max-width: 640px) {
+  .t221 { padding: 12px; }
+  .t221-btns { margin-left: 0; width: 100%; }
+  .t221-btn { flex: 1 1 0; padding: 9px 8px; font-size: 13px; }
+  .t221-meters { gap: 6px; }
+  .t221-m { padding: 8px; }
+  .t221-m .v { font-size: 20px; }
+  .t221-form .row { grid-template-columns: 1fr; }
+}
+</style>
+<script>
+/* ===== 2-2-1 DAILY PROSPECTING (11/30/2026, per Pranav) =====
+   Estimators do 2-2-1 every workday: 2 emails, 2 phone calls and 1 in-person prospecting visit. They log each one
+   here (call / email / visit + who, optionally linked to a prospecting card) instead of emailing it in.
+   Table crm_221_log: every active dashboard login can read; the four estimators log their own; a non-admin always logs for themselves (enforced by
+   the crm_221_stamp trigger); admins can log for any estimator; entries can be up to 7 days back.
+   A linked card also gets a CRM note ("2-2-1 call: ..."), so it counts as a prospecting touch and refreshes the card.
+   Scored in Estimator Health as "2-2-1" (see T221_SCORE in ehCompute). */
+const T221_REST = CRM_SUPABASE_URL + '/rest/v1/crm_221_log';
+const T221_KINDS = { email: { label: 'Email', plural: 'Emails', icon: '✉️', goal: 2 }, call: { label: 'Call', plural: 'Calls', icon: '📞', goal: 2 }, visit: { label: 'Visit', plural: 'Visits', icon: '🚶', goal: 1 } };
+const T221_ORDER = ['email', 'call', 'visit'];
+const T221_START = '2026-11-30';   // first day 2-2-1 was logged on the dashboard; earlier days never count against anyone
+let t221 = { rows: [], loaded: false, error: null, at: 0, rep: null, form: null, saving: false, sure: null, toast: '' };
+
+function t221Esc(s) { return crmEsc(s); }
+function t221Dow(iso) { return new Date(iso + 'T12:00:00').getDay(); }
+function t221IsWorkday(iso) { const d = t221Dow(iso); return d >= 1 && d <= 5; }
+function t221Counts(rows) { const c = { email: 0, call: 0, visit: 0 }; rows.forEach(r => { if (c[r.kind] != null) c[r.kind]++; }); return c; }
+function t221Credit(c) { return Math.min(c.email, 2) + Math.min(c.call, 2) + Math.min(c.visit, 1); }
+function t221DayRows(rows, rep, iso) { return rows.filter(r => r.logged_on === iso && suSameRep(r.rep, rep)); }
+// Workdays considered for the score: the 5 workdays before today (from T221_START on); today joins (and the oldest
+// drops off) as soon as today's 2-2-1 is complete, so an unfinished today never counts against anyone.
+function t221ScoreDays(rows, rep, today) {
+  const prior = [];
+  for (let i = 1; prior.length < 5 && i < 15; i++) { const d = suAddDays(today, -i); if (t221IsWorkday(d)) prior.push(d); }
+  const todayDone = t221IsWorkday(today) && t221Credit(t221Counts(t221DayRows(rows, rep, today))) >= 5;
+  const days = todayDone ? [today, ...prior.slice(0, 4)] : prior;
+  return days.filter(d => d >= T221_START);
+}
+function t221WeekDays(today) {
+  const dow = t221Dow(today), monOffset = dow === 0 ? -6 : 1 - dow;
+  return [0, 1, 2, 3, 4].map(i => suAddDays(today, monOffset + i));
+}
+function t221Reps() {
+  const names = EH_REPS.map(r => r.name);
+  t221.rows.forEach(r => { if (!names.some(n => suSameRep(n, r.rep))) names.push(r.rep); });
+  return names;
+}
+function t221IsAdmin() { return !!(currentUser && currentUser.role === 'admin'); }
+function t221IsEstimator() { return !!(currentUser && EH_REPS.some(r => suSameRep(r.name, currentUser.name))); }
+// Estimators log their own 2-2-1; admins can log for any estimator; everyone else can view.
+function t221CanLog() { return t221IsAdmin() || t221IsEstimator(); }
+function t221DefaultRep() {
+  if (t221.rep) return t221.rep;
+  const me = currentUser && currentUser.name;
+  if (me && t221IsEstimator()) return me;
+  return EH_REPS[0].name;
+}
+
+async function t221Load(force) {
+  if (!force && t221.loaded && Date.now() - t221.at < 20000) return;
+  try {
+    const since = suAddDays(suTodayISO(), -21);
+    const res = await fetch(`${T221_REST}?logged_on=gte.${since}&select=*&order=created_at.desc&limit=3000`, { headers: CRM_HEADERS });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    t221.rows = await res.json();
+    t221.loaded = true; t221.error = null; t221.at = Date.now();
+  } catch (e) {
+    t221.error = e.message;
+  }
+}
+async function t221Refresh(force) { await t221Load(force); t221Render(); }
+
+function t221Render() {
+  const root = document.getElementById('t221Root');
+  if (!root) return;
+  if (!root.querySelector('.t221')) root.innerHTML = '<div class="t221"><div id="t221Top"></div><div id="t221Form"></div><div id="t221Body"></div></div>';
+  const top = document.getElementById('t221Top'), body = document.getElementById('t221Body');
+  if (!t221.loaded) { top.innerHTML = `<div class="t221-empty">${t221.error ? 'Couldn’t load 2-2-1 activity (' + t221Esc(t221.error) + ').' : 'Loading 2-2-1 activity…'}</div>`; body.innerHTML = ''; return; }
+  const today = suTodayISO(), rep = t221DefaultRep(); t221.rep = rep;
+  const mine = t221DayRows(t221.rows, rep, today), c = t221Counts(mine), credit = t221Credit(c);
+  const isMe = currentUser && suSameRep(currentUser.name, rep);
+  const who = t221IsAdmin() || !t221IsEstimator()
+    ? `<label for="t221Rep">${t221IsAdmin() ? 'Estimator' : 'Viewing'}</label><select id="t221Rep" onchange="t221PickRep(this.value)">${t221Reps().map(n => `<option${suSameRep(n, rep) ? ' selected' : ''}>${t221Esc(n)}</option>`).join('')}</select>`
+    : `Logging as <b>${t221Esc(rep)}</b>`;
+  const btns = t221CanLog() && (isMe || t221IsAdmin())
+    ? `<div class="t221-btns">${T221_ORDER.map(k => `<button type="button" class="t221-btn" onclick="t221Open('${k}')">${T221_KINDS[k].icon} Log ${T221_KINDS[k].label.toLowerCase()}</button>`).join('')}</div>` : '';
+  const meters = T221_ORDER.map(k => { const g = T221_KINDS[k].goal, n = c[k]; return `<div class="t221-m${n >= g ? ' done' : ''}"><div class="l">${T221_KINDS[k].icon} ${T221_KINDS[k].plural}</div><div class="v">${n}<span>/ ${g}${n >= g ? ' ✓' : ''}</span></div></div>`; }).join('');
+  const left = T221_ORDER.filter(k => c[k] < T221_KINDS[k].goal).map(k => `${T221_KINDS[k].goal - c[k]} ${(T221_KINDS[k].goal - c[k]) === 1 ? T221_KINDS[k].label.toLowerCase() : T221_KINDS[k].plural.toLowerCase()}`);
+  const banner = !t221IsWorkday(today) ? '' : credit >= 5
+    ? `<div class="t221-banner good">2-2-1 done for today ✓${c.email + c.call + c.visit > 5 ? ` — ${c.email + c.call + c.visit} activities logged` : ''}</div>`
+    : `<div class="t221-banner todo">${isMe ? 'Still to do today' : 'Still to do today for ' + t221Esc(rep.split(' ')[0])}: ${left.join(', ')}.</div>`;
+  const week = t221WeekDays(today).map(d => {
+    const n = t221Credit(t221Counts(t221DayRows(t221.rows, rep, d)));
+    const lbl = new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + suShort(d);
+    const cls = d > today || d < T221_START ? 'na' : n >= 5 ? 'full' : d < today ? 'short' : '';
+    return `<div class="t221-day ${cls}${d === today ? ' today' : ''}" title="${n} of 5">${lbl}<b>${d > today || d < T221_START ? '—' : n + '/5'}</b></div>`;
+  }).join('');
+  top.innerHTML = `<div class="t221-top"><div class="t221-who">${who}</div>${btns}</div>
+    <div class="t221-meters">${meters}</div>${banner}<div class="t221-week" aria-label="This week">${week}</div>`;
+
+  const canDel = (r) => currentUser && (t221IsAdmin() || r.created_by === currentUser.id);
+  const deal = (id) => id ? crmDeals.find(d => d.id === id) : null;
+  const item = (r) => {
+    const d = deal(r.deal_id), k = T221_KINDS[r.kind] || { icon: '•', label: r.kind };
+    const time = new Date(r.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    const sub = [r.logged_on !== today ? suShort(r.logged_on) : time, d ? `card: <a href="#" onclick="openCrmDealModal('${d.id}');return false;">${t221Esc(d.name)}</a>` : '', r.notes ? t221Esc(r.notes) : '', r.created_by_name && !suSameRep(r.created_by_name, r.rep) ? 'logged by ' + t221Esc(r.created_by_name) : ''].filter(Boolean).join(' · ');
+    const sure = t221.sure === r.id;
+    return `<li><span class="t221-ic" aria-hidden="true">${k.icon}</span><div class="t221-main"><b>${t221Esc(k.label)}</b> — ${t221Esc(r.contact)}${r.company ? ', ' + t221Esc(r.company) : ''}<div class="t221-sub">${sub}</div></div>
+      ${canDel(r) ? `<button type="button" class="t221-del${sure ? ' sure' : ''}" onclick="t221Delete('${r.id}')">${sure ? 'Tap again to remove' : 'Remove'}</button>` : ''}</li>`;
+  };
+  const recent = t221.rows.filter(r => suSameRep(r.rep, rep) && r.logged_on >= suAddDays(today, -7)).sort((a, b) => b.logged_on.localeCompare(a.logged_on) || b.created_at.localeCompare(a.created_at));
+  const todays = recent.filter(r => r.logged_on === today), earlier = recent.filter(r => r.logged_on !== today);
+  const team = t221Reps().map(n => {
+    const tc = t221Counts(t221DayRows(t221.rows, n, today));
+    const days = t221ScoreDays(t221.rows, n, today);
+    const pct = days.length ? Math.round(100 * days.reduce((s, d) => s + t221Credit(t221Counts(t221DayRows(t221.rows, n, d))), 0) / (5 * days.length)) : null;
+    const wk = t221WeekDays(today).filter(d => d <= today && d >= T221_START);
+    const full = wk.filter(d => t221Credit(t221Counts(t221DayRows(t221.rows, n, d))) >= 5).length;
+    const cell = (k) => `<span class="${tc[k] >= T221_KINDS[k].goal ? 'ok' : t221IsWorkday(today) ? 'no' : ''}">${tc[k]}/${T221_KINDS[k].goal}</span>`;
+    return `<tr><td><b>${t221Esc(n)}</b></td><td>✉️ ${cell('email')} &nbsp;📞 ${cell('call')} &nbsp;🚶 ${cell('visit')}</td><td>${wk.length ? `${full} of ${wk.length} day${wk.length === 1 ? '' : 's'}` : '—'}</td><td>${pct == null ? '<span style="color:var(--text-muted)">starts after the first full day</span>' : `<span class="eh-num ${ehColor(pct)}">${pct}%</span>`}</td></tr>`;
+  }).join('');
+  body.innerHTML = `<div class="t221-h">${isMe ? 'Your' : t221Esc(rep.split(' ')[0]) + '’s'} activity today (${todays.length})</div>
+    ${todays.length ? `<ul class="t221-list">${todays.map(item).join('')}</ul>` : `<div class="t221-empty">Nothing logged yet today.</div>`}
+    ${earlier.length ? `<div class="t221-h">Earlier this week</div><ul class="t221-list">${earlier.slice(0, 25).map(item).join('')}</ul>` : ''}
+    <div class="t221-h">Team today</div>
+    <div class="t221-team-wrap"><table class="t221-team"><thead><tr><th>Estimator</th><th>Today</th><th>2-2-1 days this week</th><th>2-2-1 score (last 5 workdays)</th></tr></thead><tbody>${team}</tbody></table></div>`;
+}
+function t221PickRep(v) { t221.rep = v; t221.form = null; t221.sure = null; document.getElementById('t221Form').innerHTML = ''; t221Render(); }
+
+function t221Open(kind) {
+  const rep = t221DefaultRep(), today = suTodayISO();
+  t221.form = { kind };
+  const deals = crmDeals.filter(d => (CRM_PROSPECT_ACTIVE.includes(d.stage) || d.stage === 'Prospecting On Hold') && (d.reps || []).some(r => suSameRep(r, rep)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const minDay = suAddDays(today, -7);
+  document.getElementById('t221Form').innerHTML = `<div class="t221-form" role="group" aria-label="Log a 2-2-1 activity">
+    <div class="t221-kinds" role="group" aria-label="Type">${T221_ORDER.map(k => `<button type="button" data-k="${k}" aria-pressed="${k === kind}" onclick="t221Kind('${k}')">${T221_KINDS[k].icon} ${T221_KINDS[k].label}</button>`).join('')}</div>
+    <div class="row">
+      <div><label for="t221Contact">Who did you contact?</label><input id="t221Contact" placeholder="Name" autocomplete="off"></div>
+      <div><label for="t221Company">Company</label><input id="t221Company" placeholder="e.g. Hakes Brothers" autocomplete="off"></div>
+    </div>
+    <div class="row">
+      <div><label for="t221Deal">Prospecting card <span style="text-transform:none;font-weight:400">(optional)</span></label>
+        <input id="t221Deal" list="t221DealList" placeholder="${deals.length ? 'Pick one of ' + t221Esc(rep.split(' ')[0]) + '’s prospecting cards' : 'No prospecting cards yet'}" autocomplete="off">
+        <datalist id="t221DealList">${deals.map(d => `<option value="${t221Esc(d.name)}">`).join('')}</datalist>
+        <div class="hint">Linking it adds a note to the card, so it counts as a prospecting touch too.</div></div>
+      <div><label for="t221Day">Date</label><input id="t221Day" type="date" value="${today}" min="${minDay}" max="${today}"></div>
+    </div>
+    <label for="t221Notes">Notes <span style="text-transform:none;font-weight:400">(optional)</span></label><textarea id="t221Notes" placeholder="What happened? Next step?"></textarea>
+    <div class="acts"><span class="err" id="t221Err" role="alert"></span><button type="button" class="t221-btn ghost" onclick="t221Close()">Cancel</button><button type="button" class="t221-btn" id="t221Save" onclick="t221Save()">Save ${T221_KINDS[kind].label.toLowerCase()}</button></div>
+  </div>`;
+  const deal = document.getElementById('t221Deal');
+  deal.addEventListener('change', () => { const d = deals.find(x => x.name === deal.value); const co = document.getElementById('t221Company'); if (d && co && !co.value.trim()) co.value = d.name; });
+  t221.formDeals = deals;
+  document.getElementById('t221Contact').focus();
+}
+function t221Kind(k) {
+  if (!t221.form) return; t221.form.kind = k;
+  document.querySelectorAll('#t221Form .t221-kinds button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === k)));
+  const s = document.getElementById('t221Save'); if (s) s.textContent = 'Save ' + T221_KINDS[k].label.toLowerCase();
+}
+function t221Close() { t221.form = null; document.getElementById('t221Form').innerHTML = ''; }
+async function t221Save() {
+  if (!t221.form || t221.saving) return;
+  const err = document.getElementById('t221Err'), btn = document.getElementById('t221Save');
+  const contact = document.getElementById('t221Contact').value.trim(), company = document.getElementById('t221Company').value.trim();
+  const dealName = document.getElementById('t221Deal').value.trim(), day = document.getElementById('t221Day').value, notes = document.getElementById('t221Notes').value.trim();
+  err.textContent = '';
+  if (!contact) { err.textContent = 'Enter who you contacted.'; document.getElementById('t221Contact').focus(); return; }
+  const today = suTodayISO();
+  if (!day || day > today || day < suAddDays(today, -7)) { err.textContent = 'Pick a date from the last 7 days.'; return; }
+  const deal = dealName ? (t221.formDeals || []).find(d => d.name === dealName) : null;
+  if (dealName && !deal) { err.textContent = 'Pick a prospecting card from the list, or leave it blank.'; return; }
+  const rep = t221DefaultRep(), kind = t221.form.kind;
+  t221.saving = true; btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const res = await fetch(T221_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' },
+      body: JSON.stringify({ rep, kind, contact, company: company || null, deal_id: deal ? deal.id : null, notes: notes || null, logged_on: day }) });
+    if (!res.ok) { const t = await res.text(); let m = t; try { m = JSON.parse(t).message || t; } catch (e) {} throw new Error(m); }
+    const row = (await res.json())[0];
+    if (row) t221.rows.unshift(row);
+    if (deal) {
+      const detail = `2-2-1 ${T221_KINDS[kind].label.toLowerCase()}: ${contact}${company && company !== deal.name ? ' (' + company + ')' : ''}${notes ? ' — ' + notes : ''}`;
+      try {
+        await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: CRM_HEADERS, body: JSON.stringify({ deal_id: deal.id, actor: rep, action: 'note', detail }) });
+        const nowIso = new Date().toISOString();
+        await crmUpdateDeal(deal.id, { last_activity_at: nowIso, updated_at: nowIso });
+        deal.last_activity_at = nowIso;
+      } catch (e) { console.warn('2-2-1 card note failed', e); }
+    }
+    t221Close();
+    t221Render();
+    ehMarkDirty();
+  } catch (e) {
+    err.textContent = 'Couldn’t save: ' + e.message;
+  } finally {
+    t221.saving = false;
+    const b = document.getElementById('t221Save'); if (b) { b.disabled = false; b.textContent = 'Save ' + T221_KINDS[t221.form ? t221.form.kind : kind].label.toLowerCase(); }
+  }
+}
+async function t221Delete(id) {
+  if (t221.sure !== id) { t221.sure = id; t221Render(); clearTimeout(t221.sureTimer); t221.sureTimer = setTimeout(() => { if (t221.sure === id) { t221.sure = null; t221Render(); } }, 4000); return; }
+  t221.sure = null;
+  try {
+    const res = await fetch(`${T221_REST}?id=eq.${id}`, { method: 'DELETE', headers: CRM_HEADERS });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    t221.rows = t221.rows.filter(r => r.id !== id);
+    ehMarkDirty();
+  } catch (e) { console.warn('2-2-1 remove failed', e); }
+  t221Render();
+}
 </script>
 </body>
 </html>

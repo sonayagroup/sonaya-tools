@@ -5720,7 +5720,7 @@ const EH_WEIGHTS = {
   res: { followups: 30, prospecting: 25, fresh: 15, outcomes: 15, bids: 10, commitments: 5, p221: 20 },
 };
 const EH_ROLE_LABEL = { com: 'Commercial weighting', res: 'Residential / blend weighting' };
-const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through', p221: '2-2-1 (emails · calls · visits)' };
+const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through', p221: '2-2-1 prospecting' };
 // Components whose row opens the "all accounts" pop-up (2026-11-13, per Pranav).
 const EH_POPUP = new Set(['followups', 'fresh', 'prospecting', 'outcomes', 'p221']);
 const EH_ORDER = ['followups', 'bids', 'fresh', 'outcomes', 'prospecting', 'p221', 'commitments'];
@@ -6018,7 +6018,8 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
     const past = snaps.filter(s => suSameRep(s.rep, cfg.name) && s.snap_date >= suAddDays(today, -9) && s.snap_date <= suAddDays(today, -6) && s.score != null)
       .sort((a, b) => Math.abs(suDaysBetween(a.snap_date, suAddDays(today, -7))) - Math.abs(suDaysBetween(b.snap_date, suAddDays(today, -7))));
     const delta = past.length && score != null ? score - past[0].score : null;
-    return { ...cfg, score, parts, delta, weights: w };
+    const t221Today = typeof t221Credit === 'function' ? t221Credit(t221Counts(t221DayRows(t221rows || [], cfg.name, today))) : null;
+    return { ...cfg, score, parts, delta, weights: w, t221Today };
   });
   return { reps, bidsDue, computedAt: now };
 }
@@ -6070,7 +6071,9 @@ function ehTrendHtml(r) {
   return `<span class="eh-trend ${r.delta > 0 ? 'up' : 'down'}">${r.delta > 0 ? '▲' : '▼'} ${Math.abs(r.delta)} vs last week</span>`;
 }
 function ehCardHtml(r, compact) {
-  const parts = EH_ORDER.filter(k => r.parts[k]).map(k => {
+  const parts = EH_ORDER.filter(k => r.parts[k] || (k === 'p221' && r.t221Today != null)).map(k => {
+    // 2-2-1 before its first full day: shown (today's progress) but not scored yet, so it can't cost points.
+    if (!r.parts[k]) return `<div class="eh-part eh-part-pending" title="Not scored yet — 2-2-1 starts counting after the first full day (2 emails, 2 calls, 1 visit). Log it in 2-2-1 Daily Prospecting at the top of this tab."><span class="eh-part-l">${EH_LABELS[k]}</span><span class="eh-bar"><i style="width:${Math.max(2, 20 * r.t221Today)}%;background:var(--text-muted)"></i></span><span class="eh-part-v">${r.t221Today}/5</span><span class="eh-part-w">today</span></div><div class="eh-pending-note">2-2-1 isn’t scored yet — it counts (×${(r.weights || {}).p221 || 20}) from ${ehEsc(r.short || r.name)}’s first full 2-2-1 day.</div>`;
     const p = r.parts[k], v = Math.round(p.value);
     if (EH_POPUP.has(k) && p.groups) return `<button type="button" class="eh-part eh-part-btn" title="${ehEsc(p.detail)} — click to see every account" onclick="ehOpenModal('${r.name}','${k}')"><span class="eh-part-l">${EH_LABELS[k]} <span class="eh-part-go">›</span></span><span class="eh-bar"><i class="${ehColor(v)}" style="width:${Math.max(2, v)}%"></i></span><span class="eh-part-v">${v}%</span><span class="eh-part-w">×${p.weight}</span></button>`;
     return `<div class="eh-part" title="${ehEsc(p.detail)}"><span class="eh-part-l">${EH_LABELS[k]}</span><span class="eh-bar"><i class="${ehColor(v)}" style="width:${Math.max(2, v)}%"></i></span><span class="eh-part-v">${v}%</span><span class="eh-part-w">×${p.weight}</span></div>`;
@@ -8344,6 +8347,8 @@ const tab=document.querySelector('.tab-btn[data-tab="contacts"]');if(tab)tab.add
 .t221-team .ok { color: var(--status-good); font-weight: 700; }
 .t221-team .no { color: var(--status-critical); font-weight: 700; }
 .t221-team-wrap { overflow-x: auto; }
+.eh-part-pending .eh-part-l, .eh-part-pending .eh-part-v, .eh-part-pending .eh-part-w { color: var(--text-muted); }
+.eh-pending-note { font-size: 11.5px; color: var(--text-muted); margin: -2px 0 4px; }
 .t221-toast { font-size: 13px; font-weight: 600; color: var(--status-good); }
 .eh-dec { display: inline-flex; gap: 6px; margin-left: 8px; vertical-align: middle; }
 .eh-dec button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 7px; padding: 2px 9px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }

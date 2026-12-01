@@ -3738,6 +3738,7 @@ function serializeForm() {
     const optData = {
       id: opt.id,
       name: opt.name,
+      sources: opt.sources || undefined,
       marginOverride: marginCb?.checked ? ($(p + 'marginOverride')?.value || '50') : null,
       jobDetailsOverride: $(p + 'jobDetailsCheck')?.checked ? {
         jobType: $(p + 'jobType')?.value || '',
@@ -3870,6 +3871,7 @@ function deserializeForm(data) {
   // Rebuild options
   (data.options || []).forEach((optData, idx) => {
     const opt = createOption(optData.name || ('Option ' + (idx + 1)));
+    if (Array.isArray(optData.sources)) opt.sources = optData.sources.slice();
     opt.hold = true;                                   // opened as saved: nothing recalculates until someone changes this option
     const p = optPrefixFor(opt);
     if (optData.guide) { opt.guide = optData.guide; }
@@ -4292,6 +4294,17 @@ function getEmailMaterialsList() {
   return getEmailMaterialsForOption(getOpt());
 }
 
+// Email: when a ticked option is the "Final / Combined", the options it was built from are INCLUDED IN it — not "not accepted",
+// and never added to the accepted total a second time. Older Final / Combined options don't record their sources: then the
+// other options count as included when their prices add up to the Final's (within $1). (Dec 1 2026)
+function emailIncludedInFinal(selectedIdxs) {
+  const fin = selectedIdxs.map(i => options[i]).find(o => o && o.name === 'Final / Combined');
+  const out = new Set(); if (!fin) return out;
+  const others = options.map((o, i) => ({ o, i })).filter(x => x.o !== fin && x.o.name !== 'Final / Combined');
+  if (Array.isArray(fin.sources) && fin.sources.length) others.forEach(x => { if (fin.sources.includes(x.o.name)) out.add(x.i); });
+  else { const sum = others.reduce((a, x) => a + getOptionCustomerPrice(x.o), 0); if (others.length && Math.abs(sum - getOptionCustomerPrice(fin)) < 1) others.forEach(x => out.add(x.i)); }
+  return out;
+}
 function getSelectedEmailOptions() {
   const checks = document.querySelectorAll('#epOptionCheckboxes input[type="checkbox"]:checked');
   return Array.from(checks).map(cb => parseInt(cb.value)).filter(i => i < options.length);
@@ -4398,13 +4411,17 @@ function refreshEmailPreview() {
     if (selectedIdxs.length === 0) {
       html += '<div class="ep-sec-value" style="color:#c62828;font-weight:600">No options selected — check at least one option above.</div>';
     }
+    const inFinal = emailIncludedInFinal(selectedIdxs);
     options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx);
+      const isIncluded = inFinal.has(idx) && !selectedSet.has(idx);
+      const isAccepted = selectedSet.has(idx) && !inFinal.has(idx);
       const optPrice = fmt(getOptionCustomerPrice(opt));
       const statusBadge = isAccepted
         ? '<span style="background:#2e7d32;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">ACCEPTED</span>'
+        : (inFinal.has(idx))
+        ? '<span style="background:#1d5fa8;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">INCLUDED IN FINAL / COMBINED</span>'
         : '<span style="background:#c62828;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">NOT ACCEPTED</span>';
-      html += '<div class="ep-option-block" style="' + (!isAccepted ? 'opacity:0.6' : '') + '"><h4>' + escHtml(opt.name) + ' — ' + optPrice + ' ' + statusBadge + '</h4>';
+      html += '<div class="ep-option-block" style="' + (!isAccepted && !inFinal.has(idx) ? 'opacity:0.6' : '') + '"><h4>' + escHtml(opt.name) + ' — ' + optPrice + ' ' + statusBadge + '</h4>';
       if (isAccepted) {
         const optMaterials = getEmailMaterialsForOption(opt);
         html += '<div class="ep-sec-label">Materials Needed:</div>';
@@ -4423,12 +4440,13 @@ function refreshEmailPreview() {
     html += '<div class="ep-detail-row"><span class="ep-detail-label">Total Amount</span><span class="ep-detail-value ep-amount">' + singlePrice + '</span></div>';
   } else {
     let grandTotal = 0;
+    const inFinalD = emailIncludedInFinal(selectedIdxs);
     options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx);
+      const isAccepted = selectedSet.has(idx) && !inFinalD.has(idx);
       const optPrice = getOptionCustomerPrice(opt);
       if (isAccepted) grandTotal += optPrice;
-      const statusTag = isAccepted ? '' : ' (Not Accepted)';
-      html += '<div class="ep-detail-row" style="' + (!isAccepted ? 'opacity:0.5;text-decoration:line-through' : '') + '"><span class="ep-detail-label">' + escHtml(opt.name) + statusTag + '</span><span class="ep-detail-value ep-amount">' + fmt(optPrice) + '</span></div>';
+      const statusTag = isAccepted ? '' : inFinalD.has(idx) ? ' (in Final / Combined)' : ' (Not Accepted)';
+      html += '<div class="ep-detail-row" style="' + (inFinalD.has(idx) ? 'opacity:0.7' : !isAccepted ? 'opacity:0.5;text-decoration:line-through' : '') + '"><span class="ep-detail-label">' + escHtml(opt.name) + statusTag + '</span><span class="ep-detail-value ep-amount">' + fmt(optPrice) + '</span></div>';
     });
     html += '<div class="ep-detail-row" style="border-top:2px solid var(--navy);margin-top:4px;padding-top:6px"><span class="ep-detail-label" style="font-weight:800">Accepted Total</span><span class="ep-detail-value ep-amount" style="font-size:1.25rem">' + fmt(grandTotal) + '</span></div>';
   }
@@ -4500,10 +4518,11 @@ function copyEmailPlainText() {
     }
   } else {
     // Multiple options — show ALL with accepted/not accepted
+    const inFinalT = emailIncludedInFinal(selectedIdxs);
     options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx);
+      const isAccepted = selectedSet.has(idx) && !inFinalT.has(idx);
       const optPrice = fmt(getOptionCustomerPrice(opt));
-      const status = isAccepted ? '✅ ACCEPTED' : '❌ NOT ACCEPTED';
+      const status = isAccepted ? '✅ ACCEPTED' : inFinalT.has(idx) ? '➕ INCLUDED IN FINAL / COMBINED' : '❌ NOT ACCEPTED';
       text += opt.name + ' — ' + optPrice + '  ' + status + '\n';
       if (isAccepted) {
         const optMaterials = getEmailMaterialsForOption(opt);
@@ -4520,11 +4539,12 @@ function copyEmailPlainText() {
     text += 'Total Amount: ' + singlePrice + '\n';
   } else {
     let grandTotal = 0;
+    const inFinalT2 = emailIncludedInFinal(selectedIdxs);
     options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx);
+      const isAccepted = selectedSet.has(idx) && !inFinalT2.has(idx);
       const optPrice = getOptionCustomerPrice(opt);
       if (isAccepted) grandTotal += optPrice;
-      const statusTag = isAccepted ? '' : ' (Not Accepted)';
+      const statusTag = isAccepted ? '' : inFinalT2.has(idx) ? ' (in Final / Combined)' : ' (Not Accepted)';
       text += opt.name + statusTag + ': ' + fmt(optPrice) + '\n';
     });
     text += 'Accepted Total: ' + fmt(grandTotal) + '\n';
@@ -4647,6 +4667,7 @@ function createFinalCombined() {
 
   // Create new Final / Combined option
   const combined = createOption('Final / Combined');
+  combined.sources = selectedOpts.map(o => o.name);     // which options it was built from (shown as 'Included in Final' in the email)
   const cp = optPrefixFor(combined);
   combined.guide.auto = false;                         // labor is copied from the accepted options, not recalculated
   _restoring = true;                                   // no auto rows while copying

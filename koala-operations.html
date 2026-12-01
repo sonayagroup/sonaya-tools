@@ -483,6 +483,23 @@ body {
 .crm-followup-name { font-size: 13.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crm-followup-meta { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crm-followup-when { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 10px; white-space: nowrap; flex: 0 0 auto; }
+.crm-fu-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.crm-fu-tabs button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-secondary); border-radius: 999px; padding: 5px 12px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.crm-fu-tabs button b { color: var(--text-primary); margin-left: 4px; font-variant-numeric: tabular-nums; }
+.crm-fu-tabs button.overdue b { color: var(--status-critical); }
+.crm-fu-tabs button.today b { color: var(--status-warn); }
+.crm-fu-tabs button[aria-selected="true"] { border-color: var(--brand-teal); background: var(--brand-teal-light); color: var(--text-primary); }
+.crm-fu-more { border: none; background: none; color: var(--brand-teal); font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; padding: 6px 8px; }
+.crm-quick button.won { color: var(--status-good); font-weight: 700; font-size: 12px; }
+.crm-quick button.lost { color: var(--status-critical); font-weight: 700; font-size: 12px; }
+.crm-followup-row > div:first-child { flex: 1 1 auto; }
+.crm-followup-row .crm-quick { margin: 0 8px 0 auto; width: 196px; justify-content: flex-start; }   /* fixed column so the icons line up row to row */
+.crm-followup-row .crm-quick button { min-width: 34px; }
+.crm-followup-row > .crm-followup-when { flex: 0 0 158px; box-sizing: border-box; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crm-followup-row .crm-sm-move { border: 1px solid currentColor; background: transparent; border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.crm-followup-row .crm-sm-move.won { color: var(--status-good); }
+.crm-followup-row .crm-sm-move.declined { color: var(--status-critical); }
+@media (max-width: 640px) { .crm-followup-row { flex-wrap: wrap; } .crm-followup-row .crm-quick { order: 3; margin: 4px 0 0; } }
 .crm-followup-summary { font-size: 12.5px; color: var(--text-secondary); padding: 4px 8px; }
 .crm-followup-summary b { color: var(--text-primary); }
 .crm-followup-empty { font-size: 13px; color: var(--text-muted); padding: 6px 8px; }
@@ -1252,7 +1269,7 @@ body.of-touring { overflow-x: hidden; }
     <div class="section-title">Bids Due Soon <span class="section-title-sub">— estimating deals with a bid deadline in the next 48 hours (or already passed) that haven't moved to Estimate Completed. Rule: send 24+ hours before the deadline.</span></div>
     <div id="ehBidsDue" style="margin-bottom:24px;"></div>
 
-    <div class="section-title">Follow-Ups <span class="section-title-sub">— set a "follow up on" date from any deal; tap a row here to open it</span></div>
+    <div class="section-title">Follow-Ups <span class="section-title-sub">— most urgent first; use the quick buttons to log a follow-up, or tap a row to open the deal</span></div>
     <div class="crm-followup-panel">
       <div class="crm-followup-toolbar">
         <select class="control-select" id="crmFollowupRepFilter" onchange="crmHandleFollowupFilterChange()">
@@ -3802,6 +3819,7 @@ function crmMarketBadge(market) {
   if (!market) return '';
   return `<span class="crm-market-badge crm-market-${crmMarketCls(market)}">${crmEsc(market)}</span>`;
 }
+let crmFuTab = null, crmFuShowAll = false;   // Follow-Ups tab + "Show all" (12/1/2026)
 let crmFollowupRepFilter = ''; // '' = all reps — drives the Follow-Ups panel above the board
 
 function crmEsc(s) {
@@ -4217,6 +4235,7 @@ function crmFollowupBadge(d, todayStr) {
   const meta = CRM_FOLLOWUP_TIER_META[tier];
   return `<span class="crm-followup-when ${meta.cls}" title="Next follow-up">\u{1F4C5} ${crmEsc(crmFollowupWhenLabel(d, tier, todayStr))}</span>`;
 }
+function crmFuPick(k) { crmFuTab = k; crmFuShowAll = false; crmRenderFollowupPanel(); }
 function crmHandleFollowupFilterChange() {
   crmFollowupRepFilter = document.getElementById('crmFollowupRepFilter').value || '';
   crmRenderFollowupPanel();
@@ -4263,31 +4282,28 @@ function crmRenderFollowupPanel() {
         <div class="crm-followup-name">${crmEsc(d.name)}</div>
         <div class="crm-followup-meta">${crmEsc(d.stage)} · ${crmEsc(repsStr)}</div>
       </div>
-      ${crmQuickHtml(d)}<span class="crm-followup-when ${CRM_FOLLOWUP_TIER_META[tierKey].cls}">${crmEsc(crmFollowupWhenLabel(d, tierKey, todayStr))}</span>
+      ${crmQuickHtml(d)}${crmEstQuickHtml(d)}<span class="crm-followup-when ${CRM_FOLLOWUP_TIER_META[tierKey].cls}">${crmEsc(crmFollowupWhenLabel(d, tierKey, todayStr))}</span>
     </div>`;
   };
 
+  // One group at a time behind count tabs, most urgent first; top 5 rows + "Show all" (12/1/2026, per Pranav).
+  const smRow = (d) => { const k = smClosedMap.get(d.id); return `<div class="crm-followup-row" onclick="openCrmDealModal('${d.id}')"><div style="min-width:0;"><div class="crm-followup-name">${crmEsc(d.name)}</div><div class="crm-followup-meta">${crmEsc(d.stage)} · ${crmEsc((d.reps || []).join(', ') || 'unassigned')}</div></div><button type="button" class="crm-sm-move ${k}" title="${k === 'won' ? 'Won' : 'Declined'} in ServiceMinder" onclick="event.stopPropagation();crmEstQuick('${d.id}','${k === 'won' ? 'won' : 'lost'}',this)">${k === 'won' ? 'Won in ServiceMinder — move to Estimate Won' : 'Declined in ServiceMinder — move to Estimate Lost'}</button></div>`; };
+  const TABS = [
+    { key: 'overdue', label: 'Overdue', rows: tiers.overdue, row: (d) => dealRow(d, 'overdue') },
+    { key: 'today', label: 'Due today', rows: tiers.today, row: (d) => dealRow(d, 'today') },
+    { key: 'sm', label: 'Closed in ServiceMinder', rows: smDone, row: smRow },
+    { key: 'soon', label: 'This week', rows: tiers.soon, row: (d) => dealRow(d, 'soon') },
+    { key: 'later', label: 'Later', rows: tiers.later, row: (d) => dealRow(d, 'later') },
+    { key: 'none', label: 'No date', rows: tiers.none, row: (d) => dealRow(d, 'none') },
+  ].filter(t => t.rows.length);
   let html = '';
-  if (smDone.length) html += `<div class="crm-followup-group"><div class="crm-followup-group-title">Closed in ServiceMinder — move the card (${smDone.length})</div>
-      ${smDone.map(d => `<div class="crm-followup-row" onclick="openCrmDealModal('${d.id}')"><div style="min-width:0;"><div class="crm-followup-name">${crmEsc(d.name)}</div><div class="crm-followup-meta">${crmEsc(d.stage)} · ${crmEsc((d.reps || []).join(', ') || 'unassigned')}</div></div><span class="crm-sm-closed ${smClosedMap.get(d.id)}">${smClosedMap.get(d.id) === 'won' ? 'Won — move to Estimate Won' : 'Declined — move to Estimate Lost'}</span></div>`).join('')}</div>`;
-  ['overdue', 'today', 'soon'].forEach(key => {
-    if (!tiers[key].length) return;
-    html += `<div class="crm-followup-group">
-      <div class="crm-followup-group-title">${CRM_FOLLOWUP_TIER_META[key].label} (${tiers[key].length})</div>
-      ${tiers[key].map(d => dealRow(d, key)).join('')}
-    </div>`;
-  });
-
-  // "Scheduled" and "No date set" are summarized rather than listed in full — those aren't
-  // actionable today, and the "no date set" bucket in particular can be large before a stage's
-  // deals have been given follow-up dates for the first time.
-  if (tiers.later.length) {
-    const next3 = tiers.later.slice(0, 3).map(d => `${d.name} (${crmFollowupWhenLabel(d, 'later', todayStr)})`).join(', ');
-    html += `<div class="crm-followup-summary"><b>${tiers.later.length}</b> scheduled later${next3 ? ' — next up: ' + crmEsc(next3) : ''}</div>`;
-  }
-  if (tiers.none.length) {
-    const oldest3 = tiers.none.slice(0, 3).map(d => `${d.name} (${crmDaysStale(d.last_activity_at)}d)`).join(', ');
-    html += `<div class="crm-followup-summary"><b>${tiers.none.length}</b> have no follow-up date set${oldest3 ? ' — oldest untouched: ' + crmEsc(oldest3) : ''}. Open a deal to set one.</div>`;
+  if (TABS.length) {
+    if (!TABS.some(t => t.key === crmFuTab)) { crmFuTab = TABS[0].key; crmFuShowAll = false; }
+    const cur = TABS.find(t => t.key === crmFuTab);
+    const shown = crmFuShowAll ? cur.rows : cur.rows.slice(0, 5);
+    html += `<div class="crm-fu-tabs" role="tablist" aria-label="Follow-ups">${TABS.map(t => `<button type="button" role="tab" class="${t.key}" aria-selected="${t.key === crmFuTab}" onclick="crmFuPick('${t.key}')">${t.label}<b>${t.rows.length}</b></button>`).join('')}</div>
+      <div class="crm-followup-group" role="tabpanel">${cur.key === 'none' ? '<div class="crm-followup-summary">No follow-up date yet — oldest untouched first. Open a deal to set one, or use the quick buttons.</div>' : ''}${shown.map(cur.row).join('')}
+      ${cur.rows.length > 5 ? `<button type="button" class="crm-fu-more" onclick="crmFuShowAll=!crmFuShowAll;crmRenderFollowupPanel()">${crmFuShowAll ? 'Show fewer ▴' : `Show all ${cur.rows.length} ▾`}</button>` : ''}</div>`;
   }
 
   panelEl.innerHTML = html || `<div class="crm-followup-empty">Nothing in the active pipeline${crmFollowupRepFilter ? ' for ' + crmEsc(crmFollowupRepFilter) : ''}.</div>`;
@@ -4388,6 +4404,47 @@ async function crmQuickTouch(id, kind, btn) {
     document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = false; });
   }
 }
+// Estimate Completed (12/1/2026): followed up -> next follow-up in 14 days; Won / Lost close the deal. Undo restores it.
+const CRM_EST_FOLLOWUP_DAYS = 14;
+function crmEstQuickHtml(d) {
+  if (d.stage !== 'Estimate Completed') return '';
+  const nx = crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS));
+  return `<div class="crm-quick" onclick="event.stopPropagation()" ondragstart="event.stopPropagation()">
+    <button type="button" draggable="false" title="Called — next follow-up ${suShort(nx)}" aria-label="Called ${crmEsc(d.name)}" onclick="crmEstQuick('${d.id}','call',this)">📞</button>
+    <button type="button" draggable="false" title="Emailed — next follow-up ${suShort(nx)}" aria-label="Emailed ${crmEsc(d.name)}" onclick="crmEstQuick('${d.id}','email',this)">✉️</button>
+    <button type="button" draggable="false" class="won" title="Won — move to Estimate Won" onclick="crmEstQuick('${d.id}','won',this)">Won</button>
+    <button type="button" draggable="false" class="lost" title="Lost — move to Estimate Lost (follow-ups stop)" onclick="crmEstQuick('${d.id}','lost',this)">Lost</button></div>`;
+}
+async function crmEstQuick(id, action, btn) {
+  const d = crmDeals.find(x => x.id === id);
+  if (!d || !CRM_ESTIMATE_ACTIVE.includes(d.stage)) return;
+  document.querySelectorAll(`[onclick^="crmEstQuick('${id}'"]`).forEach(b => { b.disabled = true; });
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, due_complete: !!d.due_complete };
+  const nowIso = new Date().toISOString(), actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
+  let patch, detail, msg;
+  if (action === 'won' || action === 'lost') {
+    const to = action === 'won' ? 'Estimate Won' : 'Estimate Lost', inStage = crmDeals.filter(x => x.stage === to);
+    patch = { stage: to, position: inStage.length ? Math.max(...inStage.map(x => Number(x.position) || 0)) + 1 : 0, updated_at: nowIso, last_activity_at: nowIso };
+    detail = `${action === 'won' ? '✓ Marked won' : '✕ Marked lost'} — ${prev.stage} → ${to} (follow-ups stop)`;
+    msg = `${action === 'won' ? '✓ <b>Won</b>' : '✕ <b>Lost</b>'} ${crmEsc(d.name)} · moved to ${to}`;
+  } else {
+    const fu = crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS)), q = CRM_QUICK[action];
+    patch = { next_followup_date: fu, updated_at: nowIso, last_activity_at: nowIso };
+    detail = `${q.icon} ${q.label} (estimate follow-up) · next follow-up ${suShort(fu)}`;
+    msg = `${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · next follow-up ${new Date(fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(fu)}`;
+  }
+  try {
+    await crmUpdateDeal(id, patch);
+    const res = await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' }, body: JSON.stringify({ deal_id: id, actor, action: 'note', detail }) });
+    const act = res.ok ? (await res.json())[0] : null;
+    crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
+    crmQuickToast(`<span class="msg">${msg}</span>${act ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
+    await renderCrmTab();
+  } catch (e) {
+    crmQuickToast(`<span class="msg">Couldn’t save: ${crmEsc(e.message)}</span>`, 6000);
+    document.querySelectorAll(`[onclick^="crmEstQuick('${id}'"]`).forEach(b => { b.disabled = false; });
+  }
+}
 function crmQuickToast(html, ms) {
   let t = document.getElementById('crmQuickToast');
   if (!t) { t = document.createElement('div'); t.id = 'crmQuickToast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
@@ -4415,7 +4472,7 @@ async function crmQuickUndo() {
   const q = crmQuick; crmQuick = null;
   if (!q) return;
   try {
-    await crmUpdateDeal(q.id, { stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() });
+    await crmUpdateDeal(q.id, Object.assign({ stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() }, 'due_complete' in q.prev ? { due_complete: q.prev.due_complete } : {}));
     if (q.actId) await fetch(`${CRM_ACTIVITY_REST}?id=eq.${q.actId}`, { method: 'DELETE', headers: CRM_HEADERS });
     ehMarkDirty();
     crmQuickToast('<span class="msg">Undone</span>', 2500);
@@ -4454,7 +4511,7 @@ function crmCardHtml(d) {
       ${crmAvatarRow(d.reps)}
       <div class="crm-badge-row">${followup}${due}${age}</div>
     </div>
-    ${crmQuickHtml(d)}
+    ${crmQuickHtml(d)}${crmEstQuickHtml(d)}
   </div>`;
 }
 function crmColumn(stageName, deals) {

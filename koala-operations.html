@@ -494,6 +494,21 @@ body {
 .crm-flow-sep { flex: 0 0 auto; width: 40px; align-self: center; display: flex; align-items: center; justify-content: center; height: 90px; margin: 0 4px; color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; border-left: 1px dashed var(--border); border-right: 1px dashed var(--border); }
 .crm-card-value { font-size: 14.5px; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; }
 .crm-card.crm-dragging { opacity: .35; }
+.crm-card-contact { font-size: 12.5px; color: var(--text-secondary); margin: -4px 0 9px; overflow-wrap: anywhere; }
+.crm-card-contact a { color: var(--brand-teal); font-weight: 600; text-decoration: none; }
+.crm-quick { display: inline-flex; gap: 4px; flex: 0 0 auto; }
+.crm-quick button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 7px; padding: 3px 7px; font-size: 13px; line-height: 1.2; cursor: pointer; }
+.crm-quick button:hover { border-color: var(--brand-teal); }
+.crm-quick button:disabled { opacity: .5; cursor: default; }
+.crm-card .crm-quick { margin-top: 10px; }
+.crm-card .crm-quick button { flex: 1 1 0; }
+.crm-card .crm-quick { display: flex; }
+.crm-followup-row .crm-quick { margin: 0 8px; }
+#crmQuickToast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 3000; max-width: min(560px, calc(100vw - 24px)); background: var(--text-primary); color: var(--surface-card); border-radius: 12px; padding: 10px 12px; box-shadow: 0 8px 24px rgba(0,0,0,.25); font-size: 13.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#crmQuickToast[hidden] { display: none; }
+#crmQuickToast .msg { flex: 1 1 220px; }
+#crmQuickToast button { border: 1px solid currentColor; background: transparent; color: inherit; border-radius: 8px; padding: 4px 10px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+#crmQuickToast input { flex: 1 1 200px; padding: 6px 8px; border-radius: 7px; border: none; font: inherit; font-size: 13px; color: #111; background: #fff; }
 .crm-column.crm-drop-target { outline: 3px dashed var(--cat-1); outline-offset: -3px; }
 .crm-add-deal-btn { background: var(--brand-teal); color: #fff; border: none; border-radius: var(--radius-sm); padding: 6px 16px; font-size: 13px; font-weight: 600; cursor: pointer; }
 .crm-form-row { margin-bottom: 12px; }
@@ -4248,7 +4263,7 @@ function crmRenderFollowupPanel() {
         <div class="crm-followup-name">${crmEsc(d.name)}</div>
         <div class="crm-followup-meta">${crmEsc(d.stage)} · ${crmEsc(repsStr)}</div>
       </div>
-      <span class="crm-followup-when ${CRM_FOLLOWUP_TIER_META[tierKey].cls}">${crmEsc(crmFollowupWhenLabel(d, tierKey, todayStr))}</span>
+      ${crmQuickHtml(d)}<span class="crm-followup-when ${CRM_FOLLOWUP_TIER_META[tierKey].cls}">${crmEsc(crmFollowupWhenLabel(d, tierKey, todayStr))}</span>
     </div>`;
   };
 
@@ -4299,6 +4314,7 @@ function crmDealsByStage(dealsList) {
 function crmDealMatchesSearch(d, qLower) {
   if (!qLower) return true;
   if ((d.name || '').toLowerCase().includes(qLower)) return true;
+  if ([d.contact_name, d.contact_phone, d.contact_email].some(v => (v || '').toLowerCase().includes(qLower))) return true;
   return (d.reps || []).some(r => (r || '').toLowerCase().includes(qLower));
 }
 function crmSearchFilteredDeals() {
@@ -4332,6 +4348,88 @@ function renderCrmBoards() {
     status.style.display = 'none';
   }
 }
+// ---- Prospecting cadence (12/1/2026, per Pranav): 7 / 14 / 30 days, then On Hold. No date picking. ----
+// A touch at this stage -> [next stage, days until the next follow-up]. Weekend dates move to Monday.
+const CRM_CADENCE = {
+  'Prospecting List': ['Prospecting 1st Contact', 7],
+  'Prospecting 1st Contact': ['Prospecting 2nd Contact', 14],
+  'Prospecting 2nd Contact': ['Prospecting 3rd Contact', 30],
+  'Prospecting 3rd Contact': ['Prospecting On Hold', null],
+};
+const CRM_QUICK = { call: { icon: '📞', label: 'Called' }, email: { icon: '✉️', label: 'Emailed' }, visit: { icon: '🚶', label: 'Visited' } };
+function crmBizDate(iso) { let d = iso; for (let i = 0; i < 3 && [0, 6].includes(new Date(d + 'T12:00:00').getDay()); i++) d = suAddDays(d, 1); return d; }
+function crmCadenceNext(stage) { const c = CRM_CADENCE[stage]; return c ? { stage: c[0], days: c[1], fu: c[1] == null ? null : crmBizDate(suAddDays(localTodayISO(), c[1])) } : null; }
+function crmFmtPhone(raw) { const t = String(raw || '').trim(); const dg = t.replace(/\D/g, ''); const d10 = dg.length === 11 && dg[0] === '1' ? dg.slice(1) : dg; return d10.length === 10 ? `(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}` : t; }
+function crmQuickHtml(d) {
+  const nx = crmCadenceNext(d.stage);
+  if (!nx) return '';
+  const what = nx.fu ? `moves to ${nx.stage.replace('Prospecting ', '')}, next follow-up in ${nx.days} days` : 'no response after 3 contacts — moves to On Hold';
+  return `<div class="crm-quick" onclick="event.stopPropagation()" ondragstart="event.stopPropagation()">${Object.keys(CRM_QUICK).map(k => `<button type="button" draggable="false" title="${CRM_QUICK[k].label} — ${what}" aria-label="${CRM_QUICK[k].label} ${crmEsc(d.name)}" onclick="crmQuickTouch('${d.id}','${k}',this)">${CRM_QUICK[k].icon}</button>`).join('')}</div>`;
+}
+let crmQuick = null;   // last one-tap touch, for Add note / Undo
+async function crmQuickTouch(id, kind, btn) {
+  const d = crmDeals.find(x => x.id === id), nx = d && crmCadenceNext(d.stage);
+  if (!d || !nx) return;
+  document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = true; });
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null };
+  const inStage = crmDeals.filter(x => x.stage === nx.stage), nowIso = new Date().toISOString();
+  const actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
+  const q = CRM_QUICK[kind];
+  const detail = `${q.icon} ${q.label} — ${prev.stage.replace('Prospecting ', '')} → ${nx.stage.replace('Prospecting ', '')}${nx.fu ? ` · next follow-up ${suShort(nx.fu)}` : ' · no response after 3 contacts'}`;
+  try {
+    await crmUpdateDeal(id, { stage: nx.stage, position: inStage.length ? Math.max(...inStage.map(x => Number(x.position) || 0)) + 1 : 0, next_followup_date: nx.fu, updated_at: nowIso, last_activity_at: nowIso });
+    const res = await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' }, body: JSON.stringify({ deal_id: id, actor, action: 'note', detail }) });
+    const act = res.ok ? (await res.json())[0] : null;
+    crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
+    crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · ${nx.fu ? `now ${crmEsc(nx.stage.replace('Prospecting ', ''))} · next follow-up ${new Date(nx.fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(nx.fu)}` : 'moved to On Hold'}</span>${act ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
+    await renderCrmTab();
+  } catch (e) {
+    crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
+    document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = false; });
+  }
+}
+function crmQuickToast(html, ms) {
+  let t = document.getElementById('crmQuickToast');
+  if (!t) { t = document.createElement('div'); t.id = 'crmQuickToast'; t.setAttribute('role', 'status'); document.body.appendChild(t); }
+  t.innerHTML = html; t.hidden = false;
+  clearTimeout(crmQuickToast._t);
+  if (ms) crmQuickToast._t = setTimeout(() => { if (!t.querySelector('input')) t.hidden = true; }, ms);
+}
+function crmQuickNote() {
+  if (!crmQuick || !crmQuick.actId) return;
+  crmQuickToast(`<input id="crmQuickNoteIn" placeholder="Note for ${crmEsc(crmQuick.name)}…" maxlength="500"><button type="button" onclick="crmQuickNoteSave()">Save</button><button type="button" onclick="document.getElementById('crmQuickToast').hidden=true">Skip</button>`);
+  const i = document.getElementById('crmQuickNoteIn'); i.focus();
+  i.addEventListener('keydown', e => { if (e.key === 'Enter') crmQuickNoteSave(); if (e.key === 'Escape') document.getElementById('crmQuickToast').hidden = true; });
+}
+async function crmQuickNoteSave() {
+  const i = document.getElementById('crmQuickNoteIn'), note = i ? i.value.trim() : '';
+  if (!crmQuick || !note) { document.getElementById('crmQuickToast').hidden = true; return; }
+  try {
+    const res = await fetch(`${CRM_ACTIVITY_REST}?id=eq.${crmQuick.actId}`, { method: 'PATCH', headers: CRM_HEADERS, body: JSON.stringify({ detail: crmQuick.detail + ' — ' + note }) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    crmQuick.detail += ' — ' + note;
+    crmQuickToast('<span class="msg">✓ Note saved</span>', 2500);
+  } catch (e) { crmQuickToast(`<span class="msg">Couldn’t save the note: ${crmEsc(e.message)}</span>`, 5000); }
+}
+async function crmQuickUndo() {
+  const q = crmQuick; crmQuick = null;
+  if (!q) return;
+  try {
+    await crmUpdateDeal(q.id, { stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() });
+    if (q.actId) await fetch(`${CRM_ACTIVITY_REST}?id=eq.${q.actId}`, { method: 'DELETE', headers: CRM_HEADERS });
+    ehMarkDirty();
+    crmQuickToast('<span class="msg">Undone</span>', 2500);
+    await renderCrmTab();
+  } catch (e) { crmQuickToast(`<span class="msg">Couldn’t undo: ${crmEsc(e.message)}</span>`, 5000); }
+}
+function crmContactHtml(d) {
+  if (!d.contact_name && !d.contact_phone && !d.contact_email) return '';
+  const bits = [];
+  if (d.contact_name) bits.push(crmEsc(d.contact_name));
+  if (d.contact_phone) bits.push(`<a href="tel:${crmEsc(String(d.contact_phone).replace(/[^\d+]/g, ''))}" onclick="event.stopPropagation()">${crmEsc(d.contact_phone)}</a>`);
+  if (d.contact_email) bits.push(`<a href="mailto:${crmEsc(d.contact_email)}" onclick="event.stopPropagation()" title="${crmEsc(d.contact_email)}">✉ email</a>`);
+  return `<div class="crm-card-contact">👤 ${bits.join(' · ')}</div>`;
+}
 function crmCardHtml(d) {
   // Won / lost / dead deals are closed: no follow-up prompt, no overdue flag (11/30/2026, per Frank).
   const closed = CRM_TERMINAL_STAGES.has(d.stage);
@@ -4350,11 +4448,13 @@ function crmCardHtml(d) {
       onclick="openCrmDealModal('${d.id}')" role="button" tabindex="0">
     ${marketHtml}
     <div class="crm-card-name">${crmEsc(d.name)}${notesIcon}</div>
+    ${crmContactHtml(d)}
     ${valueHtml}
     <div class="crm-card-meta">
       ${crmAvatarRow(d.reps)}
       <div class="crm-badge-row">${followup}${due}${age}</div>
     </div>
+    ${crmQuickHtml(d)}
   </div>`;
 }
 function crmColumn(stageName, deals) {
@@ -4490,6 +4590,11 @@ function openCrmDealModal(id, presetStage) {
         <button type="button" class="crm-btn crm-btn-secondary" style="padding:7px 10px;font-size:12px;white-space:nowrap;" onclick="document.getElementById('crmFFollowup').value=''">Clear</button>
       </div>
     </div>
+    <div class="crm-form-grid" style="grid-template-columns:1fr 1fr 1fr;">
+      <div class="crm-form-row"><label>Contact</label><input class="crm-form-input" id="crmFContact" value="${crmEsc(deal ? deal.contact_name || '' : '')}" placeholder="Name" autocomplete="off"></div>
+      <div class="crm-form-row"><label>Phone</label><input class="crm-form-input" id="crmFPhone" value="${crmEsc(deal ? deal.contact_phone || '' : '')}" inputmode="tel" autocomplete="off"></div>
+      <div class="crm-form-row"><label>Email</label><input class="crm-form-input" id="crmFEmail" type="email" value="${crmEsc(deal ? deal.contact_email || '' : '')}" autocomplete="off"></div>
+    </div>
     <div class="crm-form-row"><label>Notes</label><textarea class="crm-form-textarea" id="crmFNotes" placeholder="Optional">${crmEsc(deal ? deal.notes || '' : '')}</textarea></div>
     <div class="crm-form-error" id="crmFormError" style="display:none;"></div>
     ${isEdit ? `<div class="crm-form-row">
@@ -4544,13 +4649,16 @@ async function crmSaveCurrentDeal() {
   const dueComplete = document.getElementById('crmFDueComplete').checked || (closedStage && !!dueDate);
   const nextFollowupDate = closedStage ? null : (document.getElementById('crmFFollowup').value || null);
   const notes = document.getElementById('crmFNotes').value.trim() || null;
+  const contact_name = document.getElementById('crmFContact').value.trim() || null;
+  const contact_phone = crmFmtPhone(document.getElementById('crmFPhone').value) || null;
+  const contact_email = document.getElementById('crmFEmail').value.trim() || null;
   const nowIso = new Date().toISOString();
   const saveBtn = document.querySelector('#crmStageModalFooter .crm-btn-primary');
   if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026'; }
   try {
     if (crmEditingId) {
       const existing = crmDeals.find(d => d.id === crmEditingId);
-      const patch = { name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, updated_at: nowIso, last_activity_at: nowIso };
+      const patch = { name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, updated_at: nowIso, last_activity_at: nowIso };
       if (existing && existing.stage !== stage) {
         const groups = crmDealsByStage();
         const target = groups[stage] || [];
@@ -4572,6 +4680,7 @@ async function crmSaveCurrentDeal() {
         if (!!existing.due_complete !== dueComplete) changes.push(`Due complete: ${dueComplete ? 'yes' : 'no'}`);
         if ((existing.next_followup_date || null) !== nextFollowupDate) changes.push(`Follow up on: ${existing.next_followup_date || '—'} → ${nextFollowupDate || '—'}`);
         if ((existing.notes || '') !== (notes || '')) changes.push('Notes updated');
+        if ((existing.contact_name || null) !== contact_name || (existing.contact_phone || null) !== contact_phone || (existing.contact_email || null) !== contact_email) changes.push('Contact info updated');
         if (changes.length) {
           await crmLogActivity(crmEditingId, existing.stage !== stage ? 'stage_change' : 'edited', changes.join('; '));
         }
@@ -4580,7 +4689,7 @@ async function crmSaveCurrentDeal() {
       const groups = crmDealsByStage();
       const target = groups[stage] || [];
       const position = target.length ? Math.max(...target.map(d => d.position)) + 1 : 0;
-      const created = await crmCreateDeal({ name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, position, last_activity_at: nowIso });
+      const created = await crmCreateDeal({ name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, position, last_activity_at: nowIso });
       await crmLogActivity(created.id, 'created', `Deal created in ${stage}${reps.length ? ' — assigned to ' + reps.join(', ') : ''}`);
     }
     closeCrmStageModal();
@@ -8480,9 +8589,10 @@ function t221IsEstimator() { return !!(currentUser && EH_REPS.some(r => suSameRe
 // Estimators log their own 2-2-1; admins can log for any estimator; everyone else can view.
 function t221CanLog() { return t221IsAdmin() || t221IsEstimator(); }
 function t221DefaultRep() {
-  if (t221.rep) return t221.rep;
   const me = currentUser && currentUser.name;
-  if (me && t221IsEstimator()) return me;
+  if (me && t221IsEstimator()) return me;   // estimators always log as themselves
+  if (t221.rep) return t221.rep;
+  try { const v = localStorage.getItem('koala_t221_rep'); if (v && EH_REPS.some(r => r.name === v)) return v; } catch (e) {}
   return EH_REPS[0].name;
 }
 
@@ -8555,7 +8665,7 @@ function t221Render() {
     <div class="t221-h">Team today</div>
     <div class="t221-team-wrap"><table class="t221-team"><thead><tr><th>Estimator</th><th>Today</th><th>2-2-1 days this week</th><th>2-2-1 score (last 5 workdays)</th></tr></thead><tbody>${team}</tbody></table></div>`;
 }
-function t221PickRep(v) { t221.rep = v; t221.form = null; t221.sure = null; document.getElementById('t221Form').innerHTML = ''; t221Render(); }
+function t221PickRep(v) { t221.rep = v; try { localStorage.setItem('koala_t221_rep', v); } catch (e) {} t221.form = null; t221.sure = null; document.getElementById('t221Form').innerHTML = ''; t221Render(); }
 
 function t221Open(kind) {
   const rep = t221DefaultRep(), today = suTodayISO();
@@ -8571,7 +8681,9 @@ function t221Open(kind) {
       <div><label for="t221Day">Date</label><input id="t221Day" type="date" value="${today}" min="${minDay}" max="${today}"></div>
       <div><label class="t221-chk"><input type="checkbox" id="t221Add" onchange="document.getElementById('t221AddMore').hidden=!this.checked"> Add to Prospecting pipeline</label>
         <div class="hint">2-2-1 is for new prospects. This creates a card for them at Prospecting 1st Contact, assigned to ${t221Esc(rep.split(' ')[0])}. Follow-ups on that card count as prospecting touches.</div>
-        <div id="t221AddMore" hidden><label for="t221Fu">Follow up on</label><input id="t221Fu" type="date" value="${suAddDays(today, 7)}" min="${today}"></div></div>
+        <div id="t221AddMore" hidden>
+          <div class="row"><div><label for="t221Phone">Phone</label><input id="t221Phone" inputmode="tel" autocomplete="off"></div><div><label for="t221Email">Email</label><input id="t221Email" type="email" autocomplete="off"></div></div>
+          <div class="hint">Phone or email is needed for the card. Follow-up is set automatically: ${(() => { const f = crmBizDate(suAddDays(today, 7)); return new Date(f + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + suShort(f); })()} (7 days), then 14 and 30 days as contacts are logged.</div></div></div>
     </div>
     <label for="t221Notes">Notes <span style="text-transform:none;font-weight:400">(optional)</span></label><textarea id="t221Notes" placeholder="What happened? Next step?"></textarea>
     <div class="acts"><span class="err" id="t221Err" role="alert"></span><button type="button" class="t221-btn ghost" onclick="t221Close()">Cancel</button><button type="button" class="t221-btn" id="t221Save" onclick="t221Save()">Save ${T221_KINDS[kind].label.toLowerCase()}</button></div>
@@ -8588,14 +8700,14 @@ async function t221Save() {
   if (!t221.form || t221.saving) return;
   const err = document.getElementById('t221Err'), btn = document.getElementById('t221Save');
   const contact = document.getElementById('t221Contact').value.trim(), company = document.getElementById('t221Company').value.trim();
-  const addCard = document.getElementById('t221Add').checked, fu = document.getElementById('t221Fu').value || null, day = document.getElementById('t221Day').value, notes = document.getElementById('t221Notes').value.trim();
+  const addCard = document.getElementById('t221Add').checked, day = document.getElementById('t221Day').value, notes = document.getElementById('t221Notes').value.trim();
   err.textContent = '';
   if (!contact) { err.textContent = 'Enter who you contacted.'; document.getElementById('t221Contact').focus(); return; }
   const today = suTodayISO();
   if (!day || day > today || day < suAddDays(today, -7)) { err.textContent = 'Pick a date from the last 7 days.'; return; }
   const cardName = company || contact;
   if (addCard) {
-    if (fu && fu < today) { err.textContent = 'The follow-up date can’t be in the past.'; return; }
+    if (!document.getElementById('t221Phone').value.trim() && !document.getElementById('t221Email').value.trim()) { err.textContent = 'Add a phone or email so the card has a way to follow up.'; document.getElementById('t221Phone').focus(); return; }
     const k = ehNormName(cardName), dup = k ? crmDeals.find(d => ehNormName(d.name) === k) : null;
     if (dup) { err.textContent = `${dup.name} is already in the pipeline (${dup.stage}). Log follow-ups on that card — they count as prospecting touches. Uncheck “Add to Prospecting pipeline” to save this 2-2-1.`; return; }
   }
@@ -8607,7 +8719,9 @@ async function t221Save() {
     if (addCard) {
       const stage = 'Prospecting 1st Contact', nowIso = new Date().toISOString();
       const inStage = crmDeals.filter(d => d.stage === stage);
-      deal = await crmCreateDeal({ name: cardName, stage, market: null, reps: [rep], next_followup_date: fu, notes: null,
+      const fu = crmBizDate(suAddDays(today, 7));
+      deal = await crmCreateDeal({ name: cardName, stage, market: suSameRep(rep, 'Joel Alvarado') ? 'Las Cruces' : 'Albuquerque', reps: [rep], next_followup_date: fu, notes: null,
+        contact_name: contact, contact_phone: crmFmtPhone(document.getElementById('t221Phone').value) || null, contact_email: document.getElementById('t221Email').value.trim() || null,
         position: inStage.length ? Math.max(...inStage.map(d => Number(d.position) || 0)) + 1 : 0, last_activity_at: nowIso });
     }
     const res = await fetch(T221_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' },

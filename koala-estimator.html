@@ -308,6 +308,11 @@ body.customer-mode .customer-total-box { display: block; }
 #costBreakdown:hover .total-job-cost-row .label { font-weight: 400 !important; color: var(--text-muted) !important; }
 #costBreakdown:hover .total-job-cost-row .value { color: var(--text-muted) !important; font-weight: 400 !important; }
 #costBreakdown:hover hr.total-job-cost-row { max-height: 1px; padding: 0; border-top: 1px solid var(--border); margin: 6px 0; opacity: .2; }
+/* Admins (Koala Dashboard role = admin, e.g. Jacob) see Total Job Cost → Gross Profit all the time, full strength (Dec 1 2026) */
+body.kd-admin .total-job-cost-row, body.kd-admin #costBreakdown:hover .total-job-cost-row { opacity: 1; max-height: none; padding: 3px 0; font-size: .85rem; color: var(--text); overflow: visible; }
+body.kd-admin .total-job-cost-row .label, body.kd-admin #costBreakdown:hover .total-job-cost-row .label { color: var(--text) !important; font-weight: 600 !important; }
+body.kd-admin .total-job-cost-row .value, body.kd-admin #costBreakdown:hover .total-job-cost-row .value { color: var(--navy) !important; font-weight: 700 !important; }
+body.kd-admin hr.total-job-cost-row, body.kd-admin #costBreakdown:hover hr.total-job-cost-row { max-height: 1px; padding: 0; border-top: 1px solid var(--border); margin: 8px 0; opacity: 1; }
 .customer-total-box .total-label {
   font-size: .85rem; text-transform: uppercase;
   letter-spacing: .06em; opacity: .85; margin-bottom: 4px;
@@ -688,6 +693,7 @@ body.quote-locked .app .main input, body.quote-locked .app .main select, body.qu
 body.customer-mode .quote-banner { display: none !important; }
 body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab-add-wrap { display: none !important; }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 </head>
 <body>
 
@@ -4167,10 +4173,11 @@ async function loadEstimateFromUrl() {
 
 // ─── EMAIL PANEL ─────────────────────────────────────────────────────────────
 
-function getInstallerHoursSummary() {
-  // Gather labor hours across all options
+function getInstallerHoursSummary(idxs) {
+  // Labor hours of the accepted options only (Dec 1 2026)
+  const list = (idxs || options.map((o, i) => i)).map(i => options[i]).filter(Boolean);
   const summaryParts = [];
-  options.forEach(opt => {
+  list.forEach(opt => {
     const p = optPrefixFor(opt);
     let totalHrs = 0;
     opt.rows.labor.forEach(id => {
@@ -4178,13 +4185,7 @@ function getInstallerHoursSummary() {
       const ot = parseFloat(document.querySelector(`.${CSS.escape(p)}lb-ot[data-id="${id}"]`)?.value) || 0;
       totalHrs += hrs + ot;
     });
-    if (totalHrs > 0) {
-      if (options.length > 1) {
-        summaryParts.push(opt.name + ': ' + totalHrs + ' hrs');
-      } else {
-        summaryParts.push(totalHrs + ' hrs');
-      }
-    }
+    if (totalHrs > 0) summaryParts.push(list.length > 1 ? opt.name + ': ' + totalHrs + ' hrs' : totalHrs + ' hrs');
   });
   return summaryParts.join(', ');
 }
@@ -4194,11 +4195,7 @@ function openEmailPanel() {
   if (!$('epServiceDate').value) {
     $('epServiceDate').value = new Date().toISOString().split('T')[0];
   }
-  // Auto-fill Installer / Est. Hours from labor data
-  const hoursSummary = getInstallerHoursSummary();
-  if (hoursSummary && !$('epInstallerHours').value) {
-    $('epInstallerHours').value = hoursSummary;
-  }
+  // Installer / Est. Hours: filled from the accepted options in refreshEmailPreview()
   // Auto-fill Lead Source from main form
   const leadSrc = $('leadSource').value;
   if (leadSrc && !$('epLeadSource').value) {
@@ -4287,7 +4284,7 @@ function getEmailMaterialsForOption(opt) {
     }
   });
 
-  return materials.join(', ') || 'None listed';
+  return materials.join('\n') || 'None listed';      // one material per line (Dec 1 2026)
 }
 
 function getEmailMaterialsList() {
@@ -4304,6 +4301,12 @@ function emailIncludedInFinal(selectedIdxs) {
   if (Array.isArray(fin.sources) && fin.sources.length) others.forEach(x => { if (fin.sources.includes(x.o.name)) out.add(x.i); });
   else { const sum = others.reduce((a, x) => a + getOptionCustomerPrice(x.o), 0); if (others.length && Math.abs(sum - getOptionCustomerPrice(fin)) < 1) others.forEach(x => out.add(x.i)); }
   return out;
+}
+// Accepted = ticked, minus options already inside a ticked Final / Combined (so nothing is listed or counted twice)
+function emailAcceptedIdxs(selectedIdxs) { const inF = emailIncludedInFinal(selectedIdxs); return selectedIdxs.filter(i => !inF.has(i)); }
+function emailIncludesLine(opt, inFinal) {
+  if (opt.name !== 'Final / Combined' || !inFinal.size) return '';
+  return 'Includes: ' + [...inFinal].sort((a, b) => a - b).map(i => options[i].name + ' (' + fmt(getOptionCustomerPrice(options[i])) + ')').join(' + ');
 }
 function getSelectedEmailOptions() {
   const checks = document.querySelectorAll('#epOptionCheckboxes input[type="checkbox"]:checked');
@@ -4346,6 +4349,9 @@ function getMarginPercent() {
 }
 
 function refreshEmailPreview() {
+  { const el = $('epInstallerHours'), auto = getInstallerHoursSummary(emailAcceptedIdxs(getSelectedEmailOptions()));   // accepted options only
+    if (el.value === '' || el.value === (el.dataset.auto || '')) el.value = auto;
+    el.dataset.auto = auto; }
   const custName = $('custName').value || '—';
   const address = $('address').value || '—';
   const estimator = $('estimator').value || '—';
@@ -4404,29 +4410,22 @@ function refreshEmailPreview() {
       const opt = options[selectedIdxs[0]];
       const optMaterials = getEmailMaterialsForOption(opt);
       html += '<div class="ep-sec-label">Materials Needed:</div>';
-      html += '<div class="ep-sec-value">' + escHtml(optMaterials) + '</div>';
+      html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(optMaterials) + '</div>';
     }
   } else {
     // Multiple options — show ALL with Accepted / Not Accepted status
     if (selectedIdxs.length === 0) {
       html += '<div class="ep-sec-value" style="color:#c62828;font-weight:600">No options selected — check at least one option above.</div>';
     }
+    // Only the accepted options are in the email (Dec 1 2026): not-accepted options are left out entirely
     const inFinal = emailIncludedInFinal(selectedIdxs);
-    options.forEach((opt, idx) => {
-      const isIncluded = inFinal.has(idx) && !selectedSet.has(idx);
-      const isAccepted = selectedSet.has(idx) && !inFinal.has(idx);
-      const optPrice = fmt(getOptionCustomerPrice(opt));
-      const statusBadge = isAccepted
-        ? '<span style="background:#2e7d32;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">ACCEPTED</span>'
-        : (inFinal.has(idx))
-        ? '<span style="background:#1d5fa8;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">INCLUDED IN FINAL / COMBINED</span>'
-        : '<span style="background:#c62828;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">NOT ACCEPTED</span>';
-      html += '<div class="ep-option-block" style="' + (!isAccepted && !inFinal.has(idx) ? 'opacity:0.6' : '') + '"><h4>' + escHtml(opt.name) + ' — ' + optPrice + ' ' + statusBadge + '</h4>';
-      if (isAccepted) {
-        const optMaterials = getEmailMaterialsForOption(opt);
-        html += '<div class="ep-sec-label">Materials Needed:</div>';
-        html += '<div class="ep-sec-value">' + escHtml(optMaterials) + '</div>';
-      }
+    emailAcceptedIdxs(selectedIdxs).forEach(idx => {
+      const opt = options[idx];
+      html += '<div class="ep-option-block"><h4>' + escHtml(opt.name) + ' — ' + fmt(getOptionCustomerPrice(opt)) + ' <span style="background:#2e7d32;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">ACCEPTED</span></h4>';
+      const inc = emailIncludesLine(opt, inFinal);
+      if (inc) html += '<div class="ep-sec-value" style="font-size:.85rem;color:#555">' + escHtml(inc) + '</div>';
+      html += '<div class="ep-sec-label" style="margin-top:14px">Materials Needed:</div>';
+      html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(getEmailMaterialsForOption(opt)) + '</div>';
       html += '</div>';
     });
   }
@@ -4440,13 +4439,10 @@ function refreshEmailPreview() {
     html += '<div class="ep-detail-row"><span class="ep-detail-label">Total Amount</span><span class="ep-detail-value ep-amount">' + singlePrice + '</span></div>';
   } else {
     let grandTotal = 0;
-    const inFinalD = emailIncludedInFinal(selectedIdxs);
-    options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx) && !inFinalD.has(idx);
-      const optPrice = getOptionCustomerPrice(opt);
-      if (isAccepted) grandTotal += optPrice;
-      const statusTag = isAccepted ? '' : inFinalD.has(idx) ? ' (in Final / Combined)' : ' (Not Accepted)';
-      html += '<div class="ep-detail-row" style="' + (inFinalD.has(idx) ? 'opacity:0.7' : !isAccepted ? 'opacity:0.5;text-decoration:line-through' : '') + '"><span class="ep-detail-label">' + escHtml(opt.name) + statusTag + '</span><span class="ep-detail-value ep-amount">' + fmt(optPrice) + '</span></div>';
+    const acc = emailAcceptedIdxs(selectedIdxs);
+    acc.forEach(idx => {
+      const optPrice = getOptionCustomerPrice(options[idx]); grandTotal += optPrice;
+      html += '<div class="ep-detail-row"><span class="ep-detail-label">' + escHtml(options[idx].name) + '</span><span class="ep-detail-value ep-amount">' + fmt(optPrice) + '</span></div>';
     });
     html += '<div class="ep-detail-row" style="border-top:2px solid var(--navy);margin-top:4px;padding-top:6px"><span class="ep-detail-label" style="font-weight:800">Accepted Total</span><span class="ep-detail-value ep-amount" style="font-size:1.25rem">' + fmt(grandTotal) + '</span></div>';
   }
@@ -4517,18 +4513,14 @@ function copyEmailPlainText() {
       text += 'Materials Needed:\n' + optMaterials + '\n\n';
     }
   } else {
-    // Multiple options — show ALL with accepted/not accepted
+    // Only the accepted options; a blank line above Materials Needed
     const inFinalT = emailIncludedInFinal(selectedIdxs);
-    options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx) && !inFinalT.has(idx);
-      const optPrice = fmt(getOptionCustomerPrice(opt));
-      const status = isAccepted ? '✅ ACCEPTED' : inFinalT.has(idx) ? '➕ INCLUDED IN FINAL / COMBINED' : '❌ NOT ACCEPTED';
-      text += opt.name + ' — ' + optPrice + '  ' + status + '\n';
-      if (isAccepted) {
-        const optMaterials = getEmailMaterialsForOption(opt);
-        text += 'Materials Needed: ' + optMaterials + '\n';
-      }
-      text += '\n';
+    emailAcceptedIdxs(selectedIdxs).forEach(idx => {
+      const opt = options[idx];
+      text += opt.name + ' — ' + fmt(getOptionCustomerPrice(opt)) + '  ✅ ACCEPTED\n';
+      const inc = emailIncludesLine(opt, inFinalT);
+      if (inc) text += inc + '\n';
+      text += '\nMaterials Needed:\n' + getEmailMaterialsForOption(opt) + '\n\n';
     });
   }
   text += '──────────────────────────────────\n\n';
@@ -4539,13 +4531,9 @@ function copyEmailPlainText() {
     text += 'Total Amount: ' + singlePrice + '\n';
   } else {
     let grandTotal = 0;
-    const inFinalT2 = emailIncludedInFinal(selectedIdxs);
-    options.forEach((opt, idx) => {
-      const isAccepted = selectedSet.has(idx) && !inFinalT2.has(idx);
-      const optPrice = getOptionCustomerPrice(opt);
-      if (isAccepted) grandTotal += optPrice;
-      const statusTag = isAccepted ? '' : inFinalT2.has(idx) ? ' (in Final / Combined)' : ' (Not Accepted)';
-      text += opt.name + statusTag + ': ' + fmt(optPrice) + '\n';
+    emailAcceptedIdxs(selectedIdxs).forEach(idx => {
+      const optPrice = getOptionCustomerPrice(options[idx]); grandTotal += optPrice;
+      text += options[idx].name + ': ' + fmt(optPrice) + '\n';
     });
     text += 'Accepted Total: ' + fmt(grandTotal) + '\n';
   }
@@ -4822,6 +4810,20 @@ function createFinalCombined() {
   document.addEventListener('change', ev => { const el = ev.target; if (isNum(el) && !allowNeg(el) && el.value !== '' && parseFloat(el.value) < 0) { el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); } }, true);
 })();
 
+// Admin view (Dec 1 2026): someone signed in to the Koala Dashboard on this browser with role "admin" (Jacob, Pranav) sees the
+// Total Job Cost / Gross Profit rows of the Cost Breakdown without hovering, unshaded. Everyone else keeps the hover reveal.
+// Uses the Dashboard's saved sign-in (same site); koala_dashboard_users only returns the signed-in user's own row.
+async function checkAdminView() {
+  try {
+    if (!window.supabase) return;
+    const c = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+    const { data } = await c.auth.getSession(); const ses = data && data.session; if (!ses) return;
+    const r = await fetch(`${SUPABASE_URL}/rest/v1/koala_dashboard_users?select=role,is_active`, { headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + ses.access_token } });
+    const rows = r.ok ? await r.json() : [];
+    if (rows.some(u => u.role === 'admin' && u.is_active !== false)) document.body.classList.add('kd-admin');
+  } catch (e) { console.warn('[admin view]', e.message); }
+}
+
 // ─── INIT ───────────────────────────────────────────────────────────────────
 
 // Close add-option dropdown on any outside click
@@ -4842,6 +4844,7 @@ recalc();
 loadPricingFromSupabase();
 loadAppSettings();
 KG.loadRules();
+checkAdminView();
 
 // Check for estimate ID in URL — re-enables auto-save when done
 loadEstimateFromUrl().then(() => {

@@ -3900,7 +3900,7 @@ const emQty = q => (Math.round(num(q) * 100) / 100).toLocaleString('en-US');
 const emUnit = (u, q) => { u = u || 'each'; if (u === 'each') return ''; return num(q) === 1 || /s$|ft|sf|sq ft/.test(u) ? u : u + 's'; };
 function emMaterials(r) {
   const lines = [...(r.scopeMats || []), ...(r.autoMats || []), ...(r.misc || [])].filter(m => m && m.name && num(m.qty) > 0);
-  return lines.map(m => `${emQty(m.qty)} ${emUnit(m.unit, m.qty)} ${m.name}`.replace(/\s+/g, ' ').trim()).join(', ') || 'None listed';
+  return lines.map(m => `${emQty(m.qty)} ${emUnit(m.unit, m.qty)} ${m.name}`.replace(/\s+/g, ' ').trim()).join('\n') || 'None listed';   // one per line
 }
 
 // ── Estimate (Residential New Construction / Commercial) → email config
@@ -3908,15 +3908,19 @@ function emailCfgForEstimate(e) {
   const QR = estResults(e), res = QR.res, rules = QR.rules, pt = PROJECT_TYPES[e.projectType] || {};
   const b = (S.builders || []).find(x => x.id === e.builderId);
   const name = [b && b.name, e.projectName].filter(Boolean).join(' — ') || e.clientName || e.contactName || 'Estimate';
-  const scopeTxt = e.options.map((o, i) => {
+  const scopeFor = sel => scopeOf(e.options.filter((o, i) => sel.includes(i)), e.options.length > 1);
+  const scopeOf = (opts, named) => opts.map((o, i) => {
     const lines = (o.scopes || []).filter(s => num(s.sqft) > 0 || s.method === 'foam_pack').map(s => {
       const m = METHODS[s.method] || {}, loc = s.location === 'Other' ? (s.locationOther || 'Other') : s.location;
       const lab = m.label || s.method, same = loc && lab.toLowerCase().startsWith(loc.toLowerCase());
       return `${same ? '' : (loc || 'Scope') + ' — '}${lab}${num(s.rValue) ? ' R-' + num(s.rValue) : ''}${num(s.sqft) ? ' · ' + fmtN(num(s.sqft)) + ' sf' : ''}`;
     });
-    return (e.options.length > 1 ? o.name + ':\n' : '') + (lines.join('\n') || '(no scopes yet)');
+    return (named ? o.name + ':\n' : '') + (lines.join('\n') || '(no scopes yet)');
   }).join('\n\n');
+  const scopeTxt = scopeOf(e.options, e.options.length > 1);
   const heights = [...new Set(e.options.flatMap(o => (o.scopes || []).filter(s => num(s.height) > 0 && num(s.sqft) > 0).map(s => num(s.height))))];
+  const hrsFor = sel => sel.map(i => [res[i], i]).filter(([r]) => r && r.L).map(([r, i]) => `${sel.length > 1 ? e.options[i].name + ': ' : ''}${r.C} installers × ${fmtN(r.H, 1)} hrs (${fmtN(r.L, 1)} labor hrs, ${r.days} day${r.days === 1 ? '' : 's'})`).join(', ');
+  const bonusFor = sel => sel.filter(i => res[i] && num(res[i].bonuses)).map(i => `${sel.length > 1 ? e.options[i].name + ': ' : ''}${money(res[i].bonuses)}`).join(', ');
   const hrs = res.map((r, i) => r.L ? `${e.options.length > 1 ? e.options[i].name + ': ' : ''}${r.C} installers × ${fmtN(r.H, 1)} hrs (${fmtN(r.L, 1)} labor hrs, ${r.days} day${r.days === 1 ? '' : 's'})` : '').filter(Boolean).join(', ');
   const bonus = res.map((r, i) => num(r.bonuses) ? `${e.options.length > 1 ? e.options[i].name + ': ' : ''}${money(r.bonuses)}` : '').filter(Boolean).join(', ');
   const inc = new Set(includedOptions(e));
@@ -3926,6 +3930,7 @@ function emailCfgForEstimate(e) {
     estimator: e.estimator, address: e.address, leadSource: '',
     projectType: e.projectType === 'commercial' ? 'Commercial (New Construction)' : 'Residential (New Construction)',
     scope: scopeTxt, height: heights.length ? heights.map(h => h + ' ft').join(', ') : '', hours: hrs, bonus, notes: '',
+    hoursFor: hrsFor, bonusFor, scopeFor,
     priceLabel: 'Total Amount', showMargin: true,
     options: e.options.map((o, i) => ({ name: o.name, price: res[i].price, margin: res[i].margin, materials: emMaterials(res[i]), pre: e.options.length === 1 || inc.has(o) })),
     // Accepted total: the Final (Combined) price when the ticked options are the ones included in the Final (shared crew
@@ -3962,7 +3967,7 @@ function emailCfgForDuct() {
     scope: `Duct insulation — Reflectix R-21 wrap, ${dFmt(c.area)} sq ft of duct (${fmtN(c.lenTot, 1)} ft, ${runs.length} run${runs.length === 1 ? '' : 's'})${runs.length ? '\n' + runs.join('\n') : ''}`,
     height: '', hours: c.hrs ? `${fmtN(c.hrs, 2)} labor hrs (whole crew)` : '', bonus: '', notes: '',
     priceLabel: 'Job cost (materials + labor)', showMargin: false,
-    options: [{ name: 'Duct insulation', price: c.total, materials: [c.insRolls && `${roll(c.insRolls)} Reflectix R-21 4′ × 100′`, c.spRolls && `${roll(c.spRolls)} Reflectix R-21 1.33′ × 100′ (spacers)`, c.tapeRolls && `${roll(c.tapeRolls)} FSK foil tape 3″ × 50 yd`].filter(Boolean).join(', ') || 'None listed', pre: true }],
+    options: [{ name: 'Duct insulation', price: c.total, materials: [c.insRolls && `${roll(c.insRolls)} Reflectix R-21 4′ × 100′`, c.spRolls && `${roll(c.spRolls)} Reflectix R-21 1.33′ × 100′ (spacers)`, c.tapeRolls && `${roll(c.tapeRolls)} FSK foil tape 3″ × 50 yd`].filter(Boolean).join('\n') || 'None listed', pre: true }],
     total(sel) { return sel.length ? c.total : 0; },
     margin() { return '—'; },
   };
@@ -4026,6 +4031,11 @@ function openJobEmail() {
 // One builder for both the preview (html) and the copied text, so they can never disagree
 function jobEmailParts() {
   const { cfg, draft } = _email, sel = draft.sel.filter(i => i < cfg.options.length), many = cfg.options.length > 1;
+  [['hours', cfg.hoursFor], ['bonus', cfg.bonusFor], ['scope', cfg.scopeFor]].forEach(([k, f]) => {   // accepted options only (Dec 1 2026)
+    if (!f) return; const auto = f(sel);
+    if (draft[k] === draft['_auto_' + k]) { draft[k] = auto; const el = document.querySelector(`[data-em="${k}"]`); if (el && el.value !== auto) el.value = auto; }
+    draft['_auto_' + k] = auto;
+  });
   return { cfg, draft, sel, many, subject: `${cfg.subjectName} – ${emFmtDate(draft.date)} @ ${emFmtTime(draft.time)}`, total: cfg.total(sel), margin: cfg.margin(sel) };
 }
 function refreshJobEmail() {
@@ -4039,14 +4049,14 @@ function refreshJobEmail() {
   if (draft.notes) h += `<div class="em-k">Additional Notes:</div><div class="em-notes">${esc(draft.notes)}</div>`;
   if (!sel.length) h += `<div class="em-v" style="color:var(--red);font-weight:700;margin-top:8px">No options selected — tick at least one option above.</div>`;
   if (!many) { if (sel.length) h += `<div class="em-k">Materials Needed:</div><div class="em-v">${esc(cfg.options[0].materials)}</div>`; }
-  else cfg.options.forEach((o, i) => {
-    const a = on.has(i);
-    h += `<div class="em-optblk" style="${a ? '' : 'opacity:.6'}"><h4>${esc(o.name)} — ${money(o.price)} <span class="em-st" style="background:${a ? '#2e7d32' : '#c62828'}">${a ? 'ACCEPTED' : 'NOT ACCEPTED'}</span></h4>${a ? `<div class="em-k" style="margin-top:4px">Materials Needed:</div><div class="em-v">${esc(o.materials)}</div>` : ''}</div>`;
+  else sel.forEach(i => { const o = cfg.options[i];                 // not-accepted options are left out (Dec 1 2026)
+    h += `<div class="em-optblk"><h4>${esc(o.name)} — ${money(o.price)} <span class="em-st" style="background:#2e7d32">ACCEPTED</span></h4><div class="em-k" style="margin-top:14px">Materials Needed:</div><div class="em-v">${esc(o.materials)}</div></div>`;
   });
+
   h += '<hr>' + (cfg.kind === 'duct' ? row('Job', cfg.subjectName) : row('Estimator', cfg.estimator) + row('Service Address', cfg.address));
   if (!many) h += row(cfg.priceLabel, money(sel.length ? total : 0), 'em-amt');
   else {
-    cfg.options.forEach((o, i) => { const a = on.has(i); h += `<div class="em-row" style="${a ? '' : 'opacity:.5;text-decoration:line-through'}"><b>${esc(o.name)}${a ? '' : ' (Not Accepted)'}</b><span class="em-amt">${money(o.price)}</span></div>`; });
+    sel.forEach(i => { const o = cfg.options[i]; h += `<div class="em-row"><b>${esc(o.name)}</b><span class="em-amt">${money(o.price)}</span></div>`; });
     h += `<div class="em-row" style="border-top:2px solid var(--navy);border-bottom:0"><b>Accepted Total${sel.length > 1 ? ' (combined)' : ''}</b><span class="em-amt">${money(total)}</span></div>`;
   }
   h += row('Installer / Estimated Hours', draft.hours) + (cfg.showMargin ? row('Projected Margin', margin) : '') + row('Lead Source', draft.lead) + row('Bonus', draft.bonus);
@@ -4066,10 +4076,10 @@ function jobEmailText() {
   let t = `Subject: ${subject}\n${L}\n\nProject Type: ${draft.type}\n\nJob Scope:\n${draft.scope || '—'}\n\nCeiling Height: ${draft.height || '—'}\n\n`;
   if (draft.notes) t += `Additional Notes:\n${draft.notes}\n\n`;
   if (!many) t += sel.length ? `Materials Needed:\n${cfg.options[0].materials}\n\n` : 'No options selected.\n\n';
-  else cfg.options.forEach((o, i) => { const a = on.has(i); t += `${o.name} — ${money(o.price)}  ${a ? '✅ ACCEPTED' : '❌ NOT ACCEPTED'}\n${a ? `Materials Needed: ${o.materials}\n` : ''}\n`; });
+  else sel.forEach(i => { const o = cfg.options[i]; t += `${o.name} — ${money(o.price)}  ✅ ACCEPTED\n\nMaterials Needed:\n${o.materials}\n\n`; });
   t += `${L}\n\n` + (cfg.kind === 'duct' ? `Job: ${cfg.subjectName}\n` : `Estimator: ${cfg.estimator || ''}\nService Address: ${cfg.address || ''}\n`);
   if (!many) t += `${cfg.priceLabel}: ${money(sel.length ? total : 0)}\n`;
-  else { cfg.options.forEach((o, i) => { t += `${o.name}${on.has(i) ? '' : ' (Not Accepted)'}: ${money(o.price)}\n`; }); t += `Accepted Total${sel.length > 1 ? ' (combined)' : ''}: ${money(total)}\n`; }
+  else { sel.forEach(i => { t += `${cfg.options[i].name}: ${money(cfg.options[i].price)}\n`; }); t += `Accepted Total${sel.length > 1 ? ' (combined)' : ''}: ${money(total)}\n`; }
   t += `Installer / Estimated Hours: ${draft.hours || ''}\n` + (cfg.showMargin ? `Projected Margin: ${margin}\n` : '') + `Lead Source: ${draft.lead || ''}\nBonus: ${draft.bonus || ''}\n\n\nPre-Send Checklist (confirmed by ${cfg.estimator || 'the estimator'})\n` + JOB_EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
   return t;
 }

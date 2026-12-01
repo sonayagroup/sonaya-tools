@@ -523,6 +523,9 @@ body {
 #crmQuickPop .t { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
 #crmQuickPop .s { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
 #crmQuickPop textarea { width: 100%; box-sizing: border-box; min-height: 64px; resize: vertical; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-page); color: var(--text-primary); font: inherit; font-size: 13.5px; }
+#crmQuickPop .days { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; font-size: 12px; color: var(--text-muted); }
+#crmQuickPop .days button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
+#crmQuickPop .days button[aria-pressed="true"] { background: var(--brand-teal); border-color: var(--brand-teal); color: var(--surface-card); }
 #crmQuickPop .a { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 #crmQuickPop .a button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 8px; padding: 6px 12px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }
 #crmQuickPop .a button.go { background: var(--brand-teal); border-color: var(--brand-teal); color: var(--surface-card); }
@@ -4416,6 +4419,7 @@ function crmQuickOpen(id, kind, btn, mode) {
   } else if (mode === 'est') {
     title = `${kind === 'call' ? 'Log a call' : 'Log an email'} — ${d.name}`;
     sub = `Next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS)))} (${CRM_EST_FOLLOWUP_DAYS} days).`;
+    var daysRow = true;
     go = kind === 'call' ? 'Log call' : 'Log email';
   } else {
     const nx = crmCadenceNext(d.stage);
@@ -4426,7 +4430,8 @@ function crmQuickOpen(id, kind, btn, mode) {
   }
   const p = document.createElement('div');
   p.id = 'crmQuickPop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', title);
-  p.innerHTML = `<div class="t">${crmEsc(title)}</div><div class="s">${crmEsc(sub)}</div>
+  p.innerHTML = `<div class="t">${crmEsc(title)}</div><div class="s" id="crmQuickPopSub">${crmEsc(sub)}</div>
+    ${typeof daysRow !== 'undefined' && daysRow ? `<div class="days" role="group" aria-label="Next follow-up in">Follow up in ${[CRM_EST_FOLLOWUP_DAYS, 30, 45, 60].map(n => `<button type="button" data-days="${n}" aria-pressed="${n === CRM_EST_FOLLOWUP_DAYS}" aria-label="${n} days">${n}</button>`).join('')} days</div>` : ''}
     <textarea id="crmQuickPopNote" placeholder="${crmEsc(ph)}" maxlength="1000"></textarea>
     <div class="a"><button type="button" onclick="crmQuickClose()">Cancel</button><button type="button" class="${goCls}" id="crmQuickPopGo">${crmEsc(go)}</button></div>`;
   p.addEventListener('click', e => e.stopPropagation());
@@ -4436,7 +4441,15 @@ function crmQuickOpen(id, kind, btn, mode) {
   let top = r.bottom + 6; if (top + h > window.innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
   p.style.left = (left + window.scrollX) + 'px'; p.style.top = (top + window.scrollY) + 'px';
   const ta = document.getElementById('crmQuickPopNote'), goBtn = document.getElementById('crmQuickPopGo');
-  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note); else crmQuickTouch(id, kind, btn, note); };
+  // 14 days by default; 30 / 45 / 60-day override for estimate follow-ups (12/1/2026).
+  let crmQuickDays = CRM_EST_FOLLOWUP_DAYS;
+  p.querySelectorAll('.days button').forEach(b => b.onclick = () => {
+    crmQuickDays = Number(b.dataset.days);
+    p.querySelectorAll('.days button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    document.getElementById('crmQuickPopSub').textContent = `Next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), crmQuickDays)))} (${crmQuickDays} days).`;
+    ta.focus();
+  });
+  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else crmQuickTouch(id, kind, btn, note); };
   goBtn.onclick = submit;
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } if (e.key === 'Escape') crmQuickClose(); });
   ta.focus();
@@ -4474,7 +4487,7 @@ function crmEstQuickHtml(d) {
     <button type="button" draggable="false" class="won" title="Won — move to Estimate Won" onclick="crmQuickOpen('${d.id}','won',this,'est')">Won</button>
     <button type="button" draggable="false" class="lost" title="Lost — move to Estimate Lost (follow-ups stop)" onclick="crmQuickOpen('${d.id}','lost',this,'est')">Lost</button></div>`;
 }
-async function crmEstQuick(id, action, btn, note) {
+async function crmEstQuick(id, action, btn, note, days) {
   const d = crmDeals.find(x => x.id === id);
   if (!d || !CRM_ESTIMATE_ACTIVE.includes(d.stage)) return;
   document.querySelectorAll(`[onclick^="crmEstQuick('${id}'"]`).forEach(b => { b.disabled = true; });
@@ -4487,7 +4500,7 @@ async function crmEstQuick(id, action, btn, note) {
     detail = `${action === 'won' ? '✓ Marked won' : '✕ Marked lost'} — ${prev.stage} → ${to} (follow-ups stop)${note ? ' — ' + note : ''}`;
     msg = `${action === 'won' ? '✓ <b>Won</b>' : '✕ <b>Lost</b>'} ${crmEsc(d.name)} · moved to ${to}`;
   } else {
-    const fu = crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS)), q = CRM_QUICK[action];
+    const fu = crmBizDate(suAddDays(localTodayISO(), [14, 30, 45, 60].includes(days) ? days : CRM_EST_FOLLOWUP_DAYS)), q = CRM_QUICK[action];
     patch = { next_followup_date: fu, updated_at: nowIso, last_activity_at: nowIso };
     detail = `${q.icon} ${q.label} (estimate follow-up) · next follow-up ${suShort(fu)}${note ? ' — ' + note : ''}`;
     msg = `${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · next follow-up ${new Date(fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(fu)}`;

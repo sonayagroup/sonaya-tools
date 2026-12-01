@@ -6835,7 +6835,13 @@ function invNeeded(row){const out=[];const it=(row&&row.items)||{};const ex=(row
   (ex.other||[]).forEach((o,i)=>{if(o&&(o.txt||o.num)&&o.need>0)out.push({k:"other",ok:"o"+i,v:o.v||((o.sec==="si"||o.sec==="backbar")?"mgr":"amazon"),label:o.txt||("Item #"+o.num),qty:o.need,oh:o.oh,req:o.sec==="snacks"&&!o.added_by,add:!!o.added_by,url:o.url||"",id:o.id||"",num:o.num||"",sec:o.sec||"other"});});
   return out;}
 
-async function invLoad(sid){const m=invMonth();INV.month=m;INV.salon=sid;
+// A salon that hasn't submitted this month's inventory (e.g. December on Dec 1–20) keeps working on it
+// before moving to next month's; once it's submitted, the form moves on.
+async function invPickMonth(sid){const cm=gmMonthStart(gmToday());if(gmToday()>gmAdd(cm,19))return invMonth();
+  try{const c=await gmGet("gc_inv_submissions?select=status&salon_id=eq."+sid+"&month=eq."+cm);if(!c[0]||c[0].status!=="submitted")return cm;}catch(e){}
+  return invMonth();}
+function invStale(sid){sid=sid||current;return INV.salon!==sid||!INV.row||INV.day!==gmToday()||(INV.row.status==="submitted"&&INV.row.month<invMonth()&&!INV.keepSub);}
+async function invLoad(sid){const m=await invPickMonth(sid);INV.month=m;INV.salon=sid;INV.day=gmToday();INV.keepSub=false;
   const [rows,prev,mod,histRows,past]=await Promise.all([
     gmGet("gc_inv_submissions?select=*&salon_id=eq."+sid+"&month=eq."+m),
     gmGet("gc_inv_submissions?select=items,extras,month,oos&salon_id=eq."+sid+"&month=lt."+m+"&status=neq.draft&order=month.desc&limit=1"),
@@ -6852,7 +6858,7 @@ async function invLoad(sid){const m=invMonth();INV.month=m;INV.salon=sid;
 
 // Manager tab view: big launcher card (the form itself opens full screen — easier on a phone)
 function invView(host){const sid=current;
-  if(INV.salon!==sid||INV.month!==invMonth()||!INV.row){host.innerHTML='<div class="card" style="padding:18px">Loading inventory…</div>';
+  if(invStale(sid)){host.innerHTML='<div class="card" style="padding:18px">Loading inventory…</div>';
     invLoad(sid).then(()=>invRefresh()).catch(e=>{host.innerHTML='<div class="gm-banner red">Could not load inventory: '+esc(e.message)+'</div>';});return;}
   host.innerHTML=invCardHtml(true)+invOOSList(INV.row,"Out of stock — couldn’t be ordered this month")+invSIPanel()+invPastPanel();}
 // Previous months (read-only) so managers can reopen an approved inventory and copy the Salon Innovations / backbar order
@@ -6882,7 +6888,7 @@ function invDueDate(m){return gmAdd(m,-6);} // 5 days before the previous month 
 function invTopCard(){const man=$("#manager");if(!man||!current)return;let c=$("#invTop");
   if(!c){c=document.createElement("div");c.id="invTop";const tk=$("#tkStrip");if(tk)tk.parentNode.insertBefore(c,tk);else man.insertBefore(c,man.firstChild);
 }
-  if(INV.salon!==current||INV.month!==invMonth()||!INV.row){c.innerHTML="";invLoad(current).then(()=>invTopCard()).catch(()=>{});return;}
+  if(invStale()){c.innerHTML="";invLoad(current).then(()=>invTopCard()).catch(()=>{});return;}
   const r=INV.row,show=GM.view!=="inventory"&&r.status!=="submitted"&&gmToday()>=invDueDate(r.month);
   const siCard=GM.view!=="inventory"&&r.status==="submitted"&&gmToday()<r.month&&invSIText(r);
   const cur=(INV.past||[]).find(x=>x.month===gmMonthStart(gmToday())&&x.ordered_at&&invSIText(x)),curCard=GM.view!=="inventory"&&!siCard&&cur&&gmDiff(gmMonthStart(gmToday()),gmToday())<=14;
@@ -6893,9 +6899,9 @@ function invOpen(){if(!current)return;let o=$("#invFull");
   if(!o){o=document.createElement("div");o.id="invFull";o.setAttribute("role","dialog");o.setAttribute("aria-modal","true");document.body.appendChild(o);}
   o.hidden=false;document.body.classList.add("inv-lock");
   if(!INV.pushed){try{history.pushState({inv:1},"","#inventory-"+current);INV.pushed=true;}catch(e){}}
-  if(INV.salon!==current||INV.month!==invMonth()||!INV.row){o.innerHTML='<div class="inv-f-load">Loading…</div>';invLoad(current).then(invRender).catch(e=>{o.innerHTML='<div class="inv-f-load">Could not load: '+esc(e.message)+' <button class="btn" data-invclose="1">Close</button></div>';o.querySelector("[data-invclose]").onclick=()=>invClose();});return;}
+  if(invStale()){o.innerHTML='<div class="inv-f-load">Loading…</div>';invLoad(current).then(invRender).catch(e=>{o.innerHTML='<div class="inv-f-load">Could not load: '+esc(e.message)+' <button class="btn" data-invclose="1">Close</button></div>';o.querySelector("[data-invclose]").onclick=()=>invClose();});return;}
   invRender();}
-function invClose(fromPop){const o=$("#invFull");if(o){o.hidden=true;o.innerHTML="";}document.body.classList.remove("inv-lock");
+function invClose(fromPop){INV.keepSub=false;const o=$("#invFull");if(o){o.hidden=true;o.innerHTML="";}document.body.classList.remove("inv-lock");
   if(INV.timer){clearTimeout(INV.timer);invSave().catch(()=>{});}
   if(INV.pushed&&!fromPop){INV.pushed=false;try{history.back();}catch(e){}}else INV.pushed=false;
   setTimeout(()=>{try{if(/^#inventory/.test(location.hash))history.replaceState(null,"","#manager-"+current);}catch(e){}invRefresh();},60);}
@@ -7016,7 +7022,7 @@ async function invSubmit(){const r=INV.row,btn=$("#invSubmit"),msg=$("#invSave")
   try{r.completed_by=by;const saved=await invSave({status:"submitted",submitted_at:new Date().toISOString()});
     let mailed="";try{const j=await invFn({submission_id:saved.id});mailed=j.sent&&j.sent.length?" · emailed "+j.sent.length:"";}catch(e){mailed=" · email not sent ("+e.message+")";}
     try{const tm=invPrevMonth(r.month);const t=gmTask(r.salon_id,"month",tm,"inventory");if(!(t&&t.completed))await gmSaveTask("month",tm,"inventory",true,null,null);}catch(e){}
-    gmToast("Inventory submitted"+mailed);invRender();const st=$("#invSave");if(st)st.textContent="Submitted ✓"+mailed;}
+    INV.keepSub=true;gmToast("Inventory submitted"+mailed);invRender();const st=$("#invSave");if(st)st.textContent="Submitted ✓"+mailed;}
   catch(e){msg.textContent=e.message;msg.style.color=RED;btn.disabled=false;}}
 async function invFn(body){const {data:{session}}=await gcClient().auth.getSession();if(!session)throw new Error("session expired");
   const r=await fetch(SUPA_URL+"/functions/v1/gc-inventory-notify",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+session.access_token},body:JSON.stringify(body)});

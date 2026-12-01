@@ -1117,7 +1117,12 @@ function computeFinal(est, rules, results) {
   if (!inc.length) return null;
   const res = results || est.options.map(o => computeOption(o, est, rules));
   const incRes = est.options.map((o, i) => ({ o, r: res[i] })).filter(x => inc.includes(x.o));
-  const merged = { id: 'final', name: 'Final (Combined)', marginOverride: '', scopes: inc.flatMap(o => o.scopes), misc: inc.flatMap(o => o.misc || []), autoQty: inc.length === 1 ? (inc[0].autoQty || {}) : {} };   // combined recomputes N95/SPF supplies from totals
+  // Per-option schedule overrides (Schedule days, OT hrs / installer) carry into the Final (Dec 1 2026 fix — they were dropped,
+  // so a 1-option Final priced the automatic schedule instead of the option's own OT). With several options they carry over
+  // when every included option has the same value; otherwise the Final uses the automatic schedule and says so.
+  const same = k => { const v = inc.map(o => blank(o[k]) ? '' : String(o[k])); return v.every(x => x === v[0]) ? v[0] : null; };
+  const pd = same('planDays'), oh = same('otHours');
+  const merged = { id: 'final', name: 'Final (Combined)', marginOverride: '', planDays: pd ?? '', otHours: oh ?? '', scopes: inc.flatMap(o => o.scopes), misc: inc.flatMap(o => o.misc || []), autoQty: inc.length === 1 ? (inc[0].autoQty || {}) : {} };   // combined recomputes N95/SPF supplies from totals
   const j = computeOption(merged, est, rules);
   const sumCost = incRes.reduce((a, x) => a + x.r.cost, 0) || 1;
   const royalty = estRoyalty(est, rules);
@@ -1127,6 +1132,7 @@ function computeFinal(est, rules, results) {
   const pr = priceFromCost(j.cost, bad.length ? 100 : blended, royalty, est, rules, j.additional);
   // pricing warnings must come from the Final's own (blended) pricing, not the merged option's default margin
   const warnings = j.warnings.filter(w => !w.pricing).concat(pricingWarnings(pr, blended, rules));
+  if (pd === null || oh === null) warnings.push({ level: 'warn', msg: `Final (Combined): the included options have different ${[pd === null && 'Schedule days', oh === null && 'OT hrs / installer'].filter(Boolean).join(' and ')} — the Final uses the automatic schedule. Set them the same on each included option to control it.` });
   if (bad.length) warnings.unshift({ level: 'error', msg: `Final (Combined) can't be priced: ${bad.map(x => x.o.name).join(', ')} has margin + royalty ≥ 100%.` });
   return { ...j, ...pr, margin: bad.length ? 0 : blended, warnings, invalid: !!bad.length, names: inc.map(o => o.name), count: inc.length };
 }
@@ -1254,7 +1260,7 @@ const S = { view: 'home', est: null, activeOpt: 0, builders: [], recent: [], dir
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const money = n => '$' + (n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const money0 = n => '$' + Math.round(n || 0).toLocaleString('en-US');
+const money0 = n => money(n);   // Dec 1 2026 (Pranav): never round money in the app — every amount shows to the cent so all areas match
 const fmtN = (n, d = 0) => (n || 0).toLocaleString('en-US', { maximumFractionDigits: d, minimumFractionDigits: 0 });
 const uid = () => Math.random().toString(36).slice(2, 9);
 const today = () => new Date().toISOString().slice(0, 10);
@@ -1414,11 +1420,11 @@ function addOnsBox(c) {
   const pl = (n, w) => `${fmtN(n)} ${w}${n === 1 ? '' : 's'}`;
   return `<div class="ao"><div class="ao-hd"><span>${c.ps === 3 ? 'Total additional cost (after margin, +5% royalty)' : 'Add-ons (after pricing)'}</span><b>+${money(c.additional)}</b></div>
     ${c.ps === 3 ? row(`Trip${c.trips > 1 || c.vehicles > 1 ? ` (${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}`, `${money(c.tripInfo ? c.tripInfo.amount : 0)} per trip`, c.trip, c.travelPct) : ''}
-    ${c.ps === 3 ? row('Equipment fuel', `${fmtN(c.genHours, 1)} h × $${fmtN(c.generator && c.genHours ? c.generator / c.genHours : 0, 2)}`, c.generator, c.travelPct) : ''}
-    ${c.ps === 3 ? '' : row(`${c.bonusKind} crew bonus`, `${pl(c.C, 'installer')} × $${fmtN(c.bonusPer)}`, c.crewBonus, c.bonusesPct)}
-    ${c.ps === 3 ? '' : row('Tight attic bonus', `${pl(c.tightEntering, 'installer')} entering × $${fmtN(c.tightEntering ? c.tightBonus / c.tightEntering : 0)}`, c.tightBonus, c.bonusesPct)}
-    ${row('Per diem', `${pl(c.perDiemDays, 'day')} × ${pl(c.C, 'installer')} × $${fmtN(c.perDiemRate)}`, c.perDiem, c.travelPct)}
-    ${row('Lodging', `${pl(c.nights, 'night')} × ${pl(c.rooms, 'room')} × $${fmtN(c.lodgingRate)}`, c.lodging, c.travelPct)}
+    ${c.ps === 3 ? row('Equipment fuel', `${fmtN(c.genHours, 1)} h × ${money(c.generator && c.genHours ? c.generator / c.genHours : 0)}`, c.generator, c.travelPct) : ''}
+    ${c.ps === 3 ? '' : row(`${c.bonusKind} crew bonus`, `${pl(c.C, 'installer')} × ${money(c.bonusPer)}`, c.crewBonus, c.bonusesPct)}
+    ${c.ps === 3 ? '' : row('Tight attic bonus', `${pl(c.tightEntering, 'installer')} entering × ${money(c.tightEntering ? c.tightBonus / c.tightEntering : 0)}`, c.tightBonus, c.bonusesPct)}
+    ${row('Per diem', `${pl(c.perDiemDays, 'day')} × ${pl(c.C, 'installer')} × ${money(c.perDiemRate)}`, c.perDiem, c.travelPct)}
+    ${row('Lodging', `${pl(c.nights, 'night')} × ${pl(c.rooms, 'room')} × ${money(c.lodgingRate)}`, c.lodging, c.travelPct)}
   </div>`;
 }
 
@@ -1790,8 +1796,8 @@ function jobSummaryHtml(c, title, e) {
     <div class="sum-row"><span>Insulation materials${e.projectType === 'commercial' ? ' <span class="muted">(true cost)</span>' : ''}</span><span>${money(c.matCost)}</span></div>
     <div class="sum-row"><span>Job supplies &amp; charges</span><span>${money(c.miscCost)}</span></div>
     <div class="sum-row"><span>Labor (wages)</span><span>${money(c.laborWages)}</span></div>
-    ${c.mobWages ? `<div class="sum-row sub"><span>Mobilization ${fmtN(c.mobHrs)} h (1 h/installer/day @ $${fmtN(c.mobRate, 2)}/h)</span><span>${money(c.mobWages)}</span></div>` : ''}
-    ${c.laborBonuses ? `<div class="sum-row sub"><span>${c.crewBonus ? `${esc(c.bonusKind)} crew bonus ${c.C} × $${fmtN(c.bonusPer)}` : ''}${c.crewBonus && c.tightBonus ? ' + ' : ''}${c.tightBonus ? `tight attic ${c.tightEntering} × $${fmtN(c.tightBonus / c.tightEntering)}` : ''}</span><span>${money(c.laborBonuses)}</span></div>` : ''}
+    ${c.mobWages ? `<div class="sum-row sub"><span>Mobilization ${fmtN(c.mobHrs)} h (1 h/installer/day @ ${money(c.mobRate)}/h)</span><span>${money(c.mobWages)}</span></div>` : ''}
+    ${c.laborBonuses ? `<div class="sum-row sub"><span>${c.crewBonus ? `${esc(c.bonusKind)} crew bonus ${c.C} × ${money(c.bonusPer)}` : ''}${c.crewBonus && c.tightBonus ? ' + ' : ''}${c.tightBonus ? `tight attic ${c.tightEntering} × ${money(c.tightBonus / c.tightEntering)}` : ''}</span><span>${money(c.laborBonuses)}</span></div>` : ''}
     <div class="sum-row sub"><span>Payroll tax ${RULES.rates.payrollTaxPct}%</span><span>${money(c.payrollTax)}</span></div>
     <div class="sum-row"><span>Labor total</span><span>${money(c.laborTotal)}</span></div>
     ${c.ps === 3 ? '' : `<div class="sum-row"><span>Trip ${c.trips > 1 || c.vehicles > 1 ? `(${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}</span><span>${money(c.trip)}</span></div>
@@ -3875,7 +3881,7 @@ function emailCfgForEstimate(e) {
   }).join('\n\n');
   const heights = [...new Set(e.options.flatMap(o => (o.scopes || []).filter(s => num(s.height) > 0 && num(s.sqft) > 0).map(s => num(s.height))))];
   const hrs = res.map((r, i) => r.L ? `${e.options.length > 1 ? e.options[i].name + ': ' : ''}${r.C} installers × ${fmtN(r.H, 1)} hrs (${fmtN(r.L, 1)} labor hrs, ${r.days} day${r.days === 1 ? '' : 's'})` : '').filter(Boolean).join(', ');
-  const bonus = res.map((r, i) => num(r.bonuses) ? `${e.options.length > 1 ? e.options[i].name + ': ' : ''}$${fmtN(r.bonuses)}` : '').filter(Boolean).join(', ');
+  const bonus = res.map((r, i) => num(r.bonuses) ? `${e.options.length > 1 ? e.options[i].name + ': ' : ''}${money(r.bonuses)}` : '').filter(Boolean).join(', ');
   const inc = new Set(includedOptions(e));
   return {
     key: e, kind: 'estimate',

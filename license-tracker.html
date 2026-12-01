@@ -68,9 +68,24 @@ table.mt{box-shadow:none;border:1px solid #eef1f4}
 tr.curp td{background:#fff8d6!important;font-weight:600}
 .hl{margin-top:12px;padding:10px 14px;background:#fff8d6;border:1px solid #f0e2a0;border-radius:8px;font-size:13px}
 .notes{background:#f6f7f9;border-radius:8px;padding:12px 14px;white-space:pre-wrap;line-height:1.5}
+.rnpill{display:inline-block;padding:2px 9px;border-radius:20px;font-size:11px;font-weight:700;white-space:nowrap;background:#dbe8ff;color:#1F3864;border:1px solid #9fbbe8}
+.rnsub{display:block;color:#42505f;font-size:10.5px;margin-top:3px;white-space:nowrap}
+.rnbtn{border:1px solid #9fbbe8;background:#fff;color:#1F3864;border-radius:6px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;white-space:nowrap}
+.rnbtn:hover{background:#eef3fc}.rnbtn.on{background:#1565C0;color:#fff;border-color:#1565C0}
+.rnauth{float:right;font-size:12px;color:#6b7480;margin-top:-30px}.rnauth button{border:1px solid #cfd6df;background:#fff;border-radius:6px;padding:4px 10px;font-size:12px;font-weight:600;cursor:pointer;margin-left:6px}
+#rnModal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;align-items:flex-start;justify-content:center;padding:50px 12px;overflow:auto}
+#rnModal .box{background:#fff;border-radius:12px;padding:22px 24px;width:min(560px,100%);box-shadow:0 8px 32px rgba(0,0,0,.18)}
+#rnModal h3{margin:0 0 4px;color:#1F3864;font-size:17px}#rnModal .lic{color:#6b7480;font-size:12.5px;margin-bottom:14px}
+#rnModal .f{display:grid;grid-template-columns:1fr 1fr;gap:10px}#rnModal label{display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:#42505f}
+#rnModal label.w{grid-column:1/-1}#rnModal input,#rnModal select,#rnModal textarea{padding:7px 9px;border:1px solid #cfd6df;border-radius:7px;font-size:13px;font-family:inherit}
+#rnModal .b{display:flex;gap:8px;margin-top:16px;align-items:center}#rnModal .b button{padding:8px 14px;border-radius:7px;font-weight:700;font-size:13px;cursor:pointer;border:1px solid #cfd6df;background:#fff}
+#rnModal .b .pri{background:#1F3864;color:#fff;border-color:#1F3864}#rnModal .b .dan{color:#B00020}#rnModal .err{color:#B00020;font-size:12.5px;min-height:16px;margin-top:8px}
+#rnModal .hist{margin-top:14px;font-size:12px;color:#6b7480;border-top:1px solid #eef1f4;padding-top:10px}
+@media(max-width:600px){#rnModal .f{grid-template-columns:1fr}.rnauth{float:none;margin:0 0 8px}}
 </style></head>
 <body><div class="wrap">
 <h1>Sonaya Group — License &amp; Compliance Tracker</h1>
+<div class="rnauth" id="rnAuth"></div>
 <div class="sub">Status recalculates against today each time you open this · data snapshot built 2026-11-30</div>
 <div class="tabs">
   <div class="tab active" id="tabLic" onclick="setView('lic')">Licenses (<span id="nLic"></span>)</div>
@@ -141,7 +156,7 @@ function today(){const d=new Date();return new Date(d.getFullYear(),d.getMonth()
 function daysTo(iso){if(!iso)return null;const p=iso.split('-');return Math.round((new Date(+p[0],+p[1]-1,+p[2])-today())/MS);}
 function bucket(n){if(n===null)return['No Date','nd'];if(n<0)return['EXPIRED','exp'];if(n<=30)return['Due ≤30d','d30'];if(n<=60)return['Due ≤60d','d60'];if(n<=90)return['Due ≤90d','d90'];return['OK','ok'];}
 function leaseBucket(n){if(n===null)return['To Verify','nd'];if(n<0)return['PAST NOTICE','exp'];if(n<=90)return['Notice ≤90d','d30'];if(n<=180)return['Notice ≤180d','d60'];return['OK','ok'];}
-const COLORS={exp:'#C00000',d30:'#E36C09',d60:'#BF9000',d90:'#808000',ok:'#2E7D32',nd:'#7a8594',tot:'#2E5496',past:'#C00000',u30:'#E36C09',u90:'#BF9000'};
+const COLORS={inproc:'#1565C0',exp:'#C00000',d30:'#E36C09',d60:'#BF9000',d90:'#808000',ok:'#2E7D32',nd:'#7a8594',tot:'#2E5496',past:'#C00000',u30:'#E36C09',u90:'#BF9000'};
 [LIC,INS].forEach(set=>set.forEach(r=>{r.days=daysTo(r.exp);const b=bucket(r.days);r.status=b[0];r.cls=b[1];}));
 LZ.forEach(r=>{r.days=daysTo(r.notice);const b=leaseBucket(r.days);r.status=b[0];r.cls=b[1];});
 document.getElementById('nLic').textContent=LIC.length;
@@ -156,7 +171,7 @@ function cardsDef(){
   if(view==='evt') return [['tot','TOTAL EVENTS',_=>true],['u30','UPCOMING 30d',r=>r.days>=0&&r.days<=30],['u90','UPCOMING 90d',r=>r.days>=0&&r.days<=90],['past','PAST DUE',r=>r.days<0]];
   if(view==='lz') return [['tot','TOTAL',_=>true],['exp','PAST NOTICE',r=>r.cls==='exp'],['d30','NOTICE ≤90d',r=>r.cls==='d30'],['d60','NOTICE ≤180d',r=>r.cls==='d60'],['ok','OK',r=>r.cls==='ok'],['nd','TO VERIFY',r=>r.cls==='nd']];
   if(view==='emp') return [['tot','TOTAL',_=>true],['health','HEALTH',r=>r.health],['dental','DENTAL & VISION',r=>r.dental],['life','LIFE',r=>r.life]];
-  return [['tot','TOTAL',_=>true],['exp','EXPIRED',r=>r.cls==='exp'],['d30','DUE ≤30d',r=>r.cls==='d30'],['d60','DUE ≤60d',r=>r.cls==='d60'],['d90','DUE ≤90d',r=>r.cls==='d90'],['ok','OK',r=>r.cls==='ok'],['nd','NO DATE',r=>r.cls==='nd']];
+  return [['tot','TOTAL',_=>true],...(view==='lic'?[['inproc','RENEWAL IN PROCESS',r=>!!r._renew]]:[]),['exp','EXPIRED',r=>r.cls==='exp'],['d30','DUE ≤30d',r=>r.cls==='d30'],['d60','DUE ≤60d',r=>r.cls==='d60'],['d90','DUE ≤90d',r=>r.cls==='d90'],['ok','OK',r=>r.cls==='ok'],['nd','NO DATE',r=>r.cls==='nd']];
 }
 function data(){return view==='lic'?LIC:view==='ins'?INS:view==='lz'?LZ:view==='evt'?EVENTS:EMP;}
 function typeField(){return view==='lic'?'type':view==='ins'?'ptype':view==='evt'?'etype':null;}
@@ -196,7 +211,7 @@ function renderCards(){
   const c=document.getElementById('cards');c.innerHTML='';
   const colorMap=view==='emp'?EMP_COLORS:COLORS;
   cardsDef().forEach(([key,lab,fn])=>{
-    if(key==='nd' && data().filter(fn).length===0) return;
+    if((key==='nd'||key==='inproc') && data().filter(fn).length===0) return;
     const n=data().filter(fn).length;const d=document.createElement('div');
     d.className='card'+(selCard===key?' sel':'');d.style.background=colorMap[key]||COLORS.tot;
     d.innerHTML='<div class="n">'+n+'</div><div class="l">'+lab+'</div>';
@@ -215,7 +230,7 @@ function render(){
       (!qb||JSON.stringify(r).toLowerCase().includes(qb)));
   } else {
     rows=data().filter(r=>(!fb||r.brand===fb)&&(!ft||r[tf]===ft)&&
-      (!selCard||selCard==='tot'||r.cls===selCard)&&
+      (!selCard||selCard==='tot'||(selCard==='inproc'?!!r._renew:r.cls===selCard))&&
       (!qb||JSON.stringify(r).toLowerCase().includes(qb)));
   }
   const order={exp:0,d30:1,d60:2,d90:3,ok:4,nd:5};
@@ -228,14 +243,15 @@ function render(){
   const w=document.getElementById('tableWrap');
   let head,body;
   if(view==='lic'){
-    head='<th></th><th data-k="brand"></th><th data-k="loc">Location</th><th data-k="type">License Type</th><th data-k="auth">Authority</th><th data-k="lic">License #</th><th data-k="exp">Expiration</th><th data-k="days" class="c">Days</th><th data-k="status" class="c">Status</th><th data-k="notes">Notes</th>';
+    head='<th></th><th data-k="brand"></th><th data-k="loc">Location</th><th data-k="type">License Type</th><th data-k="auth">Authority</th><th data-k="lic">License #</th><th data-k="exp">Expiration</th><th data-k="days" class="c">Days</th><th data-k="status" class="c">Status</th><th data-k="notes">Notes</th><th>Renewal</th>';
     body=rows.map(r=>{const dtxt=r.days===null?'—':(r.days<0?r.days:'+'+r.days);
       return '<tr><td><div class="bar" style="background:'+(COLORS[r.cls])+'"></div></td>'+
         '<td>'+brandTag(r.brand)+'</td>'+
         '<td><b>'+r.loc+'</b><br><span style="color:#8a929c;font-size:11px">'+r.entity+'</span></td>'+
         '<td>'+r.type+'</td><td>'+r.auth+'</td><td style="font-family:monospace;font-size:11px;white-space:nowrap">'+(r.lic||'—')+'</td><td>'+(r.exp||'—')+'</td>'+
-        '<td class="c">'+dtxt+'</td><td class="c"><span class="pill '+r.cls+'">'+r.status+'</span></td>'+
-        '<td style="color:#b23">'+(r.notes||'')+'</td></tr>';}).join('');
+        '<td class="c">'+dtxt+'</td><td class="c"><span class="pill '+r.cls+'">'+r.status+'</span>'+(r._renew?'<br><span class="rnpill" style="margin-top:4px">Renewal in process</span>':'')+'</td>'+
+        '<td style="color:#b23">'+(r.notes||'')+'</td>'+
+        '<td>'+(typeof rnCell==='function'?rnCell(r):'')+'</td></tr>';}).join('');
   } else if(view==='ins'){
     head='<th></th><th data-k="brand"></th><th data-k="entity">Entity</th><th data-k="ptype">Policy Type</th><th data-k="carrier">Carrier</th><th data-k="polno">Policy #</th><th data-k="exp">Expiration</th><th data-k="days" class="c">Days</th><th data-k="status" class="c">Status</th><th data-k="broker">Broker / Contact</th>';
     body=rows.map(r=>{const dtxt=r.days===null?'—':(r.days<0?r.days:'+'+r.days);
@@ -542,5 +558,94 @@ function renderLease(){
 }
 
 setView('lic');
+</script>
+<div id="rnModal" role="dialog" aria-modal="true"><div class="box" id="rnBox"></div></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
+<script>
+/* ===== License renewals "in process" — shared through Supabase so the team doesn't file twice ===== */
+const RN_URL='https://vcukhvjwsuaqxgqzotwb.supabase.co', RN_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZjdWtodmp3c3VhcXhncXpvdHdiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYxODM0MzcsImV4cCI6MjEwMTc1OTQzN30.Ae-OUd1ZF9kxficp2U17flloRZ43xkcrbP_QqufhVXE';
+let rnSb=null, rnUser=null, RN=[];
+try{ rnSb=window.supabase.createClient(RN_URL,RN_KEY,{auth:{storageKey:'sb-tracker-auth'}}); }catch(e){}
+const rnEsc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rnKey=r=>[r.brand,r.loc,r.entity,r.type,r.auth].join('|');
+const rnDate=d=>d?new Date(d+'T12:00:00').toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'}):'';
+const rnToday=()=>{const t=new Date();return new Date(t-t.getTimezoneOffset()*6e4).toISOString().slice(0,10);};
+const rnDaysSince=d=>Math.floor((new Date(rnToday())-new Date(d))/864e5);
+function rnApply(){
+  LIC.forEach(r=>{r._key=rnKey(r);
+    const o=RN.find(x=>x.license_key===r._key&&x.status==='in_process');
+    // the flag clears itself once the tracker shows a new expiration date (new license received)
+    r._renew=(o&&(!o.exp_at_submit||o.exp_at_submit===(r.exp||'')))?o:null;
+    r._renewStale=(o&&!r._renew)?o:null;});
+}
+function rnCell(r){
+  const o=r._renew;
+  if(o){const age=rnDaysSince(o.submitted_on);
+    return '<button class="rnbtn on" onclick="rnOpen(LIC['+LIC.indexOf(r)+']._key)">In process</button>'+
+      '<span class="rnsub">Sent '+rnDate(o.submitted_on)+(o.submitted_by?' · '+rnEsc(o.submitted_by):'')+'</span>'+
+      '<span class="rnsub" style="color:'+(age>45?'#B00020':'#6b7480')+'">'+age+' day'+(age===1?'':'s')+' waiting'+(o.expected_by?' · expected '+rnDate(o.expected_by):'')+'</span>';}
+  return '<button class="rnbtn" onclick="rnOpen(LIC['+LIC.indexOf(r)+']._key)">Mark in process</button>';
+}
+async function rnLoad(){
+  if(!rnSb)return;
+  const {data,error}=await rnSb.from('license_renewals').select('*').order('created_at',{ascending:false});
+  if(!error){RN=data||[];rnApply();if(view==='lic'){renderCards();render();}}
+}
+function rnAuthBar(){
+  const el=document.getElementById('rnAuth'); if(!el)return;
+  el.innerHTML=rnUser?('Signed in as '+rnEsc(rnUser.email)+'<button onclick="rnSignOut()">Sign out</button>'):'<button onclick="rnSignIn()" title="Sign in to mark renewals as in process">Sign in to update renewals</button>';
+}
+function rnModal(html){document.getElementById('rnBox').innerHTML=html;document.getElementById('rnModal').style.display='flex';}
+function rnClose(){document.getElementById('rnModal').style.display='none';}
+document.getElementById('rnModal').addEventListener('click',e=>{if(e.target.id==='rnModal')rnClose();});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')rnClose();});
+function rnSignIn(after){
+  rnModal('<h3>Sign in</h3><div class="lic">Use your Sonaya tools login (the same one as the dashboards).</div><div class="f"><label class="w">Email<input id="rnE" type="email" autocomplete="email"></label><label class="w">Password<input id="rnP" type="password" autocomplete="current-password"></label></div><div class="err" id="rnErr"></div><div class="b"><button class="pri" id="rnGo">Sign in</button><button onclick="rnClose()">Cancel</button></div>');
+  document.getElementById('rnE').focus();
+  const go=async()=>{const b=document.getElementById('rnGo');b.disabled=true;b.textContent='Signing in…';
+    const {data,error}=await rnSb.auth.signInWithPassword({email:document.getElementById('rnE').value.trim(),password:document.getElementById('rnP').value});
+    b.disabled=false;b.textContent='Sign in';
+    if(error){document.getElementById('rnErr').textContent=error.message==='Invalid login credentials'?'That email and password don’t match.':error.message;return;}
+    rnUser=data.user;rnAuthBar();rnClose();if(after)after();};
+  document.getElementById('rnGo').onclick=go;document.getElementById('rnP').onkeydown=e=>{if(e.key==='Enter')go();};
+}
+async function rnSignOut(){await rnSb.auth.signOut();rnUser=null;rnAuthBar();}
+function rnOpen(key){
+  const r=LIC.find(x=>x._key===key); if(!r)return;
+  if(!rnSb){alert('Renewal tracking could not load. Check your connection and refresh.');return;}
+  if(!rnUser)return rnSignIn(()=>rnOpen(key));
+  if(!/@sonayagroup\.com$/i.test(rnUser.email||'')){rnModal('<h3>Not allowed</h3><div class="lic">Only @sonayagroup.com accounts can update renewals.</div><div class="b"><button onclick="rnClose()">Close</button></div>');return;}
+  const o=r._renew||{}; const isNew=!r._renew;
+  const hist=RN.filter(x=>x.license_key===key&&x.status!=='in_process').slice(0,3);
+  const nm=(rnUser.user_metadata&&(rnUser.user_metadata.full_name||rnUser.user_metadata.name))||rnUser.email.split('@')[0];
+  rnModal('<h3>'+(isNew?'Mark renewal as in process':'Renewal in process')+'</h3><div class="lic"><b>'+rnEsc(r.loc)+'</b> · '+rnEsc(r.type)+'<br>'+rnEsc(r.auth)+(r.lic?' · #'+rnEsc(r.lic):'')+' · expires '+(r.exp||'—')+'</div>'+
+    '<div class="f"><label>Date submitted<input type="date" id="rnD" value="'+(o.submitted_on||rnToday())+'"></label>'+
+    '<label>Submitted by<input id="rnBy" value="'+rnEsc(o.submitted_by||nm)+'"></label>'+
+    '<label>How it was sent<select id="rnM">'+['Online portal','Mail','In person','Email','Other'].map(m=>'<option'+(o.method===m?' selected':'')+'>'+m+'</option>').join('')+'</select></label>'+
+    '<label>Fee paid ($)<input id="rnF" inputmode="decimal" value="'+(o.fee??'')+'"></label>'+
+    '<label>Confirmation / receipt #<input id="rnC" value="'+rnEsc(o.confirmation||'')+'"></label>'+
+    '<label>Expect the license by<input type="date" id="rnX" value="'+(o.expected_by||'')+'"></label>'+
+    '<label class="w">Notes<textarea id="rnN" rows="2" placeholder="e.g. paid by card ending 1234, city said 4–6 weeks">'+rnEsc(o.notes||'')+'</textarea></label></div>'+
+    '<div class="err" id="rnErr"></div>'+
+    '<div class="b"><button class="pri" id="rnSave">'+(isNew?'Mark in process':'Save changes')+'</button><button onclick="rnClose()">Cancel</button><span style="flex:1"></span>'+(isNew?'':'<button id="rnDone" title="Use if the new license arrived">License received</button><button class="dan" id="rnCan">Remove flag</button>')+'</div>'+
+    '<div class="hist">'+(isNew?'Everyone who opens the tracker will see this license is being renewed, so nobody submits it twice. The flag clears automatically once the new license (with its new expiration date) is added to the tracker.':'Started by '+rnEsc(o.submitted_by||'')+' on '+rnDate(o.submitted_on)+'. Last updated '+new Date(o.updated_at).toLocaleString('en-US')+(o.updated_by_email?' by '+rnEsc(o.updated_by_email):'')+'.')+
+      (hist.length?'<br>Earlier renewals: '+hist.map(h=>rnDate(h.submitted_on)+' ('+(h.status==='done'?'received':'removed')+')').join(', '):'')+'</div>');
+  const num=v=>{v=String(v).replace(/[$,\s]/g,'');return v===''?null:Number(v);};
+  document.getElementById('rnSave').onclick=async()=>{
+    const fee=num(document.getElementById('rnF').value); if(fee!=null&&isNaN(fee)){document.getElementById('rnErr').textContent='Fee must be a number.';return;}
+    const row={license_key:key,submitted_on:document.getElementById('rnD').value||rnToday(),submitted_by:document.getElementById('rnBy').value.trim()||null,method:document.getElementById('rnM').value,
+      fee,confirmation:document.getElementById('rnC').value.trim()||null,expected_by:document.getElementById('rnX').value||null,notes:document.getElementById('rnN').value.trim()||null,
+      updated_by_email:rnUser.email,updated_at:new Date().toISOString()};
+    let res; if(isNew){row.exp_at_submit=r.exp||'';row.status='in_process';res=await rnSb.from('license_renewals').insert(row);} else res=await rnSb.from('license_renewals').update(row).eq('id',o.id);
+    if(res.error){document.getElementById('rnErr').textContent=/duplicate|unique/i.test(res.error.message)?'Someone else just marked this one — refresh to see it.':res.error.message;return;}
+    rnClose();await rnLoad();};
+  const setStatus=async(st)=>{const res=await rnSb.from('license_renewals').update({status:st,updated_by_email:rnUser.email,updated_at:new Date().toISOString()}).eq('id',o.id);
+    if(res.error){document.getElementById('rnErr').textContent=res.error.message;return;}rnClose();await rnLoad();};
+  if(!isNew){document.getElementById('rnDone').onclick=()=>setStatus('done');document.getElementById('rnCan').onclick=()=>{if(confirm('Remove the in-process flag for this license?'))setStatus('cancelled');};}
+}
+(async()=>{rnApply();rnAuthBar();if(!rnSb)return;
+  try{const {data:{session}}=await rnSb.auth.getSession();rnUser=session?session.user:null;}catch(e){}
+  rnAuthBar();rnSb.auth.onAuthStateChange((_e,sess)=>{rnUser=sess?sess.user:null;rnAuthBar();});
+  await rnLoad();})();
 </script>
 </body></html>

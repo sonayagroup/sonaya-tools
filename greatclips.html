@@ -738,6 +738,14 @@ body.inv-lock{overflow:hidden}
 .inv-sibox-b{display:flex;gap:10px}.inv-sibox-b button{flex:1}
 .inv-sibox.fixed{position:fixed;z-index:9999}
 .inv-sipanel{margin-top:14px;padding:16px}
+.inv-past{margin-top:14px;padding:16px}
+.inv-pd{border:1px solid var(--line);border-radius:10px;margin-top:8px;background:#fff}
+.inv-pd summary{cursor:pointer;padding:11px 13px;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:14.5px;list-style:revert}
+.inv-pp{font-size:12px;font-weight:700;padding:2px 8px;border-radius:999px;background:#fff5e6;color:#8a5a00}.inv-pp.ok{background:#e7f6ee;color:#0b6b3f}
+.inv-pm{font-size:12.5px;color:var(--muted);flex-basis:100%}
+.inv-pd-b{padding:0 13px 13px;display:flex;flex-direction:column;gap:12px}
+.inv-pd-si b,.inv-pd-l b{display:block;font-size:13px;margin-bottom:6px;color:var(--blue-dk)}
+.inv-pd-l ul{margin:0;padding:0;list-style:none;font-size:13.5px}.inv-pd-l li{padding:4px 0;border-bottom:1px solid #eef2f1}.inv-pd-l li span{display:inline-block;min-width:26px;font-weight:700}.inv-pd-l li i{color:var(--muted);font-style:normal;font-size:12px}
 .inv-sp-h{display:flex;flex-direction:column;gap:2px;margin-bottom:10px}.inv-sp-h b{font-size:16px;color:var(--blue-dk)}.inv-sp-h span{font-size:13px;color:var(--muted)}
 .inv-sp-t{white-space:pre-wrap;font:inherit;font-size:14.5px;line-height:1.5;background:#f5f8f7;border:1px solid var(--line);border-radius:9px;padding:10px 12px;margin:0 0 12px;max-height:340px;overflow:auto}
 .inv-sitop{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:#eaf7f0;border:1px solid #bfe3cf;color:#0b4f2d;border-radius:12px;padding:12px 14px;margin:0 0 14px;font-size:15px}
@@ -6828,12 +6836,13 @@ function invNeeded(row){const out=[];const it=(row&&row.items)||{};const ex=(row
   return out;}
 
 async function invLoad(sid){const m=invMonth();INV.month=m;INV.salon=sid;
-  const [rows,prev,mod,histRows]=await Promise.all([
+  const [rows,prev,mod,histRows,past]=await Promise.all([
     gmGet("gc_inv_submissions?select=*&salon_id=eq."+sid+"&month=eq."+m),
     gmGet("gc_inv_submissions?select=items,extras,month,oos&salon_id=eq."+sid+"&month=lt."+m+"&status=neq.draft&order=month.desc&limit=1"),
     gmGet("gc_inv_salon?select=*&salon_id=eq."+sid),
-    gmGet("gc_inv_order_hist?select=item_key,ordered_on&salon_id=eq."+sid+"&ordered_on=gte."+gmAdd(gmToday(),-300)+"&order=ordered_on.desc").catch(()=>[])]);
-  INV.hist=invHistMap(histRows);
+    gmGet("gc_inv_order_hist?select=item_key,ordered_on&salon_id=eq."+sid+"&ordered_on=gte."+gmAdd(gmToday(),-300)+"&order=ordered_on.desc").catch(()=>[]),
+    gmGet("gc_inv_submissions?select=id,salon_id,month,status,submitted_at,completed_by,items,extras,oos,ordered_at,ordered_by&salon_id=eq."+sid+"&month=lt."+m+"&status=neq.draft&order=month.desc&limit=6").catch(()=>[])]);
+  INV.hist=invHistMap(histRows);INV.past=past||[];
   INV.row=rows[0]||{salon_id:sid,month:m,status:"draft",items:{},extras:{}};INV.prev=prev[0]||null;
   const md=mod[0]||{};const ex=INV.row.extras||(INV.row.extras={});
   if(ex.toner_model==null&&md.toner_model)ex.toner_model=md.toner_model;if(ex.drum_model==null&&md.drum_model)ex.drum_model=md.drum_model;
@@ -6845,7 +6854,20 @@ async function invLoad(sid){const m=invMonth();INV.month=m;INV.salon=sid;
 function invView(host){const sid=current;
   if(INV.salon!==sid||INV.month!==invMonth()||!INV.row){host.innerHTML='<div class="card" style="padding:18px">Loading inventory…</div>';
     invLoad(sid).then(()=>invRefresh()).catch(e=>{host.innerHTML='<div class="gm-banner red">Could not load inventory: '+esc(e.message)+'</div>';});return;}
-  host.innerHTML=invCardHtml(true)+invOOSList(INV.row,"Out of stock — couldn’t be ordered this month")+invSIPanel();}
+  host.innerHTML=invCardHtml(true)+invOOSList(INV.row,"Out of stock — couldn’t be ordered this month")+invSIPanel()+invPastPanel();}
+// Previous months (read-only) so managers can reopen an approved inventory and copy the Salon Innovations / backbar order
+function invPastPanel(){const P=INV.past||[];if(!P.length)return "";
+  let h='<div class="card inv-past"><div class="inv-sp-h"><b>Past inventories</b><span>Open a month to see what was ordered and copy your Salon Innovations + backbar order.</span></div>';
+  P.forEach((r,i)=>{const L=invNeeded(r),si=invSIText(r);
+    const st=(r.ordered_at?'<span class="inv-pp ok">Approved '+esc(gmShort(gmIso(new Date(r.ordered_at))))+'</span>':'<span class="inv-pp">Waiting for approval</span>')
+      +'<span class="inv-pm">Submitted '+(r.submitted_at?esc(gmShort(gmIso(new Date(r.submitted_at)))):"")+(r.completed_by?' by '+esc(r.completed_by):'')+' · '+L.length+' item'+(L.length===1?'':'s')+'</span>';
+    h+='<details class="inv-pd"'+(i===0?' open':'')+'><summary><b>'+esc(invMonthLbl(r.month))+'</b>'+st+'</summary><div class="inv-pd-b">';
+    if(si)h+='<div class="inv-pd-si"><b>Salon Innovations + backbar order</b><pre class="inv-sp-t">'+esc(si)+'</pre><button type="button" class="inv-sicopy" data-sicopy-past="'+i+'">📋 Copy Salon Innovations order</button></div>';
+    else h+='<div class="gm-why">No Salon Innovations or backbar items that month.</div>';
+    const other=L.filter(l=>l.v!=="mgr");
+    if(other.length){h+='<div class="inv-pd-l"><b>Ordered by the office</b><ul>';["sams","staples","amazon","other"].forEach(v=>other.filter(l=>l.v===v).forEach(l=>{const o=invOOS(r,l.ok);h+='<li><span>'+esc(l.qty)+'</span> '+esc(l.label)+' <i>'+esc(INV_VEND[v]||"")+(o?' · out of stock':'')+'</i></li>';}));h+='</ul></div>';}
+    h+='</div></details>';});
+  return h+'</div>';}
 // Salon Innovations order, readable and copyable from the Manager tab (no need to reopen the form)
 function invSIPanel(){const r=INV.row;const txt=r&&invSIText(r);if(!txt)return "";
   return '<div class="card inv-sipanel"><div class="inv-sp-h"><b>Salon Innovations order</b><span>'+(r.status==="submitted"?"From your submitted inventory":"From your draft — not submitted yet")+'</span></div>'
@@ -6863,7 +6885,8 @@ function invTopCard(){const man=$("#manager");if(!man||!current)return;let c=$("
   if(INV.salon!==current||INV.month!==invMonth()||!INV.row){c.innerHTML="";invLoad(current).then(()=>invTopCard()).catch(()=>{});return;}
   const r=INV.row,show=GM.view!=="inventory"&&r.status!=="submitted"&&gmToday()>=invDueDate(r.month);
   const siCard=GM.view!=="inventory"&&r.status==="submitted"&&gmToday()<r.month&&invSIText(r);
-  c.innerHTML=show?invCardHtml(false):siCard?'<div class="inv-sitop"><span>✓ <b>'+esc(invMonthLbl(r.month))+' inventory submitted.</b> Order your Salon Innovations supplies and backbar.</span><span class="inv-sitop-b"><button type="button" class="inv-sicopy" data-sicopy-out="1">📋 Copy order</button><button type="button" class="inv-sitop-v" data-invview="1">View</button></span></div>':"";}
+  const cur=(INV.past||[]).find(x=>x.month===gmMonthStart(gmToday())&&x.ordered_at&&invSIText(x)),curCard=GM.view!=="inventory"&&!siCard&&cur&&gmDiff(gmMonthStart(gmToday()),gmToday())<=14;
+  c.innerHTML=show?invCardHtml(false):curCard?'<div class="inv-sitop"><span>✓ <b>'+esc(invMonthLbl(cur.month))+' inventory approved.</b> Order your Salon Innovations supplies and backbar.</span><span class="inv-sitop-b"><button type="button" class="inv-sicopy" data-sicopy-past="'+INV.past.indexOf(cur)+'">📋 Copy order</button><button type="button" class="inv-sitop-v" data-invview="1">View</button></span></div>':siCard?'<div class="inv-sitop"><span>✓ <b>'+esc(invMonthLbl(r.month))+' inventory submitted.</b> Order your Salon Innovations supplies and backbar.</span><span class="inv-sitop-b"><button type="button" class="inv-sicopy" data-sicopy-out="1">📋 Copy order</button><button type="button" class="inv-sitop-v" data-invview="1">View</button></span></div>':"";}
 
 // ---- Full-screen form ----
 function invOpen(){if(!current)return;let o=$("#invFull");
@@ -6974,7 +6997,7 @@ function invSIText(row){const it=(row&&row.items)||{},ex=(row&&row.extras)||{};
   const sup=part("si"),bb=part("backbar");if(!sup.length&&!bb.length)return "";
   const nm=SALONS[row.salon_id]||"";return "Salon Innovations order — Great Clips #"+row.salon_id+" "+nm+"\n\n"
     +"SUPPLIES\n"+(sup.length?sup.join("\n"):"(none)")+"\n\nBACKBAR\n"+(bb.length?bb.join("\n"):"(none)")+"\n\nThank you,\n"+((row.completed_by||gmWho().n||"").trim());}
-function invSICopy(){const txt=invSIText(INV.row);if(!txt){gmToast("Enter a Need quantity for at least one Salon Innovations or backbar item first.");return;}
+function invSICopy(row){row=row||INV.row;const txt=invSIText(row);if(!txt){gmToast("Enter a Need quantity for at least one Salon Innovations or backbar item first.");return;}
   const done=()=>gmToast("Copied — paste it into your email to Salon Innovations");
   const fallback=()=>{const f=$("#invFull"),o=f&&!f.hidden?f:document.body;const d=document.createElement("div");d.className="inv-sibox"+(o===document.body?" fixed":"");d.innerHTML='<div class="inv-sibox-in"><b>Salon Innovations order</b><textarea readonly>'+esc(txt)+'</textarea><div class="inv-sibox-b"><button type="button" class="inv-submit" data-sbx="sel">Copy</button><button type="button" class="inv-sicopy" data-sbx="x">Close</button></div></div>';
     o.appendChild(d);const ta=d.querySelector("textarea");ta.focus();ta.select();d.onclick=e=>{const k=e.target.dataset&&e.target.dataset.sbx;if(k==="sel"){ta.focus();ta.setSelectionRange(0,ta.value.length);try{document.execCommand("copy");done();}catch(x){}}if(k==="x")d.remove();};};
@@ -7170,6 +7193,7 @@ function invOWire(host){const sel=$("#invOMonth");if(sel)sel.onchange=function()
 
 document.addEventListener("click",e=>{if(e.target.closest("[data-invopen]")){e.preventDefault();invOpen();}
   else if(e.target.closest("[data-sicopy-out]")){e.preventDefault();invSICopy();}
+  else if(e.target.closest("[data-sicopy-past]")){e.preventDefault();const r=(INV.past||[])[+e.target.closest("[data-sicopy-past]").dataset.sicopyPast];if(r)invSICopy(r);}
   else if(e.target.closest("[data-invview]")){e.preventDefault();if(invTabOn()){INV.tview="salon";invTab();}else{GM.view="inventory";renderManager();}}});
 // Direct link: tools.sonayagroup.com/greatclips.html#inventory (or #inventory-6101) opens the form straight away
 (function(){if(!/^#inventory/.test(location.hash))return;let n=0;const iv=setInterval(()=>{n++;

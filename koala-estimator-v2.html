@@ -1391,8 +1391,10 @@ function render() {
 function renderHome() {
   const f = S.filter;
   const bName = id => (S.builders.find(b => b.id === id) || {}).name || '';
-  const rows = S.recent.filter(r => (!f.type || r.project_type === f.type) && (!f.status || r.status === f.status) &&
-    (!f.q || [r.project_name, r.customer_name, r.estimator_name, bName(r.builder_id)].join(' ').toLowerCase().includes(f.q.toLowerCase())));
+  const all = S.recent.concat(S.recentV1 || []).sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+  const q = (f.q || '').toLowerCase().trim();
+  const rows = all.filter(r => (!f.type || r.project_type === f.type) && (!f.status || r.status === f.status) &&
+    (!q || [r.project_name, r.customer_name, r.estimator_name, bName(r.builder_id), PROJECT_TYPES[r.project_type]?.short].join(' ').toLowerCase().includes(q)));
   $('app').innerHTML = `
     <div class="card" style="background:linear-gradient(135deg,#043968,#0a4f8c);color:#fff;border:none">
       <h2 style="color:var(--green)">Start a new estimate</h2>
@@ -1408,23 +1410,23 @@ function renderHome() {
       </div>
     </div>
     <div class="card">
-      <h2>Saved estimates <span class="sub">${rows.length} of ${S.recent.length} · New Construction &amp; Commercial</span><a class="btn sm" style="margin-left:auto;text-transform:none;letter-spacing:0" href="koala-estimates.html">🏠 In-home retrofit estimates →</a></h2>
+      <h2>Saved estimates <span class="sub">${rows.length} of ${all.length} · New Construction, Commercial &amp; In-Home Retrofit</span><a class="btn sm" style="margin-left:auto;text-transform:none;letter-spacing:0" href="koala-estimates.html">🏠 In-home retrofit estimates →</a></h2>
       <div class="row" style="margin-bottom:10px">
         <input id="fQ" placeholder="Search project, customer, builder, estimator…" value="${esc(f.q)}" style="flex:1;min-width:200px;padding:7px 10px;border:1px solid var(--border);border-radius:6px">
         <select id="fType" style="padding:7px;border:1px solid var(--border);border-radius:6px"><option value="">All types</option>${Object.entries(PROJECT_TYPES).map(([k, t]) => `<option value="${k}" ${f.type === k ? 'selected' : ''}>${t.short}</option>`).join('')}</select>
         <select id="fStatus" style="padding:7px;border:1px solid var(--border);border-radius:6px"><option value="">All statuses</option>${['Draft', 'Sent', 'Won', 'Lost'].map(s => `<option ${f.status === s ? 'selected' : ''}>${s}</option>`).join('')}</select>
       </div>
       ${rows.length ? `<div style="overflow-x:auto"><table class="list"><thead><tr><th>Project</th><th>Type</th><th>Builder / Customer</th><th>Estimator</th><th>Date</th><th style="text-align:right">Price</th><th>Status</th><th></th></tr></thead><tbody>
-        ${rows.map(r => `<tr class="click" onclick="openEstimate('${r.id}')">
+        ${rows.map(r => `<tr class="click" onclick="${r.v1 ? `location.href='koala-estimator.html?id=${esc(r.id)}'` : `openEstimate('${r.id}')`}">
           <td><b>${esc(r.project_name || '(untitled)')}</b></td>
           <td class="small">${esc(PROJECT_TYPES[r.project_type]?.short || r.project_type)}</td>
           <td>${esc(bName(r.builder_id) || r.customer_name || '')}</td>
           <td class="small">${esc(r.estimator_name || '')}</td>
           <td class="small">${esc(r.estimate_date || '')}</td>
           <td style="text-align:right">${r.customer_price ? money0(r.customer_price) : '—'}</td>
-          <td><span class="pill ${esc(r.status)}">${esc(r.status || 'Draft')}</span></td>
-          <td onclick="event.stopPropagation()"><button class="btn sm ghost" title="Duplicate" onclick="duplicateEstimate('${r.id}')">⧉</button></td>
-        </tr>`).join('')}</tbody></table></div>` : `<div class="empty">${S.recent.length ? 'No estimates match the filters.' : 'No estimates yet — start one above.'}</div>`}
+          <td><span class="pill ${esc(r.status)}">${esc(r.statusLabel || r.status || 'Draft')}</span></td>
+          <td onclick="event.stopPropagation()">${r.v1 ? '' : `<button class="btn sm ghost" title="Duplicate" onclick="duplicateEstimate('${r.id}')">⧉</button>`}</td>
+        </tr>`).join('')}</tbody></table></div>` : `<div class="empty">${all.length ? 'No estimates match the filters.' : 'No estimates yet — start one above.'}</div>`}
     </div>`;
   $('fQ').oninput = e => { S.filter.q = e.target.value; const pos = e.target.selectionStart; renderHome(); const el = $('fQ'); el.focus(); el.setSelectionRange(pos, pos); };
   $('fType').onchange = e => { S.filter.type = e.target.value; renderHome(); };
@@ -2357,6 +2359,18 @@ async function duplicateEstimate(id) {
   toast('Copy created — it saves once you make a change or click Save', 'ok');
 }
 
+// In-Home Retrofit estimates (V1, table koala_estimates) — listed and searchable on the home page with the others (Dec 1 2026).
+// Kept in S.recentV1 (not S.recent) so builder stats / job costing are unaffected. Opening one goes to the In-Home Estimator.
+const V1_STATUS = { draft: 'Draft', sent: 'Sent', accepted: 'Won', completed: 'Won', declined: 'Lost' };
+const V1_STATUS_LABEL = { draft: 'Draft', sent: 'Sent', accepted: 'Accepted', completed: 'Completed', declined: 'Declined' };
+async function loadRecentV1() {
+  try {
+    const rows = await api('GET', 'koala_estimates?select=id,customer_name,customer_address,estimator_name,estimate_date,status,customer_price,updated_at&order=updated_at.desc&limit=1000');
+    S.recentV1 = (rows || []).map(r => ({ id: r.id, v1: true, project_type: 'retrofit', project_name: r.customer_name || r.customer_address || '(untitled)',
+      customer_name: r.customer_address || '', estimator_name: r.estimator_name || '', estimate_date: r.estimate_date || '', customer_price: r.customer_price,
+      status: V1_STATUS[r.status] || 'Draft', statusLabel: V1_STATUS_LABEL[r.status] || 'Draft', updated_at: r.updated_at }));
+  } catch (e) { console.warn('[home] in-home estimates', e.message); S.recentV1 = []; }
+}
 async function loadRecent() {
   try { S.recent = await api('GET', `koala_v2_estimates?franchise_id=eq.${FRANCHISE_ID}&select=id,project_type,status,project_name,customer_name,builder_id,estimator_name,estimate_date,customer_price,updated_at,finished_date,crew_lead,callback,quoted_margin,actual_margin,actual_cost,crew_lead_bonus,revenue_before_fees&order=updated_at.desc&limit=300`); }
   catch (e) { console.warn(e); S.recent = []; }
@@ -2919,7 +2933,7 @@ function copyProposalText() {
 // ─── INIT ────────────────────────────────────────────────────────────────────
 window.addEventListener('beforeunload', ev => { if (S.view === 'estimate' && S.dirty) { ev.preventDefault(); ev.returnValue = ''; } });
 (async function init() {
-  await Promise.all([loadSettings(), loadPricing(), loadBuilders(), loadRecent()]);
+  await Promise.all([loadSettings(), loadPricing(), loadBuilders(), loadRecent(), loadRecentV1()]);
   refreshSession();
   const id = new URLSearchParams(location.search).get('id');
   const newType = new URLSearchParams(location.search).get('new');

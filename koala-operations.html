@@ -545,6 +545,24 @@ body {
 .crm-flow-sep { flex: 0 0 auto; width: 40px; align-self: center; display: flex; align-items: center; justify-content: center; height: 90px; margin: 0 4px; color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .5px; border-left: 1px dashed var(--border); border-right: 1px dashed var(--border); }
 .crm-card-value { font-size: 14.5px; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; }
 .crm-card.crm-dragging { opacity: .35; }
+/* Prospect temperature (12/1/2026) */
+:root { --temp-hot: #c2410c; --temp-hot-bg: #fff1e8; --temp-cold: #2f6db5; --temp-cold-bg: #eaf2fc; }
+:root[data-theme="dark"] { --temp-hot: #fb8a4c; --temp-hot-bg: #3a2216; --temp-cold: #8db8ec; --temp-cold-bg: #1c2836; }
+.crm-card.temp-hot { border-left: 4px solid var(--temp-hot); padding-left: 13px; }
+.crm-card.temp-cold { opacity: .68; }
+.crm-card.temp-cold:hover, .crm-card.temp-cold:focus-within { opacity: 1; }
+.crm-temp { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 800; letter-spacing: .02em; border-radius: 999px; padding: 1px 8px; vertical-align: 2px; white-space: nowrap; }
+.crm-temp.hot { background: var(--temp-hot-bg); color: var(--temp-hot); }
+.crm-temp.warm { background: var(--status-warn-bg); color: var(--status-warn); }
+.crm-temp.cold { background: var(--temp-cold-bg); color: var(--temp-cold); }
+.crm-temp-pick .lbl { flex-basis: 100%; }
+.crm-followup-name .crm-temp { margin-left: 6px; }
+.crm-fu-tabs button.hot b { color: var(--temp-hot); }
+.crm-temp-pick { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
+.crm-temp-pick button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-secondary); border-radius: 999px; padding: 4px 11px; font: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer; }
+.crm-temp-pick button[data-t="hot"][aria-pressed="true"] { background: var(--temp-hot-bg); border-color: var(--temp-hot); color: var(--temp-hot); }
+.crm-temp-pick button[data-t="warm"][aria-pressed="true"] { background: var(--status-warn-bg); border-color: var(--status-warn); color: var(--status-warn); }
+.crm-temp-pick button[data-t="cold"][aria-pressed="true"] { background: var(--temp-cold-bg); border-color: var(--temp-cold); color: var(--temp-cold); }
 .crm-card-contact { font-size: 12.5px; color: var(--text-secondary); margin: -4px 0 9px; overflow-wrap: anywhere; }
 .crm-card-contact a { color: var(--brand-teal); font-weight: 600; text-decoration: none; }
 .crm-quick { display: inline-flex; gap: 4px; flex: 0 0 auto; }
@@ -4374,11 +4392,14 @@ function crmRenderFollowupPanel() {
   tiers.later.sort((a, b) => a.next_followup_date.localeCompare(b.next_followup_date));
   tiers.none.sort((a, b) => crmDaysStale(b.last_activity_at) - crmDaysStale(a.last_activity_at));
 
+  // Hot prospects (12/1/2026): everyone marked hot, soonest follow-up first.
+  const hotRows = pool.filter(d => crmTempOf(d) === 'hot' && CRM_PROSPECT_ACTIVE.includes(d.stage))
+    .sort((a, b) => (a.next_followup_date || '9999').localeCompare(b.next_followup_date || '9999') || a.name.localeCompare(b.name));
   const dealRow = (d, tierKey) => {
     const repsStr = d.reps && d.reps.length ? d.reps.join(', ') : 'unassigned';
     return `<div class="crm-followup-row" onclick="openCrmDealModal('${d.id}')">
       <div style="min-width:0;">
-        <div class="crm-followup-name">${crmEsc(d.name)}</div>
+        <div class="crm-followup-name">${crmEsc(d.name)}${crmTempChip(d)}</div>
         <div class="crm-followup-meta">${crmEsc(d.stage)} · ${crmEsc(repsStr)}</div>
       </div>
       ${crmQuickHtml(d)}${crmEstQuickHtml(d)}<span class="crm-followup-when ${CRM_FOLLOWUP_TIER_META[tierKey].cls}">${crmEsc(crmFollowupWhenLabel(d, tierKey, todayStr))}</span>
@@ -4390,6 +4411,7 @@ function crmRenderFollowupPanel() {
   const TABS = [
     { key: 'overdue', label: 'Overdue', rows: tiers.overdue, row: (d) => dealRow(d, 'overdue') },
     { key: 'today', label: 'Due today', rows: tiers.today, row: (d) => dealRow(d, 'today') },
+    { key: 'hot', label: '🔥 Hot', rows: hotRows, row: (d) => dealRow(d, d.next_followup_date ? crmFollowupTier(d.next_followup_date, todayStr) : 'none') },
     { key: 'sm', label: 'Closed in ServiceMinder', rows: smDone, row: smRow },
     { key: 'soon', label: 'This week', rows: tiers.soon, row: (d) => dealRow(d, 'soon') },
     { key: 'later', label: 'Later', rows: tiers.later, row: (d) => dealRow(d, 'later') },
@@ -4421,7 +4443,8 @@ function crmDealsByStage(dealsList) {
   // top"). `position` (the tie-breaker below) still tracks drag order and still drives where a
   // deal lands when it's dragged into a new stage — it just no longer determines on-screen order
   // within a column by itself.
-  Object.keys(groups).forEach(k => groups[k].sort((a, b) => crmDueInstant(a) - crmDueInstant(b) || a.position - b.position));
+  // Prospecting columns: hot prospects first, cold last (12/1/2026); then the usual order.
+  Object.keys(groups).forEach(k => groups[k].sort((a, b) => crmTempRank(a) - crmTempRank(b) || crmDueInstant(a) - crmDueInstant(b) || a.position - b.position));
   return groups;
 }
 
@@ -4478,6 +4501,25 @@ const CRM_QSVG = {
   email: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m22 6-10 7L2 6"/></svg>',
   visit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>',
 };
+// Prospect temperature (12/1/2026, per Pranav): the estimator's read on how receptive a prospect is.
+// Hot = next follow-up in 5 days (and a hot prospect at 3rd Contact stays there instead of going On Hold — they're talking);
+// Cold = 30 days; Warm (or not set) = the normal 7 / 14 / 30 cadence.
+const CRM_TEMPS = { hot: { label: 'Hot', icon: '🔥', days: 5 }, warm: { label: 'Warm', icon: '', days: null }, cold: { label: 'Cold', icon: '❄', days: 30 } };
+const CRM_TEMP_ORDER = ['hot', 'warm', 'cold'];
+function crmTempOf(d) { return d && CRM_TEMPS[d.temperature] ? d.temperature : null; }
+function crmTempShown(d) { return !!crmTempOf(d) && (CRM_PROSPECT_ACTIVE.includes(d.stage) || d.stage === 'Prospecting On Hold'); }
+function crmTempChip(d) { const t = crmTempOf(d); if (!t || t === 'warm' || !crmTempShown(d)) return '';   /* warm = the default look, no chip */ const m = CRM_TEMPS[t]; return `<span class="crm-temp ${t}" title="${m.label} prospect${m.days ? ` — follow up every ${m.days} days` : ''}">${m.icon ? m.icon + ' ' : ''}${m.label}</span>`; }
+function crmTempRank(d) { const t = crmTempShown(d) ? crmTempOf(d) : null; return t === 'hot' ? 0 : t === 'cold' ? 2 : 1; }
+function crmTempNext(stage, temp) {
+  const base = crmCadenceNext(stage);
+  if (!base) return null;
+  if (temp === 'hot') {
+    const st = base.fu == null ? stage : base.stage;   // 3rd Contact + hot: stay, don't go On Hold
+    return { stage: st, days: 5, fu: crmBizDate(suAddDays(localTodayISO(), 5)), temp, stay: st === stage };
+  }
+  if (temp === 'cold' && base.fu != null) return { stage: base.stage, days: 30, fu: crmBizDate(suAddDays(localTodayISO(), 30)), temp };
+  return Object.assign({ temp }, base);
+}
 function crmBizDate(iso) { let d = iso; for (let i = 0; i < 3 && [0, 6].includes(new Date(d + 'T12:00:00').getDay()); i++) d = suAddDays(d, 1); return d; }
 function crmCadenceNext(stage) { const c = CRM_CADENCE[stage]; return c ? { stage: c[0], days: c[1], fu: c[1] == null ? null : crmBizDate(suAddDays(localTodayISO(), c[1])) } : null; }
 function crmFmtPhone(raw) { const t = String(raw || '').trim(); const dg = t.replace(/\D/g, ''); const d10 = dg.length === 11 && dg[0] === '1' ? dg.slice(1) : dg; return d10.length === 10 ? `(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}` : t; }
@@ -4511,13 +4553,15 @@ function crmQuickOpen(id, kind, btn, mode) {
     const nx = crmCadenceNext(d.stage);
     if (!nx) return;
     title = `Log ${kind === 'email' ? 'an email' : 'a ' + CRM_QUICK[kind].verb} — ${d.name}`;
-    sub = nx.fu ? `Moves to ${nx.stage.replace('Prospecting ', '')} · next follow-up ${day(nx.fu)} (${nx.days} days).` : 'No response after 3 contacts — moves to On Hold.';
+    var tempRow = true;
+    sub = crmTempSub(crmTempNext(d.stage, crmTempOf(d)), day);
     go = `Log ${CRM_QUICK[kind].verb}`;
   }
   const p = document.createElement('div');
   p.id = 'crmQuickPop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', title);
   p.innerHTML = `<div class="t">${crmEsc(title)}</div><div class="s" id="crmQuickPopSub">${crmEsc(sub)}</div>
     ${typeof daysRow !== 'undefined' && daysRow ? `<div class="days" role="group" aria-label="Next follow-up in">Follow up in ${[CRM_EST_FOLLOWUP_DAYS, 30, 45, 60].map(n => `<button type="button" data-days="${n}" aria-pressed="${n === CRM_EST_FOLLOWUP_DAYS}" aria-label="${n} days">${n}</button>`).join('')} days</div>` : ''}
+    ${typeof tempRow !== 'undefined' && tempRow ? `<div class="crm-temp-pick" role="group" aria-label="How receptive?"><span class="lbl">How receptive?</span>${CRM_TEMP_ORDER.map(t => `<button type="button" data-t="${t}" aria-pressed="${crmTempOf(d) === t}" title="${t === 'hot' ? 'Receptive — follow up in 5 days' : t === 'cold' ? 'Not interested now — follow up in 30 days' : 'Normal 7 / 14 / 30-day cadence'}">${CRM_TEMPS[t].icon ? CRM_TEMPS[t].icon + ' ' : ''}${CRM_TEMPS[t].label}</button>`).join('')}</div>` : ''}
     <textarea id="crmQuickPopNote" placeholder="${crmEsc(ph)}" maxlength="1000"></textarea>
     <div class="a"><button type="button" onclick="crmQuickClose()">Cancel</button><button type="button" class="${goCls}" id="crmQuickPopGo">${crmEsc(go)}</button></div>`;
   p.addEventListener('click', e => e.stopPropagation());
@@ -4535,27 +4579,46 @@ function crmQuickOpen(id, kind, btn, mode) {
     document.getElementById('crmQuickPopSub').textContent = `Next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), crmQuickDays)))} (${crmQuickDays} days).`;
     ta.focus();
   });
-  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else crmQuickTouch(id, kind, btn, note); };
+  // Hot / Warm / Cold for prospects (12/1/2026): starts at the card's current temperature; tap again to clear.
+  let crmQuickTemp = crmTempOf(d);
+  p.querySelectorAll('.crm-temp-pick button').forEach(b => b.onclick = () => {
+    crmQuickTemp = crmQuickTemp === b.dataset.t ? null : b.dataset.t;
+    p.querySelectorAll('.crm-temp-pick button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === crmQuickTemp)));
+    document.getElementById('crmQuickPopSub').textContent = crmTempSub(crmTempNext(d.stage, crmQuickTemp), day);
+    ta.focus();
+  });
+  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else crmQuickTouch(id, kind, btn, note, crmQuickTemp); };
   goBtn.onclick = submit;
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } if (e.key === 'Escape') crmQuickClose(); });
   ta.focus();
   setTimeout(() => document.addEventListener('mousedown', crmQuickOutside, true), 0);
 }
-async function crmQuickTouch(id, kind, btn, note) {
-  const d = crmDeals.find(x => x.id === id), nx = d && crmCadenceNext(d.stage);
+function crmTempSub(nx, day) {
+  if (!nx) return '';
+  const when = nx.fu ? `next follow-up ${day(nx.fu)} (${nx.days} days${nx.temp === 'hot' || nx.temp === 'cold' ? ' — ' + CRM_TEMPS[nx.temp].label.toLowerCase() : ''})` : '';
+  if (!nx.fu) return 'No response after 3 contacts — moves to On Hold.';
+  return nx.stay ? `Stays at ${nx.stage.replace('Prospecting ', '')} · ${when}.` : `Moves to ${nx.stage.replace('Prospecting ', '')} · ${when}.`;
+}
+async function crmQuickTouch(id, kind, btn, note, temp) {
+  const d0 = crmDeals.find(x => x.id === id);
+  if (temp === undefined) temp = crmTempOf(d0);
+  const d = d0, nx = d && crmTempNext(d.stage, temp);
   if (!d || !nx) return;
   document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = true; });
-  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null };
-  const inStage = crmDeals.filter(x => x.stage === nx.stage), nowIso = new Date().toISOString();
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, temperature: crmTempOf(d) };
+  const inStage = crmDeals.filter(x => x.stage === nx.stage && x.id !== id), nowIso = new Date().toISOString();
   const actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
   const q = CRM_QUICK[kind];
-  const detail = `${q.icon} ${q.label} — ${prev.stage.replace('Prospecting ', '')} → ${nx.stage.replace('Prospecting ', '')}${nx.fu ? ` · next follow-up ${suShort(nx.fu)}` : ' · no response after 3 contacts'}${note ? ' — ' + note : ''}`;
+  const tempTxt = temp && temp !== prev.temperature ? ` · marked ${CRM_TEMPS[temp].label.toLowerCase()}` : !temp && prev.temperature ? ` · ${CRM_TEMPS[prev.temperature].label.toLowerCase()} cleared` : '';
+  const detail = `${q.icon} ${q.label} — ${nx.stay ? 'still ' + prev.stage.replace('Prospecting ', '') : prev.stage.replace('Prospecting ', '') + ' → ' + nx.stage.replace('Prospecting ', '')}${nx.fu ? ` · next follow-up ${suShort(nx.fu)}` : ' · no response after 3 contacts'}${tempTxt}${note ? ' — ' + note : ''}`;
   try {
-    await crmUpdateDeal(id, { stage: nx.stage, position: inStage.length ? Math.max(...inStage.map(x => Number(x.position) || 0)) + 1 : 0, next_followup_date: nx.fu, updated_at: nowIso, last_activity_at: nowIso });
+    await crmUpdateDeal(id, Object.assign({ stage: nx.stage, next_followup_date: nx.fu, updated_at: nowIso, last_activity_at: nowIso },
+      nx.stay ? {} : { position: inStage.length ? Math.max(...inStage.map(x => Number(x.position) || 0)) + 1 : 0 },
+      (temp || null) !== prev.temperature ? { temperature: temp || null } : {}));
     const res = await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' }, body: JSON.stringify({ deal_id: id, actor, action: 'note', detail }) });
     const act = res.ok ? (await res.json())[0] : null;
     crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
-    crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · ${nx.fu ? `now ${crmEsc(nx.stage.replace('Prospecting ', ''))} · next follow-up ${new Date(nx.fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(nx.fu)}` : 'moved to On Hold'}</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
+    crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · ${nx.fu ? `${temp === 'hot' ? '🔥 ' : ''}${nx.stay ? 'still' : 'now'} ${crmEsc(nx.stage.replace('Prospecting ', ''))} · next follow-up ${new Date(nx.fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(nx.fu)}` : 'moved to On Hold'}</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
     await renderCrmTab();
   } catch (e) {
     crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
@@ -4631,12 +4694,17 @@ async function crmQuickUndo() {
   const q = crmQuick; crmQuick = null;
   if (!q) return;
   try {
-    await crmUpdateDeal(q.id, Object.assign({ stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() }, 'due_complete' in q.prev ? { due_complete: q.prev.due_complete } : {}));
+    await crmUpdateDeal(q.id, Object.assign({ stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() }, 'due_complete' in q.prev ? { due_complete: q.prev.due_complete } : {}, 'temperature' in q.prev ? { temperature: q.prev.temperature } : {}));
     if (q.actId) await fetch(`${CRM_ACTIVITY_REST}?id=eq.${q.actId}`, { method: 'DELETE', headers: CRM_HEADERS });
     ehMarkDirty();
     crmQuickToast('<span class="msg">Undone</span>', 2500);
     await renderCrmTab();
   } catch (e) { crmQuickToast(`<span class="msg">Couldn’t undo: ${crmEsc(e.message)}</span>`, 5000); }
+}
+function crmFTempPick(t) {
+  const inp = document.getElementById('crmFTemp'); if (!inp) return;
+  inp.value = inp.value === t ? '' : t;
+  document.querySelectorAll('#crmFTempRow .crm-temp-pick button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === inp.value)));
 }
 function crmContactHtml(d) {
   if (!d.contact_name && !d.contact_phone && !d.contact_email) return '';
@@ -4658,11 +4726,12 @@ function crmCardHtml(d) {
   const notesIcon = d.notes && d.notes.trim()
     ? `<span class="crm-card-notes-icon" title="${crmEsc(d.notes.trim().slice(0, 200))}">\u{1F4DD}</span>`
     : '';
-  return `<div class="crm-card" draggable="true" data-id="${d.id}"
+  const tempCls = crmTempShown(d) ? ' temp-' + crmTempOf(d) : '';
+  return `<div class="crm-card${tempCls}" draggable="true" data-id="${d.id}"
       ondragstart="crmHandleDragStart(event, this, '${d.id}')"
       ondragend="this.classList.remove('crm-dragging'); crmDragId = null;"
       onclick="openCrmDealModal('${d.id}')" role="button" tabindex="0">
-    ${marketHtml}
+    ${crmTempChip(d) ? `<div style="margin-bottom:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${d.market ? crmMarketBadge(d.market) : ''}${crmTempChip(d)}</div>` : marketHtml}
     <div class="crm-card-name">${crmEsc(d.name)}${notesIcon}</div>
     ${crmContactHtml(d)}
     ${valueHtml}
@@ -4806,6 +4875,9 @@ function openCrmDealModal(id, presetStage) {
         <button type="button" class="crm-btn crm-btn-secondary" style="padding:7px 10px;font-size:12px;white-space:nowrap;" onclick="document.getElementById('crmFFollowup').value=''">Clear</button>
       </div>
     </div>
+    <div class="crm-form-row" id="crmFTempRow"><label>How receptive? <span style="font-weight:400;color:var(--text-muted);">(prospects — Hot: follow up every 5 days and shows first; Cold: every 30 days; Warm: normal 7 / 14 / 30)</span></label>
+      <div class="crm-temp-pick" role="group" aria-label="How receptive?" style="margin:0;">${CRM_TEMP_ORDER.map(t => `<button type="button" data-t="${t}" aria-pressed="${!!deal && crmTempOf(deal) === t}" onclick="crmFTempPick('${t}')">${CRM_TEMPS[t].icon ? CRM_TEMPS[t].icon + ' ' : ''}${CRM_TEMPS[t].label}</button>`).join('')}<input type="hidden" id="crmFTemp" value="${deal ? crmTempOf(deal) || '' : ''}"></div>
+    </div>
     <div class="crm-form-grid" style="grid-template-columns:1fr 1fr 1fr;">
       <div class="crm-form-row"><label>Contact</label><input class="crm-form-input" id="crmFContact" value="${crmEsc(deal ? deal.contact_name || '' : '')}" placeholder="Name" autocomplete="off"></div>
       <div class="crm-form-row"><label>Phone</label><input class="crm-form-input" id="crmFPhone" value="${crmEsc(deal ? deal.contact_phone || '' : '')}" inputmode="tel" autocomplete="off"></div>
@@ -4868,13 +4940,14 @@ async function crmSaveCurrentDeal() {
   const contact_name = document.getElementById('crmFContact').value.trim() || null;
   const contact_phone = crmFmtPhone(document.getElementById('crmFPhone').value) || null;
   const contact_email = document.getElementById('crmFEmail').value.trim() || null;
+  const temperature = (document.getElementById('crmFTemp') || {}).value || null;
   const nowIso = new Date().toISOString();
   const saveBtn = document.querySelector('#crmStageModalFooter .crm-btn-primary');
   if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026'; }
   try {
     if (crmEditingId) {
       const existing = crmDeals.find(d => d.id === crmEditingId);
-      const patch = { name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, updated_at: nowIso, last_activity_at: nowIso };
+      const patch = { name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, temperature, updated_at: nowIso, last_activity_at: nowIso };
       if (existing && existing.stage !== stage) {
         const groups = crmDealsByStage();
         const target = groups[stage] || [];
@@ -4897,6 +4970,7 @@ async function crmSaveCurrentDeal() {
         if ((existing.next_followup_date || null) !== nextFollowupDate) changes.push(`Follow up on: ${existing.next_followup_date || '—'} → ${nextFollowupDate || '—'}`);
         if ((existing.notes || '') !== (notes || '')) changes.push('Notes updated');
         if ((existing.contact_name || null) !== contact_name || (existing.contact_phone || null) !== contact_phone || (existing.contact_email || null) !== contact_email) changes.push('Contact info updated');
+        if (crmTempOf(existing) !== temperature) changes.push(`Receptiveness: ${crmTempOf(existing) ? CRM_TEMPS[crmTempOf(existing)].label : '—'} → ${temperature ? CRM_TEMPS[temperature].label : '—'}`);
         if (changes.length) {
           await crmLogActivity(crmEditingId, existing.stage !== stage ? 'stage_change' : 'edited', changes.join('; '));
         }
@@ -4905,7 +4979,7 @@ async function crmSaveCurrentDeal() {
       const groups = crmDealsByStage();
       const target = groups[stage] || [];
       const position = target.length ? Math.max(...target.map(d => d.position)) + 1 : 0;
-      const created = await crmCreateDeal({ name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, position, last_activity_at: nowIso });
+      const created = await crmCreateDeal({ name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, temperature, position, last_activity_at: nowIso });
       await crmLogActivity(created.id, 'created', `Deal created in ${stage}${reps.length ? ' — assigned to ' + reps.join(', ') : ''}`);
     }
     closeCrmStageModal();
@@ -5197,7 +5271,8 @@ const STANDUP_REPS = [
   { name: 'Frank Emanuel', short: 'Frank', windowDays: 365, hotDays: 14, riskDays: 45, goal: 'monthly' },
 ];
 const STANDUP_STEP_SECONDS = { scoreboard: 60, rep: 120, wrap: 45 };
-const STANDUP_DEFAULT_TARGET = 10;
+const STANDUP_DEFAULT_TARGET = 3;          // prospecting touches per day (was 10; 3 from 12/1/2026 per Pranav — 2-2-1 covers new prospects)
+const STANDUP_TARGET_FROM = '2026-12-01';   // targets set in stand-ups before this (on the old 10/day basis) are ignored
 const STANDUP_LIST_CAP = 5;
 const STANDUP_ACTIONS = {
   estimate: ['Call today', 'Revise estimate', 'Site visit', 'Mark lost', 'Push date'],
@@ -5449,7 +5524,7 @@ function suReviewList(rep) {
   )).sort((a, b) => a.due_on.localeCompare(b.due_on));
 }
 function suLastTarget(rep) {
-  const t = standup.commitments.filter(c => c.kind === 'prospecting_target' && suSameRep(c.rep, rep) && c.target != null);
+  const t = standup.commitments.filter(c => c.kind === 'prospecting_target' && suSameRep(c.rep, rep) && c.target != null && (c.due_on || '') >= STANDUP_TARGET_FROM);
   return t.length ? t[t.length - 1].target : STANDUP_DEFAULT_TARGET;
 }
 function suItemCommitment(item) {
@@ -6053,7 +6128,7 @@ setInterval(() => {
                    per Pranav: keep the metric but don't penalize long lead times.)
      prospecting — prospecting touches (notes / stage moves / new cards / Trello comments on the rep's
                    prospecting deals — same rule as the stand-up) in the last 7 days vs a weekly target of
-                   5 x the daily touch target set in the stand-up (default 10/day).
+                   5 x the daily touch target set in the stand-up (default 3/day from 12/1/2026; was 10).
      commitments — share of stand-up commitments due in the last 30 days, and reviewed in a stand-up, that
                    were marked Done (unreviewed ones don't count either way). Needs 3+.
    Weights (per Pranav 2026-11-11): Frank = commercial; Gabriel, Mike and Joel (Las Cruces, a blend of all
@@ -6323,7 +6398,7 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
       rule: `ServiceMinder estimates sent ${suShort(lo)}–${suShort(hi)} (every estimate gets 2 months before it counts). Handled = won, marked Declined in ServiceMinder, or — for long-lead jobs that expired — the CRM deal is marked lost/won or still has an upcoming follow-up date. To fix one: tap Won or Lost next to it (its open CRM card moves to Estimate Won / Lost too), mark it Declined in ServiceMinder, or set a follow-up date / mark it lost on its CRM card.` } : null;
 
     // Prospecting touches (last 7 days) vs weekly target
-    const targets = commitments.filter(c => c.kind === 'prospecting_target' && suSameRep(c.rep, cfg.name) && c.target != null);
+    const targets = commitments.filter(c => c.kind === 'prospecting_target' && suSameRep(c.rep, cfg.name) && c.target != null && (c.due_on || '') >= STANDUP_TARGET_FROM);
     const daily = targets.length ? targets[targets.length - 1].target : STANDUP_DEFAULT_TARGET;
     const weekly = Math.max(1, daily * 5);
     let touchCount = 0;
@@ -8907,7 +8982,7 @@ function t221PickRep(v) { t221.rep = v; try { localStorage.setItem('koala_t221_r
 
 function t221Open(kind) {
   const rep = t221DefaultRep(), today = suTodayISO();
-  t221.form = { kind };
+  t221.form = { kind, temp: 'warm' };
   const minDay = suAddDays(today, -7);
   document.getElementById('t221Form').innerHTML = `<div class="t221-form" role="group" aria-label="Log a 2-2-1 activity">
     <div class="t221-kinds" role="group" aria-label="Type">${T221_ORDER.map(k => `<button type="button" data-k="${k}" aria-pressed="${k === kind}" onclick="t221Kind('${k}')">${T221_KINDS[k].icon} ${T221_KINDS[k].label}</button>`).join('')}</div>
@@ -8920,13 +8995,24 @@ function t221Open(kind) {
       <div><label class="t221-chk"><input type="checkbox" id="t221Add" onchange="document.getElementById('t221AddMore').hidden=!this.checked"> Add to Prospecting pipeline</label>
         <div class="hint">2-2-1 is for new prospects. This creates a card for them at Prospecting 1st Contact, assigned to ${t221Esc(rep.split(' ')[0])}. Follow-ups on that card count as prospecting touches.</div>
         <div id="t221AddMore" hidden>
+          <div class="crm-temp-pick" role="group" aria-label="How receptive?" id="t221Temp" style="margin:8px 0 0;"><span class="lbl">How receptive?</span>${CRM_TEMP_ORDER.map(t => `<button type="button" data-t="${t}" aria-pressed="${t === 'warm'}" onclick="t221TempPick('${t}')">${CRM_TEMPS[t].icon ? CRM_TEMPS[t].icon + ' ' : ''}${CRM_TEMPS[t].label}</button>`).join('')}</div>
           <div class="row"><div><label for="t221Phone">Phone</label><input id="t221Phone" inputmode="tel" autocomplete="off"></div><div><label for="t221Email">Email</label><input id="t221Email" type="email" autocomplete="off"></div></div>
-          <div class="hint">Phone or email is needed for the card. Follow-up is set automatically: ${(() => { const f = crmBizDate(suAddDays(today, 7)); return new Date(f + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + suShort(f); })()} (7 days), then 14 and 30 days as contacts are logged.</div></div></div>
+          <div class="hint" id="t221FuHint">${t221FuHint('warm')}</div></div></div>
     </div>
     <label for="t221Notes">Notes <span style="text-transform:none;font-weight:400">(optional)</span></label><textarea id="t221Notes" placeholder="What happened? Next step?"></textarea>
     <div class="acts"><span class="err" id="t221Err" role="alert"></span><button type="button" class="t221-btn ghost" onclick="t221Close()">Cancel</button><button type="button" class="t221-btn" id="t221Save" onclick="t221Save()">Save ${T221_KINDS[kind].label.toLowerCase()}</button></div>
   </div>`;
   document.getElementById('t221Contact').focus();
+}
+function t221FuDays(t) { return t === 'hot' ? 5 : t === 'cold' ? 30 : 7; }
+function t221FuHint(t) {
+  const n = t221FuDays(t), f = crmBizDate(suAddDays(suTodayISO(), n));
+  return `Phone or email is needed for the card. First follow-up: ${new Date(f + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(f)} (${n} days)${t === 'hot' ? ', then every 5 days while it’s hot' : t === 'cold' ? ', then 30 days' : ', then 14 and 30 days as contacts are logged'}.`;
+}
+function t221TempPick(t) {
+  if (!t221.form) return; t221.form.temp = t;
+  document.querySelectorAll('#t221Temp button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === t)));
+  const h = document.getElementById('t221FuHint'); if (h) h.textContent = t221FuHint(t);
 }
 function t221Kind(k) {
   if (!t221.form) return; t221.form.kind = k;
@@ -8957,8 +9043,8 @@ async function t221Save() {
     if (addCard) {
       const stage = 'Prospecting 1st Contact', nowIso = new Date().toISOString();
       const inStage = crmDeals.filter(d => d.stage === stage);
-      const fu = crmBizDate(suAddDays(today, 7));
-      deal = await crmCreateDeal({ name: cardName, stage, market: suSameRep(rep, 'Joel Alvarado') ? 'Las Cruces' : 'Albuquerque', reps: [rep], next_followup_date: fu, notes: null,
+      const temp = t221.form.temp || 'warm', fu = crmBizDate(suAddDays(today, t221FuDays(temp)));
+      deal = await crmCreateDeal({ name: cardName, stage, market: suSameRep(rep, 'Joel Alvarado') ? 'Las Cruces' : 'Albuquerque', reps: [rep], next_followup_date: fu, notes: null, temperature: temp,
         contact_name: contact, contact_phone: crmFmtPhone(document.getElementById('t221Phone').value) || null, contact_email: document.getElementById('t221Email').value.trim() || null,
         position: inStage.length ? Math.max(...inStage.map(d => Number(d.position) || 0)) + 1 : 0, last_activity_at: nowIso });
     }

@@ -2653,6 +2653,54 @@ async function loadLiveRevenueTiles() {
     liveRevenue = { status: 'error', error: err.message };
   }
   renderSalesTab();
+  if (liveRevenue.status === 'ready') loadYearEndProjection();
+}
+
+/* Projected Year-End (rebuilt 12/1/2026, per Pranav). Actual so far + scheduled still to bill this year:
+     actual    = QuickBooks P&L revenue for the closed months on file this year (Financial Snapshot) +
+                 ServiceMinder invoiced from the first day after the last closed month through today;
+     scheduled = this month's scheduled installs not yet invoiced (same as the MTD tile) + every later month's
+                 install calendar through December (report=nextmonth), less invoices already issued for those jobs
+                 (deposits), matched by customer name.
+   Accepted jobs with no install date aren't counted (shown as possible upside), and there's no run-rate guess on
+   top, so nothing is counted twice. Recomputed on every page load / Sales tab visit. */
+let yeProj = { status: 'idle' };
+const yeNorm = (n) => String(n || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+async function loadYearEndProjection() {
+  try {
+    const today = localTodayISO(), year = today.slice(0, 4), curMonth = Number(today.slice(5, 7));
+    const fin = dataStore.financial, keys = fin.monthOrder.filter(k => fin.months[k] && String(fin.months[k].label || '').includes(year));
+    const closedIdx = keys.length ? fin.monthOrder.indexOf(keys[keys.length - 1]) + 1 : 0;   // 10 = through October
+    const usableClosed = Math.min(closedIdx, curMonth - 1);
+    const plActual = keys.filter(k => fin.monthOrder.indexOf(k) + 1 <= usableClosed).reduce((a, k) => a + (Number(fin.months[k].revenue) || 0), 0);
+    const gapFrom = `${year}-${String(usableClosed + 1).padStart(2, '0')}-01`;
+    const futureMonths = [];
+    for (let m = curMonth + 1; m <= 12; m++) futureMonths.push(`${year}-${String(m).padStart(2, '0')}`);
+    const [gap, inv, ...cals] = await Promise.all([
+      callSMEdge({ report: 'pacing', from: gapFrom, through: today }),
+      futureMonths.length ? callSMEdge({ report: 'invoicelist', from: `${year}-05-01`, through: today }) : Promise.resolve({ jobs: [] }),
+      ...futureMonths.map(m => callSMEdge({ report: 'nextmonth', month: m })),
+    ]);
+    const billedBy = new Map();
+    for (const j of (inv.jobs || [])) { const k = yeNorm(j.name); if (k) billedBy.set(k, (billedBy.get(k) || 0) + (Number(j.value) || 0)); }
+    let future = 0, futureFull = 0, futureJobs = 0, deposits = 0, backlog = null;
+    cals.forEach((c, i) => {
+      for (const j of (c.jobs || [])) {
+        if (!j.matched) continue;
+        const k = yeNorm(j.name), k2 = yeNorm(String(j.name).replace(/\s+-\s+[^-]*$/, ''));
+        const billed = Math.min(Number(j.value) || 0, (billedBy.get(k) || 0) || (billedBy.get(k2) || 0));
+        futureFull += Number(j.value) || 0; deposits += billed; future += Math.max(0, (Number(j.value) || 0) - billed); futureJobs++;
+      }
+      if (i === cals.length - 1 && c.notScheduled) backlog = c.notScheduled;
+    });
+    const cur = (liveRevenue.mtdBreakdown && Number(liveRevenue.mtdBreakdown.scheduled)) || 0;
+    const actual = plActual + (Number(gap.revenue) || 0);
+    yeProj = { status: 'ready', at: new Date(), actual, plActual, plThrough: usableClosed, gapFrom, gapInvoiced: Number(gap.revenue) || 0,
+      curScheduled: cur, future, futureFull, futureJobs, deposits, futureMonths, backlog, total: actual + cur + future };
+  } catch (e) {
+    yeProj = { status: 'error', error: e.message };
+  }
+  renderSalesTab();
 }
 
 /* Live auto-refresh for the On-the-Books value/count AND the full-history allProposals array that
@@ -2827,23 +2875,17 @@ function renderSalesTab() {
   // projection of new revenue for the rest of the year — see computeRevenueTrend() above for the full
   // methodology. Falls back to the old YTD + On the Books (zero-new-sales) figure only if there isn't
   // yet enough monthly history to compute a trend.
-  const trend = computeRevenueTrend();
-  let projectedYearEnd, projectedRemaining = 0, remainingMonthsFraction = 0;
-  if (trend) {
-    const todayD = new Date(localTodayISO() + 'T00:00:00Z');
-    const tomorrowD = new Date(todayD); tomorrowD.setUTCDate(tomorrowD.getUTCDate() + 1);
-    const yearEndD = new Date(Date.UTC(todayD.getUTCFullYear(), 11, 31));
-    const remainingDays = Math.max(0, Math.round((yearEndD - tomorrowD) / 86400000) + 1);
-    remainingMonthsFraction = remainingDays / 30.44;
-    projectedRemaining = trend.runRate * remainingMonthsFraction;
-    projectedYearEnd = ytdInvoiced + onTheBooksValue + projectedRemaining;
-  } else {
-    projectedYearEnd = ytdInvoiced + onTheBooksValue;
-  }
+  // Projected Year-End (12/1/2026): actual so far (P&L closed months + ServiceMinder since) + scheduled still to bill
+  // through 12/31 — see loadYearEndProjection(). The old run-rate version double-counted the remaining months.
+  const yp = yeProj.status === 'ready' ? yeProj : null;
+  const projectedYearEnd = yp ? yp.total : 0;
   const projectedPct = 100 * projectedYearEnd / r.annualRevenueBudget;
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
   const pacingSub = document.getElementById('pacingSectionSub');
-  if (trend) {
+  if (yp) {
+    pacingSub.innerHTML = `— MTD = ServiceMinder invoiced so far this month + this month's scheduled installs not yet invoiced; QTD/YTD = invoiced. Plus on-the-books (accepted proposals since May 2026, not yet completed) vs the 2026 budget. "Projected Year-End" = ${fmtMoneyCompact(yp.actual)} actual (QuickBooks P&L ${yp.plThrough ? 'Jan–' + MON[yp.plThrough - 1] : '—'} ${fmtMoneyCompact(yp.plActual)} + ServiceMinder invoiced since ${fmtMoneyCompact(yp.gapInvoiced)}) + ${fmtMoneyCompact(yp.curScheduled + yp.future)} scheduled installs still to bill through 12/31${yp.deposits ? ` (deposits already billed taken out)` : ''}. Accepted jobs with no install date${yp.backlog ? ` (${yp.backlog.count}, ${fmtMoneyCompact(yp.backlog.value)})` : ''} aren't counted. Click MTD, QTD or "On the Books" to see which jobs are included.`;
+  } else if (false) {
     pacingSub.innerHTML = `— MTD = ServiceMinder invoiced so far this month + this month's scheduled installs not yet invoiced; QTD/YTD = invoiced. Plus on-the-books (accepted proposals since May 2026, not yet completed) vs the 2026 budget. "Projected" = YTD + On the Books + ${fmtMoneyCompact(projectedRemaining)} projected for the rest of the year, based on a ${fmtMoney(trend.runRate)}/mo run rate (avg of ${trend.history.length} months on file, adjusted by ${trend.growthRatePct >= 0 ? '+' : ''}${trend.growthRatePct.toFixed(1)}% growth — ${trend.recentLabel} avg vs ${trend.priorLabel} avg) &times; ${remainingMonthsFraction.toFixed(1)} remaining months. Click MTD, QTD or "On the Books" to see which jobs are included.`;
   } else {
     pacingSub.innerHTML = `— MTD = ServiceMinder invoiced so far this month + this month's scheduled installs not yet invoiced; QTD/YTD = invoiced. Plus on-the-books (accepted proposals since May 2026, not yet completed) vs the 2026 budget. "Projected" assumes zero additional new sales for the rest of the year (not enough monthly history yet for a trend). Click MTD, QTD or "On the Books" to see which jobs are included.`;
@@ -2869,8 +2911,9 @@ function renderSalesTab() {
     !pacingRev ? pendingTile('YTD Revenue', revFailed) : calloutTile('YTD Revenue', fmtMoneyCompact(ytdInvoiced),
       { target: r.annualRevenueBudget, actual: ytdInvoiced, sentiment: paceSentiment(ytdPct, elapsedPctOfPeriod('year')) }),
     !pacingProp ? pendingTile('On the Books', propFailed) : calloutTileInfo('On the Books', fmtMoneyCompact(onTheBooksValue), onTheBooksCount + ' accepted proposals since May 2026, not yet complete', 'openOnTheBooksModal()'),
-    !(pacingRev && pacingProp) ? pendingTile('Projected Year-End', revFailed || propFailed) : calloutTile('Projected Year-End', fmtMoneyCompact(projectedYearEnd),
-      { target: r.annualRevenueBudget, actual: projectedYearEnd, sentiment: paceSentiment(projectedPct, 100) }),
+    !yp ? pendingTile('Projected Year-End', revFailed || yeProj.status === 'error') : calloutTile('Projected Year-End', fmtMoneyCompact(projectedYearEnd),
+      { target: r.annualRevenueBudget, actual: projectedYearEnd, sentiment: paceSentiment(projectedPct, 100) })
+      .replace(/<\/div>$/, `<div class="kpi-delta neutral" style="opacity:.75;font-size:12px;" title="Actual = QuickBooks P&L for closed months + ServiceMinder invoiced since. Scheduled = installs on the calendar through 12/31 not yet invoiced.">Actual ${fmtMoneyCompact(yp.actual)} · Scheduled ${fmtMoneyCompact(yp.curScheduled + yp.future)}${yp.backlog && yp.backlog.value ? ` · +${fmtMoneyCompact(yp.backlog.value)} unscheduled not counted` : ''}</div></div>`),
   ].join('');
 
   // Period-toggle section: lead volume, close rate, revenue/avg-deal-size by source & rep.

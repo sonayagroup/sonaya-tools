@@ -299,6 +299,7 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .gm-banner{padding:10px 13px;border-radius:8px;font-size:13px;margin-bottom:12px;border:1px solid}
 .gm-banner.red{background:#fdecec;border-color:#f3c9c9;color:var(--red-dk)}
 .gm-banner.green{background:#f0faf4;border-color:#cdeede;color:var(--blue-dk)}
+.gm-banner.amber{background:#fff5e6;border-color:#f3d9a8;color:#6b4500}
 .gm-banner.info{background:#eef6ff;border-color:#cfe2fb;color:#1e40af}
 /* modal */
 
@@ -407,6 +408,7 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .gm-step{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 10px;border:1px solid var(--line);border-radius:8px}
 .gm-step .k{font-weight:800;font-size:18px;color:var(--blue);text-align:center}
 .gm-step .t{font-size:13px}
+.gm-yn{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:4px 0 6px;font-size:13px}
 .gm-seg{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden}
 .gm-seg button{background:#fff;border:none;padding:5px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--muted);cursor:pointer}
 .gm-seg button+button{border-left:1px solid var(--line)}
@@ -4058,7 +4060,7 @@ function gmCompBanner(sc){if(!sc||sc.comp!=="fail")return"";
 function gmSummary(r){
   if(r.kind==="qc"){const g=r.great||{};const coached=GM_GREAT.filter(s=>g[s[0]]==="coached").map(s=>s[0]);
     return (coached.length?"Coached "+coached.join(", "):"All 5 steps observed")+(r.focus?". Comments: "+r.focus:"")+(r.commitment?". Development plan: "+r.commitment:"");}
-  if(r.kind==="reach"){const x=r.reach||{};return [x.wage?"Effective wage $"+x.wage+"/hr":"",x.A?"Goal: "+x.A:"",x.R?"Strengths: "+x.R:""].filter(Boolean).join(". ");}
+  if(r.kind==="reach"){const x=r.reach||{};return [x.wage?"Effective wage $"+x.wage+"/hr":"",x.cph!=null?"CPH "+x.cph:"",x.scorecard?"Scorecard reviewed: "+(x.scorecard==="yes"?"yes":"no"):"",x.sched_flex?"Scheduling flexibility: "+(x.sched_flex==="yes"?"yes":"no"):"",x.A?"Goal: "+x.A:"",x.R?"Strengths: "+x.R:""].filter(Boolean).join(". ");}
   return r.notes||r.focus||"";}
 
 // ---- Today card: who to coach, follow-ups due, Weekly Rhythm items due ----
@@ -4085,7 +4087,21 @@ function gmLogForm(preKey,preKind){const sid=current,R=gmRosterAll(sid);const to
     +'<div class="gm-f full" id="gmLBody"></div>'
     +gmWhoFields("gmL")+'</div>'
     +'<div class="gm-actions"><span class="gm-err" id="gmLErr"></span><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmLSave">Save</button></div>';
-  gmModal(h);const kindSel=$("#gmLKind");kindSel.onchange=gmLogBody;$("#gmLSty").onchange=gmPrevGoal;gmLogBody();$("#gmLSave").onclick=gmLogSave;}
+  gmModal(h);const kindSel=$("#gmLKind");kindSel.onchange=gmLogBody;$("#gmLSty").onchange=()=>{gmPrevGoal();gmReachCph();};gmLogBody();$("#gmLSave").onclick=gmLogSave;}
+const GM_CPH_FLAG=2.2; // REACH: below this, review the Stylist Scorecard (effective wage + what a higher CPH would earn)
+// Stylist CPH over the last 4 weeks of weekly EPP (customers ÷ floor hours), falling back to the latest week found.
+function gmStyCph(sid,key,asOf){asOf=asOf||gmToday();let c=0,h=0,last=null;
+  Object.keys(DATA.weeklies||{}).filter(w=>w<=asOf&&w>=gmAdd(asOf,-35)).sort().reverse().forEach(w=>{const r=((DATA.weeklies[w].EPP||{})[sid]||[]).find(x=>gmKey(x[0])===key);if(!r)return;
+    if(typeof r[1]==="number"&&typeof r[2]==="number"&&r[1]>0){c+=r[2];h+=r[1];}if(last==null&&typeof r[4]==="number")last=r[4];});
+  return h>0?Math.round(c/h*100)/100:last;}
+function gmReachCph(){const box=$("#gmLCph");if(!box)return;const sty=$("#gmLSty").value;box.dataset.cph="";if(!sty){box.innerHTML="";return;}
+  const cph=gmStyCph(current,gmKey(sty));const fn=gmFirstLast(sty).split(" ")[0];if(cph==null){box.innerHTML='<div class="gm-why" style="margin:2px 0 6px">No recent CPH for '+esc(fn)+'.</div>';return;}
+  box.dataset.cph=cph;
+  box.innerHTML=cph<GM_CPH_FLAG?'<div class="gm-banner amber" style="margin:2px 0 8px"><b>CPH '+cph.toFixed(2)+' (last 4 weeks) is under '+GM_CPH_FLAG+'.</b> Review the <b>Stylist Scorecard</b> with '+esc(fn)+': show their effective wage and how much more they would earn by raising CPH.</div>'
+    :'<div class="gm-why" style="margin:2px 0 6px">CPH '+cph.toFixed(2)+' (last 4 weeks) · at or above '+GM_CPH_FLAG+'.</div>';
+  gmReachYnHint();}
+function gmReachYnHint(){const box=$("#gmLCph"),seg=document.querySelector('#gmLBody .gm-seg[data-yn="scorecard"]'),n=$("#gmLScNote");if(!box||!seg||!n)return;
+  const cph=parseFloat(box.dataset.cph);n.textContent=(cph<GM_CPH_FLAG&&seg.dataset.sel==="no")?"CPH is under "+GM_CPH_FLAG+" — please go over the scorecard with them.":"";}
 function gmPrevGoal(){const box=$("#gmLPrev");if(!box)return;const sty=$("#gmLSty").value;if(!sty){box.innerHTML="";return;}const k=gmKey(sty);
   const last=GM.log.filter(r=>r.kind==="reach"&&gmKey(r.stylist_name)===k).sort((a,b)=>(b.session_date+b.created_at).localeCompare(a.session_date+a.created_at))[0];
   if(!last||!last.reach||!last.reach.A){box.innerHTML='<div class="gm-banner info" style="margin-bottom:10px">First REACH logged for '+esc(gmFirstLast(sty))+'. Set a goal in A below.</div>';return;}
@@ -4101,7 +4117,9 @@ function gmLogBody(){const k=$("#gmLKind").value,host=$("#gmLBody");let h="";
       +'<div class="gm-f"><label>Next Quality Connection date</label><input type="date" id="gmLFollow"></div></div>';}
   else if(k==="reach"){h+='<label>Weekly Stylist REACH</label><div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">';
     GM_REACH.forEach(s=>{h+='<div class="gm-rl"><span class="k">'+s[0]+'</span><div class="gm-f"><label>'+esc(s[1])+' <span class="hint">· '+esc(s[2])+'</span></label>'
-      +(s[0]==="E"?'<input type="number" step="0.01" min="0" id="gmLWage" placeholder="Effective hourly wage $ (base + bonuses + credit tips × 2) ÷ hours" style="margin-bottom:6px">':'')
+      +(s[0]==="E"?'<div id="gmLCph"></div><input type="number" step="0.01" min="0" id="gmLWage" placeholder="Effective hourly wage $ (base + bonuses + credit tips × 2) ÷ hours" style="margin-bottom:6px">'
+        +'<div class="gm-yn"><span>Reviewed scheduling flexibility?</span><span class="gm-seg" data-yn="sched_flex"><button type="button" data-val="yes">Yes</button><button type="button" data-val="no">No</button></span></div>'
+        +'<div class="gm-yn"><span>Reviewed the Stylist Scorecard? <span class="hint">· effective wage and what a higher CPH would earn</span></span><span class="gm-seg" data-yn="scorecard"><button type="button" data-val="yes">Yes</button><button type="button" data-val="no">No</button></span></div><div class="gm-err" id="gmLScNote" style="margin:0 0 6px"></div>':'')
       +'<textarea id="gmLR_'+s[0]+'"'+(s[0]==="E"?' placeholder="Opportunity areas: CPH, TBC, HCT, apparel, conversation…"':'')+'></textarea></div></div>';});
     h+='</div><div class="gm-form" style="margin-top:10px"><div class="gm-f"><label>Follow-up date</label><input type="date" id="gmLFollow"></div></div>';
     h='<div id="gmLPrev"></div>'+h;}
@@ -4109,7 +4127,8 @@ function gmLogBody(){const k=$("#gmLKind").value,host=$("#gmLBody");let h="";
     +'<div class="gm-f"><label>Follow-up date</label><input type="date" id="gmLFollow"></div></div>';}
   host.innerHTML=h;gmPrevGoal();
   host.querySelectorAll(".gm-seg").forEach(seg=>seg.querySelectorAll("button").forEach(b=>b.onclick=()=>{seg.dataset.sel=b.dataset.val;
-    seg.querySelectorAll("button").forEach(x=>x.className="");b.className=b.dataset.val==="observed"?"on-o":"on-c";}));}
+    seg.querySelectorAll("button").forEach(x=>x.className="");b.className=(b.dataset.val==="observed"||b.dataset.val==="yes")?"on-o":"on-c";if(seg.dataset.yn)gmReachYnHint();}));
+  if(k==="reach")gmReachCph();}
 async function gmLogSave(){const err=$("#gmLErr");err.textContent="";
   const sty=$("#gmLSty").value,date=$("#gmLDate").value,kind=$("#gmLKind").value,who=$("#gmLWho").value.trim(),role=$("#gmLRole").value;
   if(!sty){err.textContent="Pick a stylist.";return;}if(!date){err.textContent="Pick a date.";return;}if(!who){err.textContent="Enter your name in Logged by.";return;}
@@ -4120,6 +4139,9 @@ async function gmLogSave(){const err=$("#gmLErr");err.textContent="";
     if(Object.values(g).includes("coached")&&!body.focus){err.textContent="Add customer experience comments for the steps you coached.";return;}}
   else if(kind==="reach"){const x={};GM_REACH.forEach(s=>{x[s[0]]=$("#gmLR_"+s[0]).value.trim();});const w=$("#gmLWage").value;if(w)x.wage=Number(w);
     const empty=GM_REACH.filter(s=>!x[s[0]]).map(s=>s[0]);if(empty.length){err.textContent="Fill in every REACH step (missing "+empty.join(", ")+").";return;}
+    const yn={};document.querySelectorAll("#gmLBody .gm-seg[data-yn]").forEach(sg=>yn[sg.dataset.yn]=sg.dataset.sel||"");
+    if(!yn.sched_flex){err.textContent="Answer: did you review scheduling flexibility?";return;}if(!yn.scorecard){err.textContent="Answer: did you review the Stylist Scorecard?";return;}
+    x.sched_flex=yn.sched_flex;x.scorecard=yn.scorecard;{const c=parseFloat(($("#gmLCph")||{}).dataset?.cph);if(!isNaN(c))x.cph=c;}
     const pm=$("#gmLPrevMet");if(pm){if(!pm.value){err.textContent="Say whether they reached last week’s goal.";return;}x.prev_goal_met=pm.value;x.prev_goal=$("#gmLPrevGoal").value;}
     body.reach=x;body.focus=x.A;}
   else{body.notes=$("#gmLNotes").value.trim();if(!body.notes){err.textContent="Add a topic or notes.";return;}}

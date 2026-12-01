@@ -1021,7 +1021,30 @@ function computeOption(opt, est, rules) {
   const mobPerDay = num(rules.mobilization && rules.mobilization.hrsPerInstallerPerDay) || 1;
   const mobRate = num(R.mobilization) || 25;
   const mobHrs = mobOn ? installerDays * mobPerDay : 0;
-  const mobWages = mobHrs * mobRate;
+  // OT includes mobilization (Pranav, Dec 1 2026): any installer hours over 8 in a day — on-site work PLUS the mobilization
+  // hour(s) — are paid at 1.5×. Per installer, per schedule day: on-site hours (auto schedule = 8-hr days with any long day
+  // last; Schedule days set = hours spread evenly) + that day's mobilization; the hours over 8 are OT. On-site OT is already
+  // in `ot`; the mobilization hours that land over 8 are paid at the mobilization rate × 1.5.
+  let mobOtPer = 0;
+  if (mobHrs && otOn) {
+    const mobPer = daysPerInstaller * mobPerDay, nd = Math.max(1, days);
+    const site = [];
+    if (manualDays > 0) for (let i = 0; i < nd; i++) site.push(H / nd);
+    else { let left = H; for (let i = 0; i < nd; i++) { const d = i === nd - 1 ? left : Math.min(8, left); site.push(d); left -= d; } }
+    const mob = site.map(() => 0); let m = mobPer;
+    for (let i = 0; i < nd && m > 0; i++) if (site[i] > 0 || i === 0) { const x = Math.min(mobPerDay, m); mob[i] += x; m -= x; }
+    if (m > 0) mob[nd - 1] += m;                                          // more mobilization hours than days (long day): last day
+    const siteOt = otManual != null ? null : site.map(h => Math.max(0, h - 8));
+    mobOtPer = site.reduce((a, h, i) => {
+      const over = Math.max(0, h + mob[i] - 8);                           // hours over 8 that day, mobilization included
+      const siteOver = siteOt ? siteOt[i] : Math.max(0, h - 8);
+      return a + Math.min(mob[i], Math.max(0, over - siteOver));         // the part of it that is mobilization
+    }, 0);
+    mobOtPer = ceilH(mobOtPer);
+  }
+  const mobOtHrs = Math.min(mobHrs, mobOtPer * countedInstallers);
+  if (mobOtHrs > 0) warnings.push({ level: 'info', msg: `Mobilization pushes each installer past 8 hrs/day: ${r1(mobOtPer)} mobilization hr(s) per installer paid at 1.5× (${money(mobRate * 1.5)}/h).` });
+  const mobWages = (mobHrs - mobOtHrs) * mobRate + mobOtHrs * mobRate * 1.5;
   const driveWages = 0;                                   // crew travel time is recovered by the trip charge (Trip Charge Data)
   // Crew bonuses (Pass-through before Nov 2026; LABOR since — pricingStructure 3: payroll tax + margin, listed after Mobilization)
   const ps3 = num(rules.pricingStructure || 2) >= 3;
@@ -1081,7 +1104,7 @@ function computeOption(opt, est, rules) {
   if (scopes.length && !L) warnings.push({ level: 'warn', msg: 'No labor hours calculated yet — enter square footage for each scope.' });
 
   return {
-    scopes, sqft, L, Llo, Lhi, H, Hlo: roundLabor(Llo / (C * eff)), Hhi: Math.max(H, roundLabor(Lhi / (C * eff))), C, eff, days, ot, reg, longHrs, otOn, otManual, mobRate, overnight, nights, trips, rooms, crewDay, installerDays, daysPerInstaller, countedInstallers, spfRaw,
+    scopes, sqft, L, Llo, Lhi, H, Hlo: roundLabor(Llo / (C * eff)), Hhi: Math.max(H, roundLabor(Lhi / (C * eff))), C, eff, days, ot, reg, longHrs, otOn, otManual, mobRate, mobOtHrs, mobOtPer, otTotal: ot + mobOtPer, overnight, nights, trips, rooms, crewDay, installerDays, daysPerInstaller, countedInstallers, spfRaw,
     driveHrsPerInstaller, scopeMats, autoMats, misc, matCost, miscCost, laborWages, mobHrs, mobWages, driveWages, bonuses, laborBonuses, ps: ps3 ? 3 : 2, payrollTax, laborTotal,
     perDiem, perDiemRate, perDiemDays, lodging, lodgingRate: num(est.lodgingRate || rules.travel.lodgingPerNight), crewBonus, tightBonus, bonusPer, bonusKind, tightEntering, travelPct: AM.travelPct, bonusesPct: AM.bonusesPct, additional, vehicles, tripInfo, trip, genHours, generator, cost, margin, royalty, spfSets, ...pr, warnings,
   };
@@ -1772,7 +1795,7 @@ function refreshCalc() {
   const mb = $('mobBar');
   if (mb) mb.innerHTML = `<div><div class="mb-k">${esc(curOpt().name)}</div><div class="mb-v">${money0(c.price)}</div></div>
     ${fin ? `<div><div class="mb-k">Final</div><div class="mb-s">${money0(fin.price)}</div></div>` : ''}
-    <div><div class="mb-k">Labor</div><div class="mb-s">${fmtN(c.L, 1)} h · ${c.days}d${c.ot ? ' +OT' : ''}</div></div>
+    <div><div class="mb-k">Labor</div><div class="mb-s">${fmtN(c.L, 1)} h · ${c.days}d${(c.otTotal ?? c.ot) ? ' +OT' : ''}</div></div>
     <div><div class="mb-k">Margin</div><div class="mb-s">${fmtN(c.effMargin, 1)}%</div></div>
     ${cnt('error') ? `<span class="pill Lost">⛔ ${cnt('error')}</span>` : ''}
     <button class="btn primary sm" onclick="saveEstimate()">Save</button>`;
@@ -1790,13 +1813,13 @@ function jobSummaryHtml(c, title, e) {
       <div class="stat"><div class="k">Area</div><div class="v">${fmtN(c.sqft)} sf</div><div class="s">${c.scopes.length} scope${c.scopes.length === 1 ? '' : 's'}</div></div>
       <div class="stat"><div class="k">Labor</div><div class="v">${fmtN(c.L, 1)} hrs</div><div class="s">range ${fmtN(c.Llo, 1)}–${fmtN(c.Lhi, 1)}</div></div>
       <div class="stat"><div class="k">On site</div><div class="v">${fmtN(c.H, 1)} hrs</div><div class="s">${c.C} installers${c.eff < 1 ? ` · ${Math.round(c.eff * 100)}% eff.` : ''}</div></div>
-      <div class="stat"><div class="k">Schedule</div><div class="v">${c.days} day${c.days === 1 ? '' : 's'}${c.ot ? ` + ${fmtN(c.ot, 1)} OT` : ''}</div><div class="s">crew day ≈ ${fmtN(c.crewDay, 1)} h${c.overnight ? ` · ${c.nights} night${c.nights > 1 ? 's' : ''}` : ''}</div></div>
+      <div class="stat"><div class="k">Schedule</div><div class="v">${c.days} day${c.days === 1 ? '' : 's'}${(c.otTotal ?? c.ot) ? ` + ${fmtN(c.otTotal ?? c.ot, 1)} OT` : ''}</div><div class="s">crew day ≈ ${fmtN(c.crewDay, 1)} h${c.overnight ? ` · ${c.nights} night${c.nights > 1 ? 's' : ''}` : ''}</div></div>
     </div>
     <div class="small muted" style="margin:-4px 0 8px">Customer time range: <b>${esc(customerRange(c))}</b></div>
     <div class="sum-row"><span>Insulation materials${e.projectType === 'commercial' ? ' <span class="muted">(true cost)</span>' : ''}</span><span>${money(c.matCost)}</span></div>
     <div class="sum-row"><span>Job supplies &amp; charges</span><span>${money(c.miscCost)}</span></div>
     <div class="sum-row"><span>Labor (wages)</span><span>${money(c.laborWages)}</span></div>
-    ${c.mobWages ? `<div class="sum-row sub"><span>Mobilization ${fmtN(c.mobHrs)} h (1 h/installer/day @ ${money(c.mobRate)}/h)</span><span>${money(c.mobWages)}</span></div>` : ''}
+    ${c.mobWages ? `<div class="sum-row sub"><span>Mobilization ${fmtN(c.mobHrs)} h (1 h/installer/day @ ${money(c.mobRate)}/h)${c.mobOtHrs ? ` · ${fmtN(c.mobOtHrs, 2)} h over 8/day at 1.5×` : ''}</span><span>${money(c.mobWages)}</span></div>` : ''}
     ${c.laborBonuses ? `<div class="sum-row sub"><span>${c.crewBonus ? `${esc(c.bonusKind)} crew bonus ${c.C} × ${money(c.bonusPer)}` : ''}${c.crewBonus && c.tightBonus ? ' + ' : ''}${c.tightBonus ? `tight attic ${c.tightEntering} × ${money(c.tightBonus / c.tightEntering)}` : ''}</span><span>${money(c.laborBonuses)}</span></div>` : ''}
     <div class="sum-row sub"><span>Payroll tax ${RULES.rates.payrollTaxPct}%</span><span>${money(c.payrollTax)}</span></div>
     <div class="sum-row"><span>Labor total</span><span>${money(c.laborTotal)}</span></div>

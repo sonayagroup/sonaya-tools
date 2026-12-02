@@ -279,7 +279,10 @@ const DEFAULT_RULES = {
   // Pricing structure (Nov 2026 spreadsheets): 3 = crew bonuses are labor (payroll tax + margin); trip & equipment fuel are
   // added after the margin with per diem & lodging: Total Additional Cost = (trip + fuel + per diem + lodging) × (1 + travelPct%).
   // Quotes saved before this keep 2 (bonuses ×1.15 after pricing; trip & fuel inside Total Job Cost).
-  pricingStructure: 3,
+  // 4 (Dec 2026, GM): royalty / brand fund / marketing passed through with NO margin on it —
+  //   Revenue After Fees = cost ÷ (1 − GP) ÷ (1 − royalty); Total Additional Cost = (trip + fuel + per diem + lodging) ÷ (1 − royalty).
+  //   3 = cost ÷ (1 − GP − royalty) and × (1 + 5%). Saved quotes keep the structure they were priced with until repriced.
+  pricingStructure: 4,
   // Trip Charge Data tab: fleet cost build-up → Total Cost Floor per mileage bracket (trip charge may never go below it)
   fleet: { trucks: 6, milesPerTruck: 15000, ytdFuel: 28453.73, ytdInsurance: 31032.47, monthsYtd: 8, maintenance: 9973.38,
            vehicleValue: 55000, vehicleLifeMiles: 250000, avgSpeed: 45, milesAreRoundTrip: true },
@@ -294,7 +297,9 @@ const DEFAULT_RULES = {
   },
   // Commercial mobilization: 1 hr per installer per day for loading/unloading (Arthouse / Avid lessons)
   // Each installer, each day on site (CEILING((reg+OT hrs) ÷ 8)) gets 1 hr at a flat $25/hr (rates.mobilization). Commercial only.
-  mobilization: { res_nc: false, commercial: true, hrsPerInstallerPerDay: 1 },
+  // perCalendarDay (Dec 2 2026, Pranav): 1 h per installer per calendar day on the job (schedule days). Before: 1 h per 8 hrs worked
+  // (CEILING(hrs ÷ 8)), so a 9-hr day got 2 h. Quotes priced before keep the old count until repriced.
+  mobilization: { res_nc: false, commercial: true, hrsPerInstallerPerDay: 1, perCalendarDay: true },
   spfSuppliesRoundUpTo: 0.25,                               // SPF Supplies/PPE sets always round UP to the next 0.25
   // Bonuses, per diem & lodging are added AFTER pricing with a small markup (not grossed up by margin)
   additionalMarkup: { bonusesPct: 15, travelPct: 5 },
@@ -1020,14 +1025,15 @@ function computeOption(opt, est, rules) {
   // Mobilization (staging / unloading material), commercial only: 1 hr per installer per day on the job, flat $25/hr (rates.mobilization)
   const mobPerDay = num(rules.mobilization && rules.mobilization.hrsPerInstallerPerDay) || 1;
   const mobRate = num(R.mobilization) || 25;
-  const mobHrs = mobOn ? installerDays * mobPerDay : 0;
+  const mobDaysPer = rules.mobilization && rules.mobilization.perCalendarDay ? (L > 0 ? Math.max(1, days) : 0) : daysPerInstaller;   // calendar days (Dec 2026) or per 8 hrs worked
+  const mobHrs = mobOn ? countedInstallers * mobDaysPer * mobPerDay : 0;
   // OT includes mobilization (Pranav, Dec 1 2026): any installer hours over 8 in a day — on-site work PLUS the mobilization
   // hour(s) — are paid at 1.5×. Per installer, per schedule day: on-site hours (auto schedule = 8-hr days with any long day
   // last; Schedule days set = hours spread evenly) + that day's mobilization; the hours over 8 are OT. On-site OT is already
   // in `ot`; the mobilization hours that land over 8 are paid at the mobilization rate × 1.5.
   let mobOtPer = 0;
   if (mobHrs && otOn) {
-    const mobPer = daysPerInstaller * mobPerDay, nd = Math.max(1, days);
+    const mobPer = mobDaysPer * mobPerDay, nd = Math.max(1, days);
     const site = [];
     if (manualDays > 0) for (let i = 0; i < nd; i++) site.push(H / nd);
     else { let left = H; for (let i = 0; i < nd; i++) { const d = i === nd - 1 ? left : Math.min(8, left); site.push(d); left -= d; } }
@@ -1077,7 +1083,9 @@ function computeOption(opt, est, rules) {
   const rooms = parseInt(est.rooms) || C;
   const lodging = nights * rooms * num(est.lodgingRate || rules.travel.lodgingPerNight);
   const AM = rules.additionalMarkup || { bonusesPct: 15, travelPct: 5 };
-  const additional = ps3 ? (trip + generator + perDiem + lodging) * (1 + AM.travelPct / 100)                  // Nov 2026: no margin, + 5% royalty
+  const ps4 = num(rules.pricingStructure || 2) >= 4, royaltyPct = estRoyalty(est, rules);
+  const additional = ps4 ? (royaltyPct < 100 ? (trip + generator + perDiem + lodging) / (1 - royaltyPct / 100) : 0)   // Dec 2026: ÷ (1 − royalty)
+                   : ps3 ? (trip + generator + perDiem + lodging) * (1 + AM.travelPct / 100)                  // Nov 2026: no margin, + 5% royalty
                          : bonuses * (1 + AM.bonusesPct / 100) + (perDiem + lodging) * (1 + AM.travelPct / 100);
 
   // Pricing: Revenue Before Fees = cost/(1−GP); Revenue After Fees = cost/(1−GP−royalty)
@@ -1094,8 +1102,8 @@ function computeOption(opt, est, rules) {
   if (crewDay > rules.ot.secondDayOver) warnings.push({ level: 'error', msg: `Total crew day ≈ ${r1(crewDay)} hrs (drive + labor + setup). 12+ hrs → overnight stay or multi-day scheduling is required.` });
   else if (crewDay > rules.ot.reviewOver) warnings.push({ level: 'warn', msg: `Total crew day ≈ ${r1(crewDay)} hrs — review overtime vs. overnight/second day.` });
   if (D > rules.travel.overnightDriveHrs && H > rules.travel.overnightLaborHrs && est.overnight === 'no') warnings.push({ level: 'warn', msg: `Job is > ${rules.travel.overnightDriveHrs} hrs away with > ${rules.travel.overnightLaborHrs} hrs on-site labor — guideline says include an overnight stay or get it reviewed.` });
-  if (overnight) warnings.push({ level: 'info', msg: `Overnight: ${nights} night(s) — lodging ${rooms} room(s) + per diem $${perDiemRate}/installer/day × ${perDiemDays} day(s) added after pricing (+${AM.travelPct}%).` });
-  if (tripInfo.raised) warnings.push({ level: 'warn', msg: `Trip charge ${tripInfo.adjusted ? 'adjusted to' : 'of'} $${r2(tripInfo.chosen).toLocaleString()} is below the Total Cost Floor ($${r2(tripInfo.floor).toLocaleString()} for ${tripInfo.fl.crew} workers, ${tripInfo.fl.vehicles} truck${tripInfo.fl.vehicles > 1 ? 's' : ''}) — raised to the floor. Going lower requires management approval.` });
+  if (overnight) warnings.push({ level: 'info', msg: `Overnight: ${nights} night(s) — lodging ${rooms} room(s) + per diem ${money(perDiemRate)}/installer/day × ${perDiemDays} day(s) added after pricing (${ps4 ? `÷ (1 − ${r2(royaltyPct)}% royalty)` : `+${AM.travelPct}%`}).` });
+  if (tripInfo.raised) warnings.push({ level: 'warn', msg: `Trip charge ${tripInfo.adjusted ? 'adjusted to' : 'of'} ${money(tripInfo.chosen)} is below the Total Cost Floor (${money(tripInfo.floor)} for ${tripInfo.fl.crew} workers, ${tripInfo.fl.vehicles} truck${tripInfo.fl.vehicles > 1 ? 's' : ''}) — raised to the floor. Going lower requires management approval.` });
   if (tripInfo.custom && !num(est.tripMiles)) warnings.push({ level: 'warn', msg: '101+ mi trip: enter the round-trip miles — the trip charge is $0 until you do.' });
   if (blank(est.margin) && blank(opt.marginOverride)) warnings.push({ level: 'warn', msg: `Margin % is blank — using the default ${r1(margin)}%.`, pricing: true });
   if (blank(est.royalty)) warnings.push({ level: 'warn', msg: `Royalty % is blank — using the default ${r1(royalty)}%.`, pricing: true });
@@ -1105,21 +1113,25 @@ function computeOption(opt, est, rules) {
 
   return {
     scopes, sqft, L, Llo, Lhi, H, Hlo: roundLabor(Llo / (C * eff)), Hhi: Math.max(H, roundLabor(Lhi / (C * eff))), C, eff, days, ot, reg, longHrs, otOn, otManual, mobRate, mobOtHrs, mobOtPer, otTotal: ot + mobOtPer, overnight, nights, trips, rooms, crewDay, installerDays, daysPerInstaller, countedInstallers, spfRaw,
-    driveHrsPerInstaller, scopeMats, autoMats, misc, matCost, miscCost, laborWages, mobHrs, mobWages, driveWages, bonuses, laborBonuses, ps: ps3 ? 3 : 2, payrollTax, laborTotal,
-    perDiem, perDiemRate, perDiemDays, lodging, lodgingRate: num(est.lodgingRate || rules.travel.lodgingPerNight), crewBonus, tightBonus, bonusPer, bonusKind, tightEntering, travelPct: AM.travelPct, bonusesPct: AM.bonusesPct, additional, vehicles, tripInfo, trip, genHours, generator, cost, margin, royalty, spfSets, ...pr, warnings,
+    driveHrsPerInstaller, scopeMats, autoMats, misc, matCost, miscCost, laborWages, mobHrs, mobWages, driveWages, bonuses, laborBonuses, ps: ps4 ? 4 : ps3 ? 3 : 2, payrollTax, laborTotal,
+    ps4, royaltyPct, payrollPct: R.payrollTaxPct, perDiem, perDiemRate, perDiemDays, lodging, lodgingRate: num(est.lodgingRate || rules.travel.lodgingPerNight), crewBonus, tightBonus, bonusPer, bonusKind, tightEntering, travelPct: AM.travelPct, bonusesPct: AM.bonusesPct, additional, vehicles, tripInfo, trip, genHours, generator, cost, margin, royalty, spfSets, ...pr, warnings,
   };
 }
 
 function pricingWarnings(pr, margin, rules) {
   const w = [];
   if (pr.div <= 0) w.push({ level: 'error', msg: 'Margin + royalty ≥ 100% — price cannot be calculated.', pricing: true });
-  if (pr.minApplied) w.push({ level: 'info', msg: `Minimum job price of $${num(rules.minJobPrice).toLocaleString()} applied.`, pricing: true });
+  if (pr.minApplied) w.push({ level: 'info', msg: `Minimum job price of ${money(num(rules.minJobPrice))} applied.`, pricing: true });
   if (pr.effMargin < margin - 0.5 && pr.disc) w.push({ level: 'warn', msg: `Builder discount lowers effective margin to ${r1(pr.effMargin)}%.`, pricing: true });
   return w;
 }
 // cost → prices (shared by options and the combined Final)
 function priceFromCost(cost, margin, royalty, est, rules, additional) {
-  const div = (100 - margin - royalty) / 100 > 1e-9 ? (100 - margin - royalty) / 100 : 0;   // exact: 94 + 6 must be invalid, not 1e-17
+  // Dec 2026 (structure 4): Revenue After Fees = cost ÷ (1 − GP) ÷ (1 − royalty) — no margin on the royalty.
+  // Before: cost ÷ (1 − GP − royalty).
+  const ps4 = num(rules && rules.pricingStructure || 2) >= 4;
+  const div = ps4 ? (margin < 100 - 1e-9 && royalty < 100 - 1e-9 ? (1 - margin / 100) * (1 - royalty / 100) : 0)
+                  : (100 - margin - royalty) / 100 > 1e-9 ? (100 - margin - royalty) / 100 : 0;   // exact: 94 + 6 must be invalid, not 1e-17
   const revBeforeFees = margin < 100 ? cost / (1 - margin / 100) : 0;
   const listPrice = div > 0 ? cost / div : 0;               // Revenue After Fees
   const disc = num(est.discountPct);
@@ -1128,7 +1140,9 @@ function priceFromCost(cost, margin, royalty, est, rules, additional) {
   if (base > 0 && num(rules.priceRoundTo) > 0) base = Math.ceil(base / num(rules.priceRoundTo)) * num(rules.priceRoundTo);
   const royaltyAmt = base * royalty / 100;
   const gp = base - cost - royaltyAmt;
-  const effMargin = base ? gp / base * 100 : 0;
+  // structure 4: GP % is measured on revenue net of the royalty (what we keep ÷ price before fees), so an undiscounted
+  // job shows exactly its GP %; before, GP % was a share of the full price
+  const effMargin = !base ? 0 : ps4 ? gp / (base * (1 - royalty / 100)) * 100 : gp / base * 100;
   return { div, revBeforeFees, listPrice, disc, base, price: base + (additional || 0), royaltyAmt, gp, effMargin, minApplied };
 }
 
@@ -1149,9 +1163,11 @@ function computeFinal(est, rules, results) {
   const j = computeOption(merged, est, rules);
   const sumCost = incRes.reduce((a, x) => a + x.r.cost, 0) || 1;
   const royalty = estRoyalty(est, rules);
-  const bad = incRes.filter(x => 100 - x.r.margin - royalty <= 1e-9);
-  const revenue = bad.length ? 0 : incRes.reduce((a, x) => a + j.cost * (x.r.cost / sumCost) / (1 - x.r.margin / 100 - royalty / 100), 0);
-  const blended = revenue ? (1 - royalty / 100 - j.cost / revenue) * 100 : 0;
+  const ps4 = num(rules.pricingStructure || 2) >= 4;
+  const divOf = m => ps4 ? (m < 100 - 1e-9 && royalty < 100 - 1e-9 ? (1 - m / 100) * (1 - royalty / 100) : 0) : (100 - m - royalty) / 100;
+  const bad = incRes.filter(x => divOf(x.r.margin) <= 1e-9);
+  const revenue = bad.length ? 0 : incRes.reduce((a, x) => a + j.cost * (x.r.cost / sumCost) / divOf(x.r.margin), 0);
+  const blended = !revenue ? 0 : ps4 ? (1 - j.cost / (revenue * (1 - royalty / 100))) * 100 : (1 - royalty / 100 - j.cost / revenue) * 100;
   const pr = priceFromCost(j.cost, bad.length ? 100 : blended, royalty, est, rules, j.additional);
   // pricing warnings must come from the Final's own (blended) pricing, not the merged option's default margin
   const warnings = j.warnings.filter(w => !w.pricing).concat(pricingWarnings(pr, blended, rules));
@@ -1204,13 +1220,15 @@ function computeActuals(est, rules) {
   const br = tripBracket(est);
   const travel = (est.tripTier || 't50') === 'none' ? { travelLabor: 0 } : tripFloor(br, est, rules);
   const travelOut = travel.travelLabor * q.trips;
-  const tripOut = q.ps === 3;                                         // Nov 2026: trip & fuel are billed at cost after the margin (not in RBF)
+  const tripOut = q.ps >= 3;                                         // Nov 2026: trip & fuel are billed at cost after the margin (not in RBF)
   const actTrip = tripOut ? 0 : Math.max(0, q.trip - travelOut) + q.generator;
   const actMaterial = actMatOnly + actTrip;
   const actCost = actLabor + actMaterial;
-  const rbf = q.revBeforeFees;
+  // Revenue before fees on the price actually quoted (Dec 2 2026): a builder discount / minimum price scales it, so Job Costing
+  // and the crew-lead bonus measure against the discounted job. No discount → unchanged (cost ÷ (1 − GP)).
+  const rbf = q.revBeforeFees * (q.listPrice > 0 && q.base > 0 ? q.base / q.listPrice : 1);
   const estLabor = q.laborTotal, estMaterial = q.matCost + q.miscCost + (tripOut ? 0 : q.trip + q.generator);
-  const quoted = q.margin;                                           // Combined (Final) Gross Profit %
+  const quoted = q.effMargin ?? q.margin;                            // Combined (Final) Gross Profit % — effective (after any discount)
   const actual = rbf ? (rbf - actCost) / rbf * 100 : 0;              // Actual margin on Revenue Before Fees (estimator comp basis)
   const beat = Math.round((actual - quoted) * 100) / 100;           // avoid 4.9999 vs 5 rounding misses
   const marginDiff = beat >= rules.crewLeadBonus.minMarginBeatPct ? beat : 0;
@@ -1308,6 +1326,7 @@ function effRules(est) {
   if (!est || (!est.wageScale && !frozen)) return RULES;
   const r = frozen ? deepMerge(clone(RULES), clone(frozen)) : clone(RULES);      // the rules this quote was priced with
   if (frozen && frozen.pricingStructure == null) r.pricingStructure = 2;         // priced before the Nov 2026 structure
+  if (frozen && r.mobilization && !(frozen.mobilization && frozen.mobilization.perCalendarDay != null)) r.mobilization.perCalendarDay = false;   // before Dec 2 2026
   if (est.wageScale && num(est.wageLead)) { r.rates.lead = num(est.wageLead); r.rates.leadOt = num(est.wageLead) * 1.5; }
   if (est.wageScale && num(est.wageInstaller)) { r.rates.installer = num(est.wageInstaller); r.rates.installerOt = num(est.wageInstaller) * 1.5; }
   return r;
@@ -1441,13 +1460,16 @@ function startEstimate(type) {
 
 // Pass-through add-ons (added after pricing, small markup) — itemized in the price box
 function addOnsBox(c) {
-  const row = (label, math, base, pct) => base ? `<div class="ao-row"><div><span>${label}</span><small>${math} = ${money0(base)} + ${fmtN(pct)}%</small></div><b>${money(base * (1 + pct / 100))}</b></div>` : '';
+  // structure 4: line ÷ (1 − royalty) so the royalty is exactly that % of what the customer pays; before: × (1 + 5%)
+  const row = (label, math, base, pct) => !base ? '' : c.ps >= 4
+    ? `<div class="ao-row"><div><span>${label}</span><small>${math} = ${money(base)} ÷ (1 − ${fmtN(c.royaltyPct, 2)}%)</small></div><b>${money(base / (1 - c.royaltyPct / 100))}</b></div>`
+    : `<div class="ao-row"><div><span>${label}</span><small>${math} = ${money0(base)} + ${fmtN(pct)}%</small></div><b>${money(base * (1 + pct / 100))}</b></div>`;
   const pl = (n, w) => `${fmtN(n)} ${w}${n === 1 ? '' : 's'}`;
-  return `<div class="ao"><div class="ao-hd"><span>${c.ps === 3 ? 'Total additional cost (after margin, +5% royalty)' : 'Add-ons (after pricing)'}</span><b>+${money(c.additional)}</b></div>
-    ${c.ps === 3 ? row(`Trip${c.trips > 1 || c.vehicles > 1 ? ` (${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}`, `${money(c.tripInfo ? c.tripInfo.amount : 0)} per trip`, c.trip, c.travelPct) : ''}
-    ${c.ps === 3 ? row('Equipment fuel', `${fmtN(c.genHours, 1)} h × ${money(c.generator && c.genHours ? c.generator / c.genHours : 0)}`, c.generator, c.travelPct) : ''}
-    ${c.ps === 3 ? '' : row(`${c.bonusKind} crew bonus`, `${pl(c.C, 'installer')} × ${money(c.bonusPer)}`, c.crewBonus, c.bonusesPct)}
-    ${c.ps === 3 ? '' : row('Tight attic bonus', `${pl(c.tightEntering, 'installer')} entering × ${money(c.tightEntering ? c.tightBonus / c.tightEntering : 0)}`, c.tightBonus, c.bonusesPct)}
+  return `<div class="ao"><div class="ao-hd"><span>${c.ps >= 4 ? `Total additional cost (no margin, +${fmtN(c.royaltyPct, 2)}% royalty)` : c.ps >= 3 ? 'Total additional cost (after margin, +5% royalty)' : 'Add-ons (after pricing)'}</span><b>+${money(c.additional)}</b></div>
+    ${c.ps >= 3 ? row(`Trip${c.trips > 1 || c.vehicles > 1 ? ` (${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}`, `${money(c.tripInfo ? c.tripInfo.amount : 0)} per trip`, c.trip, c.travelPct) : ''}
+    ${c.ps >= 3 ? row('Equipment fuel', `${fmtN(c.genHours, 1)} h × ${money(c.generator && c.genHours ? c.generator / c.genHours : 0)}`, c.generator, c.travelPct) : ''}
+    ${c.ps >= 3 ? '' : row(`${c.bonusKind} crew bonus`, `${pl(c.C, 'installer')} × ${money(c.bonusPer)}`, c.crewBonus, c.bonusesPct)}
+    ${c.ps >= 3 ? '' : row('Tight attic bonus', `${pl(c.tightEntering, 'installer')} entering × ${money(c.tightEntering ? c.tightBonus / c.tightEntering : 0)}`, c.tightBonus, c.bonusesPct)}
     ${row('Per diem', `${pl(c.perDiemDays, 'day')} × ${pl(c.C, 'installer')} × ${money(c.perDiemRate)}`, c.perDiem, c.travelPct)}
     ${row('Lodging', `${pl(c.nights, 'night')} × ${pl(c.rooms, 'room')} × ${money(c.lodgingRate)}`, c.lodging, c.travelPct)}
   </div>`;
@@ -1507,7 +1529,7 @@ function renderEstimate() {
         <div class="grid">
           ${fld('Crew size (installers)', 'est.crew', e.crew, { type: 'number', hint: 'Experienced installers only (min 2)' })}
           ${fld('Drive time one-way (hrs)', 'est.driveHrs', e.driveHrs, { type: 'number', step: '0.25' })}
-          ${fld('Trip charge (mileage bracket)', 'est.tripTier', e.tripTier, { r: 'all', options: [['t50', `${RULES.tripLabels.t50} — $${RULES.trip.t50}`], ['t75', `${RULES.tripLabels.t75} — $${RULES.trip.t75}`], ['t100', `${RULES.tripLabels.t100} — $${RULES.trip.t100}`], ['custom', `101+ mi — $${RULES.trip.perMile}/mi round trip`], ...(e.tripTier === 'manual' ? [['manual', 'Manual amount (old estimate)']] : []), ['none', 'No trip charge']] })}
+          ${fld('Trip charge (mileage bracket)', 'est.tripTier', e.tripTier, { r: 'all', options: [['t50', `${RULES.tripLabels.t50} — ${money(RULES.trip.t50)}`], ['t75', `${RULES.tripLabels.t75} — ${money(RULES.trip.t75)}`], ['t100', `${RULES.tripLabels.t100} — ${money(RULES.trip.t100)}`], ['custom', `101+ mi — ${money(RULES.trip.perMile)}/mi round trip`], ...(e.tripTier === 'manual' ? [['manual', 'Manual amount (old estimate)']] : []), ['none', 'No trip charge']] })}
           ${e.tripTier === 'custom' ? fld('Round-trip miles', 'est.tripMiles', e.tripMiles, { type: 'number' }) : ''}
           ${e.tripTier === 'manual' ? fld('Trip $ per visit', 'est.tripManual', e.tripManual, { type: 'number', hint: '<span id="tripHint"></span>' }) : ''}
           ${e.tripTier !== 'none' && e.tripTier !== 'manual' ? fld('Adjusted trip $ / visit', 'est.tripAdjust', e.tripAdjust ?? '', { type: 'number', ph: 'Standard', hint: '<span id="tripHint"></span>' }) : ''}
@@ -1634,7 +1656,7 @@ function scopeFields(s) {
     if (k === 'facing') {
       add(fld('Facing', P + 'facing', s.facing, { r: 'scope', options: [['any', 'Any (cheapest)'], ['K', 'Kraft'], ['UF', 'Unfaced'], ['RW', 'Rockwool']] }));
       const m = battMatches({ ...s, facing: s.facing });
-      add(fld('Batt product', P + 'product', s.product, { r: 'scope', cls: 'span2', options: [['', m.length ? (m.upsized ? `Auto — R-${m.upsized} (R-${num(s.rValue)} not made for ${s.spacing || 16}″ o.c.)` : 'Auto — best $/sf') : 'No match for R/spacing'], ...m.map(b => [b.name, `${b.name} — $${b.price} (${b.coverage} sf)`])] }));
+      add(fld('Batt product', P + 'product', s.product, { r: 'scope', cls: 'span2', options: [['', m.length ? (m.upsized ? `Auto — R-${m.upsized} (R-${num(s.rValue)} not made for ${s.spacing || 16}″ o.c.)` : 'Auto — best $/sf') : 'No match for R/spacing'], ...m.map(b => [b.name, `${b.name} — ${money(b.price)} (${b.coverage} sf)`])] }));
     }
     if (k === 'blowProduct') add(fld('Material', P + 'blowProduct', s.blowProduct, { r: 'scope', options: BLOW_IN.map(b => [b.key, b.name]) }));
     if (k === 'nettingSqft') add(fld('Netting sq ft', P + 'nettingSqft', s.nettingSqft, { type: 'number', ph: '= sq ft (gross)', hint: 'Before window/door deductions' }));
@@ -1645,7 +1667,7 @@ function scopeFields(s) {
     if (k === 'rValue' && ['spf', 'crawl_joist_spf', 'crawl_found_spf'].includes(s.method)) add(fld('or thickness (in)', P + 'thickness', s.thickness, { type: 'number', step: '0.25', ph: 'from R' }));
     if (k === 'clearance') add(fld('Clearance (in)', P + 'clearance', s.clearance, { type: 'number' }));
     if (k === 'enteringInstallers') add(fld('Installers entering attic', P + 'enteringInstallers', s.enteringInstallers, { type: 'number', hint: '$' + RULES.bonuses.tightAttic + ' bonus each' }));
-    if (k === 'dcColor') add(fld('Color', P + 'dcColor', s.dcColor || '', { r: 'scope', options: [...(s.dcColor ? [] : [['', 'Not set (older estimate)']]), ...['White', 'Ice Gray', 'Black'].map(c => [c, `${c} ($${(SUPPLIES.find(x => x.dc === c && /\(/.test(x.name)) || {}).price ?? ''}/sf)`])] }));
+    if (k === 'dcColor') add(fld('Color', P + 'dcColor', s.dcColor || '', { r: 'scope', options: [...(s.dcColor ? [] : [['', 'Not set (older estimate)']]), ...['White', 'Ice Gray', 'Black'].map(c => [c, `${c} (${money((SUPPLIES.find(x => x.dc === c && /\(/.test(x.name)) || {}).price)}/sf)`])] }));
     if (k === 'manualHours') add(fld('Labor hours (total)', P + 'manualHours', s.manualHours, { type: 'number' }));
     if (k === 'interiorLf' && !(S.est.projectType === 'commercial' && S.est.construction === 'retrofit')) add(fld('Interior wall LF', P + 'interiorLf', s.interiorLf ?? '', { type: 'number', hint: `Sill gasket both sides: × 2 ÷ ${RULES.airSeal.sillLfPerRoll} LF per roll` }));
     if (k === 'ceilingNet' && S.est.projectType === 'res_nc' && s.ceilingNet) add(fld('Ceiling netting sq ft', P + 'nettingSqft', s.nettingSqft, { type: 'number', ph: '= ceiling sq ft', hint: 'Blank = same as the ceiling area' }));
@@ -1823,9 +1845,9 @@ function jobSummaryHtml(c, title, e) {
     <div class="sum-row"><span>Labor (wages)</span><span>${money(c.laborWages)}</span></div>
     ${c.mobWages ? `<div class="sum-row sub"><span>Mobilization ${fmtN(c.mobHrs)} h (1 h/installer/day @ ${money(c.mobRate)}/h)${c.mobOtHrs ? ` · ${fmtN(c.mobOtHrs, 2)} h over 8/day at 1.5×` : ''}</span><span>${money(c.mobWages)}</span></div>` : ''}
     ${c.laborBonuses ? `<div class="sum-row sub"><span>${c.crewBonus ? `${esc(c.bonusKind)} crew bonus ${c.C} × ${money(c.bonusPer)}` : ''}${c.crewBonus && c.tightBonus ? ' + ' : ''}${c.tightBonus ? `tight attic ${c.tightEntering} × ${money(c.tightBonus / c.tightEntering)}` : ''}</span><span>${money(c.laborBonuses)}</span></div>` : ''}
-    <div class="sum-row sub"><span>Payroll tax ${RULES.rates.payrollTaxPct}%</span><span>${money(c.payrollTax)}</span></div>
+    <div class="sum-row sub"><span>Payroll tax ${fmtN(c.payrollPct ?? RULES.rates.payrollTaxPct, 2)}%</span><span>${money(c.payrollTax)}</span></div>
     <div class="sum-row"><span>Labor total</span><span>${money(c.laborTotal)}</span></div>
-    ${c.ps === 3 ? '' : `<div class="sum-row"><span>Trip ${c.trips > 1 || c.vehicles > 1 ? `(${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}</span><span>${money(c.trip)}</span></div>
+    ${c.ps >= 3 ? '' : `<div class="sum-row"><span>Trip ${c.trips > 1 || c.vehicles > 1 ? `(${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}</span><span>${money(c.trip)}</span></div>
     ${c.generator ? `<div class="sum-row"><span>Equipment fuel ${fmtN(c.genHours, 1)} h</span><span>${money(c.generator)}</span></div>` : ''}`}
     <div class="sum-row tot"><span>Total job cost</span><span>${money(c.cost)}</span></div>
     `;
@@ -1934,7 +1956,7 @@ function keepFocus(fn) {
     } catch { }
   }, 0);
 }
-function onMatEdit(el) {
+function onMatEdit(el, ev) {
   const sc = findScope(el.dataset.mat); if (!sc) return;
   if (el.value.includes('-')) el.value = el.value.replace(/-/g, '');    // quantities & prices can't be negative
   const key = el.dataset.field === 'qty' ? 'matQty' : 'matPrice';
@@ -1942,7 +1964,8 @@ function onMatEdit(el) {
   if (el.value === '') delete sc[key][el.dataset.matname]; else sc[key][el.dataset.matname] = el.value;
   el.classList.toggle('ovr', el.value !== '');
   markDirty();
-  refreshCalc();
+  // 'change' fires as focus leaves the box: wait until the next box has focus so the table isn't rebuilt under it (Dec 1 2026)
+  if (ev && ev.type === 'change') setTimeout(refreshCalc, 0); else refreshCalc();
 }
 document.addEventListener('input', ev => { if (ev.target.closest('#app')) onBind(ev); });
 document.addEventListener('change', ev => { if (ev.target.closest('#app')) onBind(ev); });
@@ -2993,8 +3016,8 @@ function renderActuals() {
       </div>
 
       <div class="card">
-        <h2>Labor — Paychex hours <span class="sub">each employee's total clocked hours on this job (travel included). OT = 1.5×, payroll tax ${RULES.rates.payrollTaxPct}%</span></h2>
-        <datalist id="empList">${emp.map(x => `<option value="${esc(x.name)}">${esc(x.role)} · $${x.rate}</option>`).join('')}</datalist>
+        <h2>Labor — Paychex hours <span class="sub">each employee's total clocked hours on this job (travel included). OT = 1.5×, payroll tax ${fmtN(effRules(S.est).rates.payrollTaxPct, 2)}%</span></h2>
+        <datalist id="empList">${emp.map(x => `<option value="${esc(x.name)}">${esc(x.role)} · ${money(num(x.rate))}</option>`).join('')}</datalist>
         <div style="overflow-x:auto"><table class="list act-tbl"><thead><tr><th>Date</th><th>Employee</th><th>$/hr</th><th>Hours</th><th>OT hrs</th><th style="text-align:right">Cost</th><th></th></tr></thead><tbody>
           ${(A.labor || []).map((l, i) => `<tr>
             <td><input type="date" data-b="est.actuals.labor.${i}.date" data-t="str" value="${esc(l.date || '')}"></td>
@@ -3051,7 +3074,7 @@ function refreshActuals() {
   (A.labor || []).forEach((l, i) => { const el = $('al-' + i); if (el) el.textContent = money((num(l.hrs) * num(l.rate) + num(l.ot) * num(l.rate) * 1.5)); });
   (A.materials || []).forEach((m, i) => { const el = $('am-' + i); if (el) el.textContent = money(num(m.qty) * num(m.price)); });
   const tn = $('actTripNote');
-  if (tn && r.tripOut) tn.innerHTML = `Trip &amp; fuel (${money(r.q.trip + r.q.generator)}) are billed at cost after the margin (+5% royalty), so they are not part of revenue before fees — they are left out of estimate vs. actual.`;
+  if (tn && r.tripOut) tn.innerHTML = `Trip &amp; fuel (${money(r.q.trip + r.q.generator)}) are billed after the margin with only the royalty added (no margin on them), so they are not part of revenue before fees — they are left out of estimate vs. actual.`;
   else if (tn) tn.innerHTML = `Trip &amp; fuel cost: ${money(r.q.trip + r.q.generator)} estimated − ${money(r.travelOut)} crew travel labor (already inside the Paychex hours) = <b>${money(r.actTrip)}</b>`;
   const row = (k, est, act, invert) => { const d = est - act; return `<tr><td>${k}</td><td style="text-align:right">${money0(est)}</td><td style="text-align:right">${money0(act)}</td><td style="text-align:right;color:${d >= 0 ? 'var(--green-dark)' : 'var(--red)'}">${d >= 0 ? '+' : '−'}${money0(Math.abs(d))}</td></tr>`; };
   const beatTxt = `${r.actual >= r.quoted ? '+' : ''}${fmtN(r.actual - r.quoted, 1)} pts`;
@@ -3911,7 +3934,7 @@ function emailCfgForEstimate(e) {
   const scopeFor = sel => scopeOf(e.options.filter((o, i) => sel.includes(i)), e.options.length > 1);
   const scopeOf = (opts, named) => opts.map((o, i) => {
     const lines = (o.scopes || []).filter(s => num(s.sqft) > 0 || s.method === 'foam_pack').map(s => {
-      const m = METHODS[s.method] || {}, loc = s.location === 'Other' ? (s.locationOther || 'Other') : s.location;
+      const m = METHODS[s.method] || {}, loc = s.location === 'Other' ? (s.locLabel || 'Other') : s.location;
       const lab = m.label || s.method, same = loc && lab.toLowerCase().startsWith(loc.toLowerCase());
       return `${same ? '' : (loc || 'Scope') + ' — '}${lab}${num(s.rValue) ? ' R-' + num(s.rValue) : ''}${num(s.sqft) ? ' · ' + fmtN(num(s.sqft)) + ' sf' : ''}`;
     });
@@ -3944,9 +3967,11 @@ function emailCfgForEstimate(e) {
       try { return withBook(e.quote && e.quote.book, () => (computeFinal(clone, rules, res) || {}).price || 0); } catch (err) { return sel.reduce((a, i) => a + res[i].price, 0); }
     },
     margin(sel) {
-      const ms = sel.map(i => res[i].margin);
+      const em = r => r.effMargin ?? r.margin;                     // effective GP % (includes any builder discount)
+      if (sel.length > 1 && QR.fin && sel.length === inc.size && sel.every(i => inc.has(e.options[i]))) return fmtN(em(QR.fin), 1) + '%';
+      const ms = sel.map(i => em(res[i]));
       if (!ms.length) return fmtN(blank(e.margin) ? defMargin(e, rules) : e.margin, 1) + '%';
-      return ms.every(m => Math.abs(m - ms[0]) < 1e-9) ? fmtN(ms[0], 1) + '%' : sel.map(i => `${e.options[i].name}: ${fmtN(res[i].margin, 1)}%`).join(', ');
+      return ms.every(m => Math.abs(m - ms[0]) < 1e-9) ? fmtN(ms[0], 1) + '%' : sel.map(i => `${e.options[i].name}: ${fmtN(em(res[i]), 1)}%`).join(', ');
     },
   };
 }
@@ -3983,7 +4008,7 @@ function openJobEmail() {
     ['scope', 'height', 'hours', 'bonus'].forEach(k => { if (draft['_auto_' + k] === undefined || draft[k] === draft['_auto_' + k]) draft[k] = cfg[k]; });
   }
   ['scope', 'height', 'hours', 'bonus'].forEach(k => { draft['_auto_' + k] = cfg[k]; });
-  if (!draft.sel || draft.sel.length > cfg.options.length) draft.sel = cfg.options.map((o, i) => o.pre ? i : -1).filter(i => i >= 0);
+  draft.sel = cfg.options.map((o, i) => o.pre ? i : -1).filter(i => i >= 0);   // every open starts from the options included in the Final (they may have changed)
   draft.checks = JOB_EMAIL_CHECKLIST.map(() => false);   // the estimator confirms the checklist every time (Nov 24 2026)
   _email = { cfg, draft };
   const inp = (k, label, type, ph, extra) => `<div class="field ${extra || ''}"><label>${label}</label>${type === 'textarea' ? `<textarea data-em="${k}" rows="3" placeholder="${esc(ph || '')}">${esc(draft[k] || '')}</textarea>` : `<input data-em="${k}" type="${type}" value="${esc(draft[k] || '')}" placeholder="${esc(ph || '')}">`}</div>`;

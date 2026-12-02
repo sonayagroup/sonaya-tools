@@ -1370,6 +1370,9 @@ body.of-touring { overflow-x: hidden; }
     <div class="section-title">Estimating Pipeline <span class="section-title-sub">— once plans are in hand for a specific project</span></div>
     <div class="crm-board" id="crmEstimateRow"></div>
 
+    <div class="section-title">Residential Retrofits <span class="section-title-sub">— homeowner retrofit jobs, built automatically from ServiceMinder (Service = Residential Retrofit). Cards move on their own as ServiceMinder changes; log follow-ups with the call / text / email buttons.</span></div>
+    <div id="rfRoot" style="margin-bottom:30px;"></div>
+
     <div class="section-title">Pipeline Health</div>
     <div class="flag-list" id="crmFlagList"></div>
 
@@ -5177,6 +5180,7 @@ async function renderCrmTab() {
   renderEstimatorHealth();
   ehRefreshViews({ maxAge: 30000 }).catch(e => console.warn('estimator health failed', e));
   if (window.t221Refresh) t221Refresh().catch(e => console.warn('2-2-1 failed', e));
+  if (typeof rfRefresh === 'function') rfRefresh().catch(e => console.warn('retrofits failed', e));
 
   const counts = {};
   crmDeals.forEach(d => { counts[d.stage] = (counts[d.stage] || 0) + 1; });
@@ -6142,14 +6146,16 @@ const EH_REPS = [
 ];
 const EH_WEIGHTS = {
   // p221 = 2-2-1 daily prospecting (added 11/30/2026, per Pranav) — weight 20, other weights unchanged.
-  com: { bids: 30, followups: 25, fresh: 15, outcomes: 15, prospecting: 10, commitments: 5, p221: 20 },
-  res: { followups: 30, prospecting: 25, fresh: 15, outcomes: 15, bids: 10, commitments: 5, p221: 20 },
+  // rfu / rclose = Residential Retrofits follow-ups on time + close rate (added 12/2/2026, per Pranav); only scored
+  // once a rep has 3+ follow-ups due / 5+ decided retrofit proposals, so Frank's card is usually unaffected.
+  com: { bids: 30, followups: 25, fresh: 15, outcomes: 15, prospecting: 10, commitments: 5, p221: 20, rfu: 5, rclose: 5 },
+  res: { followups: 30, prospecting: 25, fresh: 15, outcomes: 15, bids: 10, commitments: 5, p221: 20, rfu: 20, rclose: 10 },
 };
 const EH_ROLE_LABEL = { com: 'Commercial weighting', res: 'Residential / blend weighting' };
-const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through', p221: '2-2-1 prospecting' };
+const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through', p221: '2-2-1 prospecting', rfu: 'Retrofit follow-ups', rclose: 'Retrofit close rate' };
 // Components whose row opens the "all accounts" pop-up (2026-11-13, per Pranav).
-const EH_POPUP = new Set(['followups', 'fresh', 'prospecting', 'outcomes', 'p221']);
-const EH_ORDER = ['followups', 'bids', 'fresh', 'outcomes', 'prospecting', 'p221', 'commitments'];
+const EH_POPUP = new Set(['followups', 'fresh', 'prospecting', 'outcomes', 'p221', 'rfu', 'rclose']);
+const EH_ORDER = ['followups', 'bids', 'fresh', 'outcomes', 'prospecting', 'p221', 'rfu', 'rclose', 'commitments'];
 const EH_FOLLOWUP_STAGES = new Set(['Prospecting 1st Contact', 'Prospecting 2nd Contact', 'Prospecting 3rd Contact', 'Estimate Completed']);
 const EH_FRESH_STAGES = new Set(['Prospecting 1st Contact', 'Prospecting 2nd Contact', 'Prospecting 3rd Contact', 'Plans Received', 'Takeoff In Process', 'Estimate Completed']);
 const EH_PRESEND_STAGES = new Set(['Plans Received', 'Takeoff In Process']);
@@ -6201,7 +6207,7 @@ function ehLoad(opts) {
   eh.inflight = (async () => {
     try {
       eh.dirty = false;
-      const [deals, moves, touches, commitments, proposals, snaps, archived, t221rows, decisions] = await Promise.all([
+      const [deals, moves, touches, commitments, proposals, snaps, archived, t221rows, decisions, retro] = await Promise.all([
         crmFetchDeals(),
         ehFetchJSON(`${CRM_ACTIVITY_REST}?action=eq.stage_change&detail=ilike.*${encodeURIComponent('to Estimate Completed')}*&created_at=gte.${iso(150)}&select=deal_id,detail,created_at&order=created_at.asc&limit=5000`),
         ehFetchJSON(`${CRM_ACTIVITY_REST}?created_at=gte.${iso(8)}&action=in.(note,stage_change,created,trello_comment)&select=deal_id,action,detail,created_at&limit=5000`),
@@ -6211,8 +6217,9 @@ function ehLoad(opts) {
         ehFetchJSON(`${CRM_REST}?archived=eq.true&select=id,name,stage,reps,next_followup_date&limit=3000`).catch(() => []),
         ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_221_log?logged_on=gte.${suAddDays(today, -16)}&select=rep,kind,logged_on&limit=5000`).catch(() => []),
         ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?select=proposal_id,decision,decided_by_name,decided_at,deal_id,prev_stage&limit=5000`).catch(() => []),
+        typeof rfLoad === 'function' ? rfLoad().catch(() => null) : Promise.resolve(null),
       ]);
-      eh.result = ehCompute({ deals: deals || [], archived: archived || [], moves: moves || [], touches: touches || [], commitments: commitments || [], proposals: proposals || [], snaps: snaps || [], t221rows: t221rows || [], decisions: decisions || [], now: Date.now(), today });
+      eh.result = ehCompute({ deals: deals || [], archived: archived || [], moves: moves || [], touches: touches || [], commitments: commitments || [], proposals: proposals || [], snaps: snaps || [], t221rows: t221rows || [], decisions: decisions || [], retro: retro || null, now: Date.now(), today });
       eh.status = 'ready'; eh.error = null; eh.at = Date.now();
       ehSaveSnapshots(eh.result, today);
     } catch (err) {
@@ -6248,7 +6255,7 @@ function ehMatchDeal(name, rep, pool) {
   const top = scored.filter(x => x.ratio === scored[0].ratio && x.common === scored[0].common);
   return (top.find(x => owned(x.d)) || top[0]).d;
 }
-function ehCompute({ deals, archived, moves, touches, commitments, proposals, snaps, t221rows, decisions, now, today }) {
+function ehCompute({ deals, archived, moves, touches, commitments, proposals, snaps, t221rows, decisions, retro, now, today }) {
   const matchPool = deals.concat(archived || []);
   // Won / Lost tapped on the dashboard for a ServiceMinder estimate (crm_estimate_decisions, 11/30/2026).
   const decMap = new Map((decisions || []).map(x => [String(x.proposal_id), x]));
@@ -6455,6 +6462,10 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
     parts.commitments = cm.length >= 3 ? { value: 100 * (cm.length - missed.length) / cm.length, ok: cm.length - missed.length, n: cm.length,
       detail: `${cm.length - missed.length} of ${cm.length} reviewed stand-up commitments (last 30 days) marked done`,
       items: missed.map(c => ({ name: `${c.action || 'Commitment'} — ${c.subject || ''}`, note: `due ${suShort(c.due_on)} · ${c.status}` })) } : null;
+
+    // Residential Retrofits (12/2/2026): follow-ups on time + close rate — see rfHealthParts.
+    parts.rfu = null; parts.rclose = null;
+    if (retro && typeof rfHealthParts === 'function') { try { Object.assign(parts, rfHealthParts(cfg.name, retro, today)); } catch (e) { console.warn('retrofit health failed', e); } }
 
     // Weighted score (re-scaled over the components that apply)
     const w = EH_WEIGHTS[cfg.role];
@@ -9082,5 +9093,472 @@ async function t221Delete(id) {
   t221Render();
 }
 </script>
+<style>
+/* Residential Retrofits pipeline (12/2/2026) */
+.rf-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 12px; }
+.rf-toolbar select { padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-card); color: var(--text-primary); font: inherit; font-size: 13px; }
+.rf-asof { font-size: 12px; color: var(--text-muted); margin-left: auto; }
+.rf-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 12px; }
+.rf-tile { border: 1px solid var(--border); border-radius: 10px; background: var(--surface-card); padding: 12px 14px; }
+.rf-tile .l { font-size: 11px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); }
+.rf-tile .v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.rf-tile .v span { font-size: 13px; font-weight: 600; color: var(--text-muted); margin-left: 4px; }
+.rf-tile .s { font-size: 12px; color: var(--text-secondary); margin-top: 2px; }
+.rf-tile.bad .v { color: var(--status-critical); }
+.rf-reps { margin-bottom: 16px; }
+.rf-reps table { width: 100%; }
+.rf-reps td.num, .rf-reps th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rf-reps .muted { color: var(--text-muted); }
+.rf-board .crm-card { cursor: default; }
+.rf-board .crm-card:hover { transform: none; }
+.rf-line { font-size: 12.5px; color: var(--text-secondary); margin: -6px 0 8px; }
+.rf-last { font-size: 12px; color: var(--text-secondary); background: var(--surface-page); border-radius: 7px; padding: 5px 8px; margin: 0 0 8px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rf-badge { font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 10px; white-space: nowrap; }
+.rf-badge.overdue { background: var(--status-critical-bg); color: var(--status-critical); }
+.rf-badge.today { background: var(--status-warn-bg); color: var(--status-warn); }
+.rf-badge.soon { background: var(--status-good-bg); color: var(--status-good); }
+.rf-badge.done, .rf-badge.muted { background: var(--surface-page); color: var(--text-muted); }
+.rf-badge.lost { background: var(--status-critical-bg); color: var(--status-critical); }
+.rf-badge.won { background: var(--status-good-bg); color: var(--status-good); }
+.rf-board .crm-quick button.lost { color: var(--status-critical); font-weight: 700; font-size: 12px; }
+.rf-more { width: 100%; border: 1px dashed var(--border); background: transparent; color: var(--text-secondary); border-radius: 8px; padding: 7px; font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.rf-empty { border: 1px dashed var(--border); border-radius: 10px; padding: 18px; color: var(--text-muted); font-size: 13.5px; margin-bottom: 24px; }
+@media (max-width: 900px) { .rf-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+<script>
+/* ===== Residential Retrofits pipeline (12/2/2026, per Pranav) =====
+   Built entirely from ServiceMinder — every proposal whose Service is "Residential Retrofit" — so nobody types in
+   cards. Snapshots come from the sm-retrofits edge function (sm_retrofit_cache, every ~20 min in business hours):
+     Evaluation booked  — in-home Evaluation appointments (last 14 days + upcoming) with no retrofit proposal yet
+                          (matched by customer name). Names like "Person - Company" are builder contacts and skipped.
+     Proposal sent      — Status Open. Follow-ups due 2, 5 and 10 days after sending (weekends roll to Monday).
+                          Hot = every 2 days while it's hot; Cold = a check-in 30 days after the last contact;
+                          Warm = the 2 / 5 / 10 schedule. One-tap Call / Text / Email (+ note) logs to crm_retrofit_touches.
+                          Lost here stops follow-ups (also mark it Declined in ServiceMinder).
+     Accepted           — signed, no install on the calendar yet.
+     Scheduled          — Status Scheduled, or accepted with a Residential Retrofit install appointment.
+     Won (45 days)      — Invoiced / Complete, accepted in the last 45 days.
+     Lost (30 days)     — Declined / Expired in ServiceMinder, or marked lost here.
+   Close rate = won / decided for proposals sent 30-120 days ago (every one has had time to be decided).
+   Speed = median days evaluation -> proposal sent (evaluations are recorded from 12/2/2026 on) and proposal -> signed.
+   Estimator Health gets two lines from this: Retrofit follow-ups (on time, from 12/2/2026) and Retrofit close rate. */
+const RF_START = '2026-12-02';
+const RF_STALE_BEFORE = '2026-05-01';   // "Accepted" before this and never completed in ServiceMinder = stale (same rule as On the Books)
+const RF_STEPS = [2, 5, 10];
+const RF_HOT_DAYS = 2, RF_COLD_DAYS = 30;
+const RF_WON = new Set(['Accepted', 'Scheduled', 'Invoiced', 'Complete']);
+const RF_LOST = new Set(['Declined', 'Expired']);
+const RF_CONTACT_KINDS = new Set(['call', 'text', 'email', 'visit']);
+const RF_KINDS = { call: { icon: '📞', label: 'Called', verb: 'call' }, text: { icon: '💬', label: 'Texted', verb: 'text' }, email: { icon: '✉️', label: 'Emailed', verb: 'email' }, visit: { icon: '🚶', label: 'Visited', verb: 'visit' }, lost: { icon: '✕', label: 'Marked lost', verb: 'lost' } };
+const RF_SVG_TEXT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>';
+const RF_CACHE_MS = 2 * 60 * 1000;
+let rf = { status: 'idle', error: null, data: null, at: 0, inflight: null, rep: null, more: {} };
+try { const v = localStorage.getItem('koala_rf_rep'); if (v != null) rf.rep = v; } catch (e) {}
+
+function rfEsc(s) { return crmEsc(s); }
+function rfNk(s) { return ehNormName(s); }
+function rfIso(s) { return suSmISO(s); }
+function rfLocalDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function rfDay(iso) { return iso ? `${new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(iso)}` : ''; }
+function rfRepName(n) { n = String(n || '').trim(); return !n ? 'Unassigned' : (typeof EXCLUDED_REPS !== 'undefined' && EXCLUDED_REPS.has(n)) ? 'Other' : n; }
+function rfMedian(a) { if (!a.length) return null; const s = a.slice().sort((x, y) => x - y), m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+async function rfFetch(url) { const r = await fetch(url, { headers: CRM_HEADERS }); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }
+function rfLoad(force) {
+  if (!force && rf.data && Date.now() - rf.at < RF_CACHE_MS) return Promise.resolve(rf.data);
+  if (rf.inflight) return rf.inflight;
+  if (!rf.data) rf.status = 'loading';
+  const since = (days) => encodeURIComponent(new Date(Date.now() - days * 86400000).toISOString());
+  rf.inflight = (async () => {
+    try {
+      const [cache, touches, evals] = await Promise.all([
+        rfFetch(`${CRM_SUPABASE_URL}/rest/v1/sm_retrofit_cache?select=id,payload,fetched_at`),
+        rfFetch(`${CRM_SUPABASE_URL}/rest/v1/crm_retrofit_touches?created_at=gte.${since(400)}&select=id,proposal_id,customer,rep,kind,note,temperature,actor,created_by,created_at&order=created_at.asc&limit=20000`),
+        rfFetch(`${CRM_SUPABASE_URL}/rest/v1/sm_evaluations_seen?scheduled_date=gte.${suAddDays(localTodayISO(), -400)}&select=name,scheduled_date,service_agent,phone&limit=20000`).catch(() => []),
+      ]);
+      const by = Object.fromEntries((cache || []).map(r => [r.id, r]));
+      rf.data = {
+        proposals: ((by.proposals && by.proposals.payload && by.proposals.payload.proposals) || []),
+        proposalsAt: by.proposals ? by.proposals.fetched_at : null,
+        evaluations: (by.appointments && by.appointments.payload && by.appointments.payload.evaluations) || [],
+        installs: (by.appointments && by.appointments.payload && by.appointments.payload.installs) || [],
+        appointmentsAt: by.appointments ? by.appointments.fetched_at : null,
+        touches: touches || [], evalSeen: evals || [],
+      };
+      rf.status = 'ready'; rf.error = null; rf.at = Date.now();
+    } catch (e) {
+      rf.error = e.message; if (!rf.data) rf.status = 'error';
+    } finally { rf.inflight = null; }
+    return rf.data;
+  })();
+  return rf.inflight;
+}
+
+// Follow-up state for one open proposal. Contacts credit the 2 / 5 / 10-day steps in order (one per day).
+function rfFollow(p, ts, today) {
+  const sent = p.sentISO;
+  const steps = RF_STEPS.map(n => crmBizDate(suAddDays(sent, n)));
+  const contacts = ts.filter(t => RF_CONTACT_KINDS.has(t.kind));
+  const days = [...new Set(contacts.map(t => rfLocalDay(t.created_at)))].filter(d => d >= sent).sort();
+  const creditDay = []; for (const d of days) if (creditDay.length < 3) creditDay.push(d);
+  const tempT = ts.filter(t => t.temperature).pop();
+  const temp = tempT ? tempT.temperature : null;
+  const tempDay = tempT ? rfLocalDay(tempT.created_at) : null;
+  const last = days[days.length - 1] || null;
+  let next = null, step = null;
+  if (temp === 'hot') next = crmBizDate(suAddDays(last || sent, RF_HOT_DAYS));
+  else if (temp === 'cold') next = crmBizDate(suAddDays(last || sent, RF_COLD_DAYS));
+  else if (creditDay.length < 3) { next = steps[creditDay.length]; step = creditDay.length + 1; }
+  const lastT = ts.filter(t => t.kind !== 'lost').pop() || null;
+  return { steps, creditDay, temp, tempDay, next, step, last, lastT, contacts: contacts.length };
+}
+function rfBadge(f, today) {
+  if (!f.next) return `<span class="rf-badge done" title="All 3 follow-ups logged — waiting on the customer / ServiceMinder">3 follow-ups done</span>`;
+  const what = f.temp === 'hot' ? '🔥 Follow up' : f.temp === 'cold' ? 'Check in' : `Follow-up ${f.step}`;
+  if (f.next < today) return `<span class="rf-badge overdue">${what} overdue · ${suShort(f.next)}</span>`;
+  if (f.next === today) return `<span class="rf-badge today">${what} due today</span>`;
+  return `<span class="rf-badge soon">${what} · ${rfDay(f.next)}</span>`;
+}
+
+// Everything the board, the summary and Estimator Health need.
+function rfModel(data, today) {
+  const tBy = new Map();
+  for (const t of data.touches) { const k = String(t.proposal_id); if (!tBy.has(k)) tBy.set(k, []); tBy.get(k).push(t); }
+  const installsBy = new Map();
+  for (const a of data.installs) { const k = rfNk(a.name); if (!k || !a.date) continue; if (!installsBy.has(k)) installsBy.set(k, []); installsBy.get(k).push(a.date); }
+  const phoneBy = new Map();
+  for (const a of data.evaluations.concat(data.evalSeen.map(e => ({ name: e.name, phone: e.phone })))) { const k = rfNk(a.name); if (k && a.phone && !phoneBy.has(k)) phoneBy.set(k, a.phone); }
+  const props = data.proposals.map(p0 => {
+    const p = Object.assign({}, p0);
+    p.sentISO = rfIso(p.sent); p.accISO = rfIso(p.accepted); p.nk = rfNk(p.name); p.pid = String(p.id);
+    p.ts = tBy.get(p.pid) || [];
+    const lostT = p.ts.filter(t => t.kind === 'lost').pop();
+    p.lostHere = p.status === 'Open' && lostT ? lostT : null;
+    const ex = p.extra || {};
+    const exKey = (re) => Object.keys(ex).find(k => re.test(k) && ex[k]);
+    const ph = exKey(/phone|mobile|cell/i), em = exKey(/e-?mail/i);
+    p.phone = (ph && ex[ph]) || phoneBy.get(p.nk) || '';
+    p.email = (em && ex[em]) || '';
+    const decK = exKey(/declin.*date/i), updK = exKey(/^updated$/i);
+    p.decidedISO = RF_WON.has(p.status) ? p.accISO
+      : p.status === 'Declined' ? (decK ? rfIso(ex[decK]) : null)
+      : p.status === 'Expired' ? (updK ? rfIso(ex[updK]) : (p.sentISO ? suAddDays(p.sentISO, 30) : null))   // ServiceMinder expires them overnight; "Updated" = that night
+      : p.lostHere ? rfLocalDay(p.lostHere.created_at) : null;
+    p.installs = (installsBy.get(p.nk) || []).sort();
+    p.isWon = RF_WON.has(p.status); p.isLost = RF_LOST.has(p.status) || !!p.lostHere;
+    p.stale = (p.status === 'Accepted' || p.status === 'Scheduled' || p.status === 'Invoiced') && !!p.accISO && p.accISO < RF_STALE_BEFORE;
+    const lv = exKey(/last viewed/i); p.viewedISO = lv ? rfIso(ex[lv]) : null;
+    if (p.status === 'Open' && !p.lostHere && p.sentISO) p.fu = rfFollow(p, p.ts, today);
+    return p;
+  }).filter(p => p.sentISO);
+  const propsByNk = new Map();
+  for (const p of props) { if (!propsByNk.has(p.nk)) propsByNk.set(p.nk, []); propsByNk.get(p.nk).push(p); }
+  // Evaluations with no retrofit proposal sent since (skip builder contacts "Person - Company").
+  const evals = data.evaluations.filter(a => a.date && a.date >= suAddDays(today, -14) && !/\s-\s/.test(a.name || ''))
+    .filter(a => !(propsByNk.get(rfNk(a.name)) || []).some(p => p.sentISO >= suAddDays(a.date, -3)));
+  return { props, evals, today };
+}
+
+// Close rate (sent 30-120 days ago) and speed, per rep and team.
+function rfStats(m, repFilter) {
+  const today = m.today, lo = suAddDays(today, -120), hi = suAddDays(today, -30);
+  const mine = (p) => !repFilter || p.owner === repFilter;
+  const win = m.props.filter(p => p.sentISO >= lo && p.sentISO <= hi && (p.isWon || p.isLost));
+  const by = new Map();
+  const bucket = (n) => { if (!by.has(n)) by.set(n, { name: n, won: 0, decided: 0, open: 0, openValue: 0, e2p: [], p2s: [] }); return by.get(n); };
+  for (const p of win) { const b = bucket(rfRepName(p.owner)); b.decided++; if (p.isWon) b.won++; }
+  for (const p of m.props) if (p.status === 'Open' && !p.lostHere) { const b = bucket(rfRepName(p.owner)); b.open++; b.openValue += Number(p.value) || 0; }
+  const evBy = new Map();
+  for (const e of (rf.data ? rf.data.evalSeen : [])) { const k = rfNk(e.name); if (!k || !e.scheduled_date) continue; if (!evBy.has(k)) evBy.set(k, []); evBy.get(k).push(e.scheduled_date); }
+  const recent = suAddDays(today, -120);
+  for (const p of m.props) {
+    if (p.sentISO >= recent) {
+      const ev = (evBy.get(p.nk) || []).filter(d => d <= p.sentISO && d >= suAddDays(p.sentISO, -45)).sort().pop();
+      if (ev) bucket(rfRepName(p.owner)).e2p.push(suDaysBetween(ev, p.sentISO));
+    }
+    if (p.isWon && p.accISO && p.accISO >= recent && p.accISO >= p.sentISO) bucket(rfRepName(p.owner)).p2s.push(suDaysBetween(p.sentISO, p.accISO));
+  }
+  const reps = [...by.values()].filter(b => b.name !== 'Unassigned' || b.decided || b.open).sort((a, b) => (b.open + b.decided) - (a.open + a.decided));
+  const sel = repFilter ? reps.filter(b => b.name === rfRepName(repFilter)) : reps;
+  const sum = (k) => sel.reduce((a, b) => a + b[k], 0);
+  const team = { won: sum('won'), decided: sum('decided'), open: sum('open'), openValue: sum('openValue'), e2p: sel.flatMap(b => b.e2p), p2s: sel.flatMap(b => b.p2s) };
+  const allTeam = { won: reps.reduce((a, b) => a + b.won, 0), decided: reps.reduce((a, b) => a + b.decided, 0) };
+  return { reps, team, allTeam, lo, hi, mine };
+}
+
+/* ---------- rendering ---------- */
+function rfOwners(m) {
+  const set = new Set(m.props.filter(p => p.status === 'Open' || p.sentISO >= suAddDays(m.today, -120)).map(p => p.owner).filter(Boolean));
+  if (typeof EXCLUDED_REPS !== 'undefined') EXCLUDED_REPS.forEach(r => set.delete(r));
+  return [...set].sort();
+}
+function rfColumn(key, title, accent, cards, sub) {
+  const limit = 25, shown = rf.more[key] ? cards : cards.slice(0, limit);
+  return `<div class="crm-column" data-stage="rf-${key}" style="border-top-color:${accent};">
+    <div class="crm-column-header"><div class="crm-column-header-top"><div class="crm-column-title">${rfEsc(title)}</div><div class="crm-column-count">${cards.length}</div></div>${sub ? `<div class="crm-column-view-all" style="cursor:default;text-decoration:none;">${sub}</div>` : ''}</div>
+    <div class="crm-column-body">${cards.length ? shown.join('') : '<div class="crm-column-empty">None</div>'}${cards.length > limit ? `<button type="button" class="rf-more" onclick="rf.more['${key}']=!rf.more['${key}'];rfRender()">${rf.more[key] ? 'Show fewer' : `Show all ${cards.length}`}</button>` : ''}</div>
+  </div>`;
+}
+function rfContactHtml(p) {
+  const bits = [];
+  if (p.phone) bits.push(`<a href="tel:${rfEsc(String(p.phone).replace(/[^\d+]/g, ''))}">${rfEsc(typeof crmFmtPhone === 'function' ? (crmFmtPhone(p.phone) || p.phone) : p.phone)}</a>`);
+  if (p.email) bits.push(`<a href="mailto:${rfEsc(p.email)}" title="${rfEsc(p.email)}">✉ email</a>`);
+  return bits.length ? `<div class="crm-card-contact">👤 ${bits.join(' · ')}</div>` : '';
+}
+function rfLastHtml(t) {
+  if (!t) return '';
+  const k = RF_KINDS[t.kind] || { icon: '📝', label: 'Note' };
+  return `<div class="rf-last" title="${rfEsc((t.note || '') + (t.actor ? ' — ' + t.actor : ''))}">${k.icon} ${k.label} ${suShort(rfLocalDay(t.created_at))}${t.note ? ' — ' + rfEsc(t.note) : ''}</div>`;
+}
+function rfTempChip(t) {
+  if (!t || t === 'warm' || typeof CRM_TEMPS === 'undefined') return '';
+  return `<span class="crm-temp ${t}">${CRM_TEMPS[t].icon} ${CRM_TEMPS[t].label}</span>`;
+}
+function rfCard(p, kind, today) {
+  const val = Number(p.value) ? fmtMoneyCompact(Number(p.value)) : '';
+  const owner = rfRepName(p.owner);
+  let line = '', badge = '', quick = '', cls = '', chip = '';
+  if (kind === 'open') {
+    const f = p.fu;
+    chip = rfTempChip(f.temp); cls = f.temp === 'hot' ? ' temp-hot' : f.temp === 'cold' ? ' temp-cold' : '';
+    line = `${val ? val + ' · ' : ''}sent ${rfDay(p.sentISO)}${p.channel && p.channel !== 'Unknown' ? ' · ' + rfEsc(p.channel) : ''}${p.viewedISO && p.viewedISO >= p.sentISO ? ` · <span title="Customer last opened the proposal in ServiceMinder">👁 viewed ${suShort(p.viewedISO)}</span>` : ''}`;
+    badge = rfBadge(f, today);
+    quick = `<div class="crm-quick">
+      <button type="button" class="qk" title="Called" aria-label="Log a call to ${rfEsc(p.name)}" onclick="rfQuickOpen('${p.pid}','call',this)">${CRM_QSVG.call}</button>
+      <button type="button" class="qk" title="Texted" aria-label="Log a text to ${rfEsc(p.name)}" onclick="rfQuickOpen('${p.pid}','text',this)">${RF_SVG_TEXT}</button>
+      <button type="button" class="qk" title="Emailed" aria-label="Log an email to ${rfEsc(p.name)}" onclick="rfQuickOpen('${p.pid}','email',this)">${CRM_QSVG.email}</button>
+      <button type="button" class="lost" title="Lost — stop following up" onclick="rfQuickOpen('${p.pid}','lost',this)">Lost</button></div>`;
+  } else if (kind === 'accepted') {
+    line = `${val ? val + ' · ' : ''}signed ${rfDay(p.accISO)}`;
+    const wait = p.accISO ? suDaysBetween(p.accISO, today) : 0;
+    badge = `<span class="rf-badge ${wait > 7 ? 'today' : 'muted'}">Not on the calendar${wait ? ` · ${wait}d` : ''}</span>`;
+  } else if (kind === 'scheduled') {
+    const up = p.installs.filter(d => d >= today)[0] || p.installs[p.installs.length - 1];
+    line = `${val ? val + ' · ' : ''}signed ${rfDay(p.accISO)}`;
+    badge = up ? `<span class="rf-badge soon">Install ${rfDay(up)}</span>` : `<span class="rf-badge muted">${rfEsc(p.status)}</span>`;
+  } else if (kind === 'won') {
+    line = `${val ? val + ' · ' : ''}signed ${rfDay(p.accISO)}`;
+    badge = `<span class="rf-badge won">${rfEsc(p.status)}</span>`;
+  } else if (kind === 'lost') {
+    line = `${val ? val + ' · ' : ''}sent ${rfDay(p.sentISO)}`;
+    badge = p.lostHere ? `<span class="rf-badge lost" title="Marked lost on the dashboard — also mark it Declined in ServiceMinder">Lost here · mark Declined in SM</span>` : `<span class="rf-badge lost">${rfEsc(p.status)}${p.decidedISO ? ' ' + suShort(p.decidedISO) : ''}</span>`;
+    if (p.lostHere) quick = `<div class="crm-quick"><button type="button" title="Undo — back to Proposal sent" onclick="rfUndoLost('${p.pid}',this)">Undo lost</button></div>`;
+  }
+  const last = kind === 'open' || kind === 'lost' ? rfLastHtml(p.lostHere || (p.fu && p.fu.lastT)) : '';
+  return `<div class="crm-card${cls}" data-pid="${p.pid}">
+    ${chip ? `<div style="margin-bottom:6px;">${chip}</div>` : ''}
+    <div class="crm-card-name">${rfEsc(p.name)}</div>
+    <div class="rf-line">${line}</div>
+    ${kind === 'open' ? rfContactHtml(p) : ''}${last}
+    <div class="crm-card-meta">${owner === 'Other' || owner === 'Unassigned' ? `<span class="crm-card-unassigned">${owner}</span>` : crmAvatarRow([owner])}<div class="crm-badge-row">${badge}</div></div>
+    ${quick}
+  </div>`;
+}
+function rfEvalCard(a, today) {
+  const past = a.date < today, days = past ? suDaysBetween(a.date, today) : 0;
+  const agent = rfRepName(a.agent);
+  const badge = past ? `<span class="rf-badge ${days >= 2 ? 'overdue' : 'today'}">Evaluated ${suShort(a.date)} · no proposal yet</span>`
+    : `<span class="rf-badge ${a.date === today ? 'today' : 'soon'}">${a.date === today ? 'Today' : rfDay(a.date)} ${rfEsc(String(a.start || '').replace(/^\S+\s*/, ''))}</span>`;
+  return `<div class="crm-card">
+    <div class="crm-card-name">${rfEsc(a.name)}</div>
+    <div class="rf-line">In-home evaluation${a.city ? ' · ' + rfEsc(a.city) : ''}</div>
+    ${a.phone ? `<div class="crm-card-contact">👤 <a href="tel:${rfEsc(String(a.phone).replace(/[^\d+]/g, ''))}">${rfEsc(typeof crmFmtPhone === 'function' ? (crmFmtPhone(a.phone) || a.phone) : a.phone)}</a></div>` : ''}
+    <div class="crm-card-meta">${agent === 'Other' || agent === 'Unassigned' ? `<span class="crm-card-unassigned">${agent}</span>` : crmAvatarRow([agent])}<div class="crm-badge-row">${badge}</div></div>
+  </div>`;
+}
+function rfPct(won, decided) { return decided ? Math.round(100 * won / decided) + '%' : '—'; }
+function rfDaysTxt(a) { const m = rfMedian(a); return m == null ? '—' : `${Math.round(m)} day${Math.round(m) === 1 ? '' : 's'}`; }
+
+function rfRender() {
+  const root = document.getElementById('rfRoot');
+  if (!root) return;
+  if (rf.status === 'loading' && !rf.data) { root.innerHTML = '<div class="rf-empty">Loading residential retrofits from ServiceMinder…</div>'; return; }
+  if (!rf.data) { root.innerHTML = `<div class="rf-empty">Couldn’t load residential retrofits${rf.error ? ' (' + rfEsc(rf.error) + ')' : ''}.</div>`; return; }
+  if (!rf.data.proposals.length) { root.innerHTML = '<div class="rf-empty">Waiting for the first ServiceMinder pull of residential retrofit proposals — it runs every 20 minutes during business hours.</div>'; return; }
+  const today = localTodayISO();
+  const m = rfModel(rf.data, today);
+  const owners = rfOwners(m);
+  if (rf.rep == null) rf.rep = (currentUser && owners.find(o => suSameRep(o, currentUser.name))) || '';
+  if (rf.rep && !owners.includes(rf.rep)) rf.rep = '';
+  const rep = rf.rep;
+  const mine = (n) => !rep || suSameRep(n, rep);
+  const P = m.props.filter(p => mine(p.owner) && !p.stale);
+  const open = P.filter(p => p.fu).sort((a, b) => crmTempRankOf(a.fu.temp) - crmTempRankOf(b.fu.temp) || (a.fu.next || '9999').localeCompare(b.fu.next || '9999') || a.sentISO.localeCompare(b.sentISO));
+  const scheduled = P.filter(p => p.status === 'Scheduled' || (p.status === 'Accepted' && p.installs.some(d => d >= suAddDays(today, -3))));
+  const schedIds = new Set(scheduled.map(p => p.pid));
+  const accepted = P.filter(p => p.status === 'Accepted' && !schedIds.has(p.pid)).sort((a, b) => (a.accISO || '').localeCompare(b.accISO || ''));
+  scheduled.sort((a, b) => ((a.installs.find(d => d >= today) || '9999')).localeCompare(b.installs.find(d => d >= today) || '9999'));
+  const won = P.filter(p => (p.status === 'Invoiced' || p.status === 'Complete') && p.accISO && p.accISO >= suAddDays(today, -45)).sort((a, b) => b.accISO.localeCompare(a.accISO));
+  const lost = P.filter(p => p.isLost && p.decidedISO && p.decidedISO >= suAddDays(today, -30) && p.decidedISO <= today).sort((a, b) => b.decidedISO.localeCompare(a.decidedISO));
+  const evals = m.evals.filter(a => mine(a.agent)).sort((a, b) => (a.date < today) === (b.date < today) ? a.date.localeCompare(b.date) || String(a.start).localeCompare(String(b.start)) : (a.date < today ? -1 : 1));
+
+  const st = rfStats(m, rep);
+  const overdue = open.filter(p => p.fu.next && p.fu.next < today).length, dueToday = open.filter(p => p.fu.next === today).length;
+  const tiles = [
+    `<div class="rf-tile"><div class="l">Open proposals</div><div class="v">${st.team.open}<span>${fmtMoneyCompact(st.team.openValue)}</span></div><div class="s">sent, not decided yet</div></div>`,
+    `<div class="rf-tile${overdue ? ' bad' : ''}"><div class="l">Follow-ups</div><div class="v">${overdue}<span>overdue</span></div><div class="s">${dueToday} due today · 2 / 5 / 10-day schedule</div></div>`,
+    `<div class="rf-tile"><div class="l">Close rate</div><div class="v">${rfPct(st.team.won, st.team.decided)}<span>${st.team.won} of ${st.team.decided}</span></div><div class="s">proposals sent ${suShort(st.lo)}–${suShort(st.hi)}</div></div>`,
+    `<div class="rf-tile"><div class="l">Speed (median)</div><div class="v">${rfDaysTxt(st.team.p2s)}<span>to sign</span></div><div class="s">Evaluation → proposal: ${rfDaysTxt(st.team.e2p)}${st.team.e2p.length < 3 ? ' (tracking from 12/2)' : ''}</div></div>`,
+  ].join('');
+  const repRows = st.reps.filter(b => b.name !== 'Unassigned').map(b => `<tr${rep && b.name !== rfRepName(rep) ? ' class="muted"' : ''}><td>${rfEsc(b.name)}</td><td class="num">${b.open} · ${fmtMoneyCompact(b.openValue)}</td><td class="num">${rfPct(b.won, b.decided)} <span class="muted">(${b.won}/${b.decided})</span></td><td class="num">${rfDaysTxt(b.e2p)}</td><td class="num">${rfDaysTxt(b.p2s)}</td></tr>`).join('');
+  const asOf = rf.data.proposalsAt ? new Date(rf.data.proposalsAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—';
+  const prevLeft = (document.getElementById('rfBoard') || {}).scrollLeft || 0;
+  root.innerHTML = `<div class="rf-toolbar">
+      <select id="rfRepSel" aria-label="Estimator" onchange="rfPickRep(this.value)"><option value="">All estimators</option>${owners.map(o => `<option value="${rfEsc(o)}"${o === rep ? ' selected' : ''}>${rfEsc(o)}</option>`).join('')}</select>
+      <span class="rf-asof">ServiceMinder as of ${asOf} · updates every 20 min</span>
+    </div>
+    <div class="rf-tiles">${tiles}</div>
+    <div class="store-table-wrap rf-reps"><table class="store-table"><thead><tr><th>Estimator</th><th class="num">Open proposals</th><th class="num" title="Won ÷ decided, proposals sent ${suShort(st.lo)}–${suShort(st.hi)} (each has had 30+ days to be decided)">Close rate</th><th class="num" title="Median days from the in-home evaluation to the proposal being sent">Evaluation → proposal</th><th class="num" title="Median days from proposal sent to signed (last 120 days)">Proposal → signed</th></tr></thead><tbody>${repRows || '<tr><td colspan="5" class="muted">No retrofit proposals yet.</td></tr>'}</tbody></table></div>
+    <div class="crm-board rf-board" id="rfBoard">
+      ${rfColumn('eval', 'Evaluation booked', 'var(--cat-7)', evals.map(a => rfEvalCard(a, today)), 'In-home evaluations, no proposal yet')}
+      ${rfColumn('open', 'Proposal sent', 'var(--cat-1)', open.map(p => rfCard(p, 'open', today)), 'Follow up 2, 5 and 10 days after sending')}
+      ${rfColumn('accepted', 'Accepted', 'var(--cat-4)', accepted.map(p => rfCard(p, 'accepted', today)), 'Signed — get it on the calendar')}
+      ${rfColumn('scheduled', 'Scheduled', 'var(--cat-3)', scheduled.map(p => rfCard(p, 'scheduled', today)), 'Install on the calendar')}
+      <div class="crm-flow-sep"><span>then</span></div>
+      ${rfColumn('won', 'Won (45 days)', 'var(--cat-6)', won.map(p => rfCard(p, 'won', today)), 'Invoiced / complete')}
+      ${rfColumn('lost', 'Lost (30 days)', 'var(--cat-8)', lost.map(p => rfCard(p, 'lost', today)), 'Declined, expired or marked lost')}
+    </div>`;
+  const b = document.getElementById('rfBoard'); if (b) b.scrollLeft = prevLeft;
+}
+function crmTempRankOf(t) { return t === 'hot' ? 0 : t === 'cold' ? 2 : 1; }
+function rfPickRep(v) { rf.rep = v; try { localStorage.setItem('koala_rf_rep', v); } catch (e) {} rfRender(); }
+async function rfRefresh(force) { if (!rf.data) rfRender(); await rfLoad(force); rfRender(); }
+
+/* ---------- one-tap follow-ups ---------- */
+let rfLast = null;   // last logged touch, for Undo
+function rfFindProp(pid) {
+  if (!rf.data) return null;
+  const p0 = rf.data.proposals.find(x => String(x.id) === String(pid));
+  if (!p0) return null;
+  const m = rfModel({ ...rf.data, proposals: [p0] }, localTodayISO());
+  return m.props[0] || null;
+}
+function rfPreview(p, temp, today) {
+  const fake = p.ts.concat([{ kind: 'call', temperature: temp, created_at: new Date().toISOString() }]);
+  const f = rfFollow(p, fake, today);
+  if (!f.next) return 'That’s the 3rd follow-up — no more reminders unless you mark it hot.';
+  return `Next follow-up ${rfDay(f.next)} (${f.temp === 'hot' ? 'every 2 days — hot' : f.temp === 'cold' ? '30 days — cold' : `follow-up ${f.step} of 3`}).`;
+}
+function rfQuickOpen(pid, kind, btn) {
+  crmQuickClose();
+  const p = rfFindProp(pid);
+  if (!p) return;
+  const today = localTodayISO();
+  const k = RF_KINDS[kind];
+  const isLost = kind === 'lost';
+  let temp = (p.fu && p.fu.temp) || 'warm';
+  const title = isLost ? `Mark lost — ${p.name}` : `Log ${kind === 'email' ? 'an email' : 'a ' + k.verb} — ${p.name}`;
+  const pop = document.createElement('div');
+  pop.id = 'crmQuickPop'; pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-label', title);
+  pop.innerHTML = `<div class="t">${rfEsc(title)}</div><div class="s" id="crmQuickPopSub">${rfEsc(isLost ? 'Stops follow-ups here. Also mark it Declined in ServiceMinder.' : rfPreview(p, temp, today))}</div>
+    ${isLost ? '' : `<div class="crm-temp-pick" role="group" aria-label="How receptive?"><span class="lbl">How receptive?</span>${['hot', 'warm', 'cold'].map(t => `<button type="button" data-t="${t}" aria-pressed="${t === temp}" title="${t === 'hot' ? 'Ready to decide — follow up every 2 days' : t === 'cold' ? 'Not now — check in 30 days after the last contact' : 'Normal 2 / 5 / 10-day schedule'}">${CRM_TEMPS[t].icon ? CRM_TEMPS[t].icon + ' ' : ''}${CRM_TEMPS[t].label}</button>`).join('')}</div>`}
+    <textarea id="crmQuickPopNote" placeholder="${isLost ? 'Why? (price, timing, went with someone else…)' : 'Notes (optional) — what did they say? next step?'}" maxlength="1000"></textarea>
+    <div class="a"><button type="button" onclick="crmQuickClose()">Cancel</button><button type="button" class="go${isLost ? ' lost' : ''}" id="crmQuickPopGo">${isLost ? 'Mark lost' : 'Log ' + k.verb}</button></div>`;
+  pop.addEventListener('click', e => e.stopPropagation());
+  document.body.appendChild(pop);
+  const r = btn.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+  let left = Math.min(Math.max(8, r.right - w), document.documentElement.clientWidth - w - 8);
+  let top = r.bottom + 6; if (top + h > window.innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
+  pop.style.left = (left + window.scrollX) + 'px'; pop.style.top = (top + window.scrollY) + 'px';
+  const ta = document.getElementById('crmQuickPopNote');
+  pop.querySelectorAll('.crm-temp-pick button').forEach(b => b.onclick = () => {
+    temp = b.dataset.t;
+    pop.querySelectorAll('.crm-temp-pick button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === temp)));
+    document.getElementById('crmQuickPopSub').textContent = rfPreview(p, temp, today);
+    ta.focus();
+  });
+  const submit = () => { const note = ta.value.trim(); crmQuickClose(); rfLog(p, kind, note, isLost ? null : temp); };
+  document.getElementById('crmQuickPopGo').onclick = submit;
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } if (e.key === 'Escape') crmQuickClose(); });
+  ta.focus();
+  setTimeout(() => document.addEventListener('mousedown', crmQuickOutside, true), 0);
+}
+async function rfLog(p, kind, note, temp) {
+  const actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || null;
+  try {
+    const res = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_retrofit_touches`, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' },
+      body: JSON.stringify({ proposal_id: p.pid, customer: p.name, rep: p.owner || null, kind, note: note || null, temperature: temp || null, actor }) });
+    if (!res.ok) { const t = await res.text(); let msg = t; try { msg = JSON.parse(t).message || t; } catch (e) {} throw new Error(msg); }
+    const row = (await res.json())[0];
+    if (row) rf.data.touches.push(row);
+    rfLast = row ? { id: row.id, name: p.name } : null;
+    rfRender();
+    if (typeof ehMarkDirty === 'function') ehMarkDirty();
+    const np = rfFindProp(p.pid), k = RF_KINDS[kind];
+    const msg = kind === 'lost' ? `✕ <b>Marked lost</b> ${rfEsc(p.name)} — also mark it Declined in ServiceMinder`
+      : `${k.icon} <b>${k.label}</b> ${rfEsc(p.name)}${np && np.fu ? (np.fu.next ? ` · next follow-up ${rfDay(np.fu.next)}` : ' · all 3 follow-ups done') : ''}`;
+    crmQuickToast(`<span class="msg">${msg}</span>${rfLast ? '<button type="button" onclick="rfUndo()">Undo</button>' : ''}`, 9000);
+  } catch (e) {
+    crmQuickToast(`<span class="msg">Couldn’t log it: ${rfEsc(e.message)}</span>`, 6000);
+  }
+}
+async function rfDeleteTouch(id) {
+  const res = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_retrofit_touches?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { ...CRM_HEADERS, Prefer: 'return=representation' } });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const gone = await res.json();
+  if (!gone.length) throw new Error('only the person who logged it (or an admin) can undo it');
+  rf.data.touches = rf.data.touches.filter(t => t.id !== id);
+}
+async function rfUndo() {
+  const u = rfLast; rfLast = null;
+  if (!u) return;
+  try { await rfDeleteTouch(u.id); rfRender(); if (typeof ehMarkDirty === 'function') ehMarkDirty(); crmQuickToast('<span class="msg">Undone</span>', 2500); }
+  catch (e) { crmQuickToast(`<span class="msg">Couldn’t undo: ${rfEsc(e.message)}</span>`, 5000); }
+}
+async function rfUndoLost(pid, btn) {
+  const t = rf.data && rf.data.touches.filter(x => String(x.proposal_id) === String(pid) && x.kind === 'lost').pop();
+  if (!t) return;
+  if (btn) btn.disabled = true;
+  try { await rfDeleteTouch(t.id); rfRender(); if (typeof ehMarkDirty === 'function') ehMarkDirty(); crmQuickToast('<span class="msg">Back in Proposal sent</span>', 2500); }
+  catch (e) { if (btn) btn.disabled = false; crmQuickToast(`<span class="msg">Couldn’t undo: ${rfEsc(e.message)}</span>`, 5000); }
+}
+
+/* ---------- Estimator Health lines ---------- */
+// Retrofit follow-ups: each 2 / 5 / 10-day follow-up that came due from 12/2/2026 on (not today) — on time = a
+// call / text / email logged by the next business day. Skipped once the proposal was decided or marked cold.
+// Retrofit close rate: won ÷ decided, proposals sent 30-120 days ago, scored against the team's 12-month rate.
+function rfHealthParts(rep, data, today) {
+  if (!data || !data.proposals || !data.proposals.length) return {};
+  const m = rfModel(data, today);
+  const out = {};
+  const mineP = m.props.filter(p => suSameRep(p.owner, rep));
+  const due = [];
+  for (const p of mineP) {
+    if (!p.sentISO || p.sentISO < suAddDays(RF_START, -16)) continue;
+    const f = p.fu || rfFollow(p, p.ts, today);
+    f.steps.forEach((d, i) => {
+      if (d < RF_START || d >= today) return;
+      if (p.decidedISO && p.decidedISO <= d) return;
+      if (!p.decidedISO && p.status !== 'Open') return;   // decided on an unknown date
+      if (f.temp === 'cold' && f.tempDay && f.tempDay <= d) return;
+      const got = f.creditDay[i] || null, grace = crmBizDate(suAddDays(d, 1));
+      due.push({ p, i, d, got, ok: !!got && got <= grace });
+    });
+  }
+  if (due.length >= 3) {
+    const ok = due.filter(x => x.ok);
+    const row = (x) => ({ name: x.p.name, meta: `Retrofit proposal sent ${suShort(x.p.sentISO)}${Number(x.p.value) ? ' · ' + fmtMoney(Number(x.p.value)) : ''}`, status: `Follow-up ${x.i + 1} due ${suShort(x.d)} — ${x.got ? (x.ok ? `logged ${suShort(x.got)}` : `logged late ${suShort(x.got)}`) : 'not logged'}`, bad: !x.ok });
+    out.rfu = { value: 100 * ok.length / due.length, ok: ok.length, n: due.length,
+      detail: `${ok.length} of ${due.length} retrofit follow-ups logged on time (2 / 5 / 10 days after the proposal was sent)`,
+      items: due.filter(x => !x.ok).map(x => ({ name: x.p.name, note: row(x).status })),
+      groups: [{ title: 'Missed or late', bad: true, rows: due.filter(x => !x.ok).map(row) }, { title: 'On time', rows: ok.map(row) }],
+      rule: 'Every residential retrofit proposal gets a follow-up 2, 5 and 10 days after it’s sent (weekends roll to Monday). Log it with the call / text / email buttons in Residential Retrofits below — it counts if it’s logged by the next business day. Proposals already won, declined, marked lost or marked cold don’t count. Starts 12/2/2026.' };
+  }
+  const lo = suAddDays(today, -120), hi = suAddDays(today, -30);
+  const dec = mineP.filter(p => p.sentISO >= lo && p.sentISO <= hi && (p.isWon || p.isLost));
+  const teamDec = m.props.filter(p => p.sentISO >= suAddDays(today, -365) && p.sentISO <= hi && (p.isWon || p.isLost));
+  const teamRate = teamDec.length ? teamDec.filter(p => p.isWon).length / teamDec.length : 0;
+  if (dec.length >= 5 && teamRate > 0) {
+    const won = dec.filter(p => p.isWon), rate = won.length / dec.length;
+    const row = (p) => ({ name: p.name, meta: `Retrofit proposal sent ${suShort(p.sentISO)}${Number(p.value) ? ' · ' + fmtMoney(Number(p.value)) : ''}`, status: p.isWon ? `won (${p.status})` : p.lostHere ? 'marked lost' : p.status.toLowerCase(), bad: !p.isWon });
+    out.rclose = { value: Math.min(100, 100 * rate / teamRate), ok: won.length, n: dec.length,
+      detail: `${Math.round(100 * rate)}% retrofit close rate (${won.length} of ${dec.length} sent ${suShort(lo)}–${suShort(hi)}) vs the team’s ${Math.round(100 * teamRate)}% over 12 months`,
+      items: [], groups: [{ title: 'Lost', bad: true, rows: dec.filter(p => !p.isWon).map(row) }, { title: 'Won', rows: won.map(row) }],
+      rule: `Won ÷ decided for residential retrofit proposals sent ${suShort(lo)}–${suShort(hi)} (each has had 30+ days to be decided). Scored against the team’s 12-month retrofit close rate (${Math.round(100 * teamRate)}%): at or above it = 100. Needs 5+ decided proposals.` };
+  }
+  return out;
+}
+</script>
+
 </body>
 </html>

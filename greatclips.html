@@ -308,6 +308,13 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .early-h{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:700;margin:14px 0 6px}
 .lv-badge{display:inline-block;min-width:18px;padding:1px 6px;margin-left:4px;border-radius:999px;background:var(--red);color:#fff;font-size:11px;font-weight:700;line-height:16px;text-align:center}
 .lv-badge[hidden]{display:none}
+.tr-switch{margin:0 0 12px}.tr-switch .tr-n{font-style:normal;display:inline-block;min-width:18px;padding:0 5px;margin-left:4px;border-radius:9px;background:var(--red);color:#fff;font-size:11px;line-height:18px}
+.tr-dates{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+.tr-reading{margin-top:8px;padding:9px 12px;border-radius:8px;background:#eef6ff;color:#1e40af;font-size:13px}
+.lv-day.tr-bl .lv-dbtn{border-color:#e57373;box-shadow:inset 0 -3px 0 #e57373}.lv-day.on.tr-bl .lv-dbtn i{color:#ffe1e1}.lv-day.tr-bl .lv-dbtn i{display:block;font-style:normal;font-size:10px;color:#c62828;font-weight:700}
+.lv-day:not(.on) .lv-dbtn{opacity:.55;text-decoration:line-through}
+.tr-row.tr-approved{border-left-color:var(--green)}.tr-row.tr-denied,.tr-row.tr-cancelled{opacity:.75}
+.tr-bot{width:100%;border-collapse:collapse;font-size:13px;margin:10px 0}.tr-bot th,.tr-bot td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}.tr-bot th{font-size:11.5px;color:var(--muted);text-transform:uppercase}
 .lv-head{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .lv-new{padding:12px 22px;font-size:15px}
 /* ===== Availability ===== */
@@ -1311,7 +1318,7 @@ body.gc-linksonly section.panel,body.gc-linksonly #gcTourBtn,body.gc-linksonly .
   <div class="gm-sub"><div class="det-mode" id="invViewBar"></div><span id="invTabLbl" style="font-weight:700;color:var(--blue-dk);font-size:13.5px"></span></div>
   <div id="invTabBody"></div>
 </section>
-<section class="panel" id="leave"><div id="lvBody"></div></section>
+<section class="panel" id="leave"><div id="trTop"></div><div id="trBody" hidden></div><div id="lvBody"></div></section>
 
 <section class="panel" id="users">
   <div class="sec-title">Users &amp; access</div>
@@ -5620,8 +5627,8 @@ async function lvLoad(force){if(LV.loading&&!force)return LV.loading;
   LV.loading=(async()=>{const {data,error}=await gcClient().from("gc_leave_requests").select("*").order("created_at",{ascending:false}).limit(3000);
     if(error)throw error;LV.rows=data||[];LV.loaded=true;lvBadge();return LV.rows;})();
   try{return await LV.loading;}finally{LV.loading=null;}}
-function lvBadge(){const b=$("#lvBadge");if(!b)return;const n=LV.rows.filter(lvNeedsMe).length;b.textContent=n;b.hidden=!n;
-  b.title=lvIsHR()?n+" waiting to be processed":n+" with a question for you";}
+function lvBadge(){const b=$("#lvBadge");if(!b)return;const n=LV.rows.filter(lvNeedsMe).length+(typeof TR!=="undefined"?TR.rows.filter(trNeedsMe).length:0);b.textContent=n;b.hidden=!n;
+  b.title=lvIsHR()?n+" waiting to be processed":n+" need your attention";if(typeof trSwitch==="function"&&$("#trTop")&&$("#trTop").innerHTML)trSwitch();}
 
 async function lvInit(){const host=$("#lvBody");if(!host)return;if(!LV.loaded)host.innerHTML='<div class="card">Loading time-off requests…</div>';
   try{await lvLoad(true);}catch(e){host.innerHTML='<div class="card"><div class="gm-banner red">Couldn’t load time-off requests: '+esc(e.message||e)+'</div></div>';return;}
@@ -5681,7 +5688,7 @@ function lvRow(r){const t=LV_TYPES[r.leave_type],st=LV_STATUS[r.status];const ne
     +'<div class="lv-main"><div class="lv-who">'+esc(lvName(r.stylist_name))+' <span class="lv-sal">'+esc(lvSalonLbl(r.salon_id))+'</span></div>'
     +'<div class="lv-what"><span class="lv-type">'+esc(t.short)+'</span>'+(r.sick_reason?' · '+esc(r.sick_reason):'')+' · <b>'+lvH(r.total_hours)+' hrs</b> · '+esc(lvDaysTxt(r))+'</div>'
     +'<div class="gm-why">TO-'+r.ref+' · by '+esc(r.submitted_by_name||"—")+' · '+esc(lvAgo(r.created_at))+(r.status==="completed"&&r.completed_by_name?' · processed by '+esc(r.completed_by_name):'')+'</div></div>'
-    +'<div class="lv-side">'+gmChip(st[1],need&&!lvIsHR()?"Answer needed":st[0])+(r.form_to_follow&&r.status!=="cancelled"?' '+gmChip("gm-a","Form to follow"):'')+(r.doc_to_follow&&r.status!=="cancelled"?' '+gmChip("gm-a","Doctor’s note to follow"):'')+((r.warnings||[]).length?' <span class="lv-warnct" title="Warnings the manager reviewed">⚠ '+(r.warnings||[]).length+'</span>':'')+'</div></div>';}
+    +'<div class="lv-side">'+gmChip(st[1],need&&!lvIsHR()?"Answer needed":st[0])+(r.form_to_follow&&r.status!=="cancelled"?' '+gmChip("gm-a","Form to follow"):'')+(r.doc_to_follow&&r.status!=="cancelled"?' '+gmChip("gm-a","Doctor’s note to follow"):'')+((r.warnings||[]).length?' <span class="lv-warnct" title="Warnings the manager reviewed">⚠ '+(r.warnings||[]).length+'</span>':'')+(r.timeoff_id?' '+gmChip("gm-g","Approved time off"+((typeof TR!=="undefined"&&TR.rows.find(t=>t.id===r.timeoff_id))?" TR-"+TR.rows.find(t=>t.id===r.timeoff_id).ref:"")):'')+'</div></div>';}
 
 function lvCsv(){const rows=lvFiltered().filter(r=>r.status!=="cancelled");if(!rows.length){gmToast("Nothing to export with these filters.");return;}
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
@@ -5706,7 +5713,7 @@ function lvHrs(x){return (+x.floor_hrs||0)+(+x.admin_hrs||0)+(+x.close_hrs||0);}
 
 // ---- new / edit request ----
 async function lvForm(existing){const sal=lvSalons();if(!sal.length){gmToast("Your login isn’t assigned to a salon yet.");return;}
-  await lvContacts();const today=localToday(),cur=lvPP(today);
+  await lvContacts();if(typeof trLoadBlackouts==="function"){await trLoadBlackouts();if(!TR.loaded)await trLoad().catch(()=>{});}const today=localToday(),cur=lvPP(today);
   const S={id:existing?existing.id:null,salon:existing?existing.salon_id:(sal.includes(current)?current:sal[0]),name:existing?existing.stylist_name:"",type:existing?existing.leave_type:"",
     reason:existing?existing.sick_reason||"":"",pp:existing?existing.pay_period_start:cur,days:{},notes:existing?existing.notes||"":"",follow:existing?existing.form_to_follow:false,
     info:null,worked:[],hire:null,hireSrc:"",ack:false,busy:false,docFollow:existing?!!existing.doc_to_follow:false};
@@ -5786,7 +5793,10 @@ async function lvForm(existing){const sal=lvSalons();if(!sal.length){gmToast("Yo
       Object.keys(yrs).forEach(y=>{const used=+byYr[y]||0;if(used+yrs[y]>LV_SICK_CAP+1e-9)block.push(first+" has "+lvH(used)+" of 64 sick hours used in "+y+". Only "+lvH(Math.max(0,LV_SICK_CAP-used))+" hrs left.");});}
     (info.overlaps||[]).filter(o=>S.days[o.date]!=null).forEach(o=>warn.push(first+" already has a request for "+lvMD(o.date)+" (TO-"+o.ref+", "+(LV_STATUS[o.status]||[o.status])[0]+")."));
     if(S.type==="pto"&&days.length){const n=lvDiff(today,days[0]);if(n<21)warn.push("PTO should be requested 3 weeks ahead (handbook 6.13). This is "+(n<0?"after the fact":n+" days’ notice")+".");}
-    if((S.type==="pto"||S.type==="sick_as_pto")&&days.length){const bl=days.map(lvBlackout).filter(Boolean);if(bl.length)warn.push("Falls in a handbook blackout period ("+[...new Set(bl)].join(", ")+"). Make sure it was approved.");}
+    if((S.type==="pto"||S.type==="sick_as_pto")&&days.length){const bl=days.map(d=>lvBlackout(d,S.salon)).filter(Boolean);if(bl.length)warn.push("Falls in a blackout period ("+[...new Set(bl)].join(", ")+"). Make sure the Area Manager approved it.");}
+    if((S.type==="pto"||S.type==="sick_as_pto")&&S.name&&days.length&&days[days.length-1]>=today&&!(existing&&existing.timeoff_id)&&typeof TR!=="undefined"){
+      const has=TR.rows.some(t=>gmKey(t.stylist_name)===gmKey(S.name)&&(t.status==="pending"||t.status==="approved")&&(t.days||[]).some(x=>days.includes(x.date)));
+      if(!has)warn.push("Planned time off should be a Time off request first so the Area Manager approves it. Approved requests send the PTO to HR automatically.");}
     if(S.type==="pto"&&S.hire){const hrs=S.worked.filter(x=>x.date>lvAdd(today,-365)).reduce((a,x)=>a+lvHrs(x),0);const est=Math.min(16,hrs*0.0077)-(+info.pto_12mo||0);
       if(tot>est+0.01)warn.push("Estimated PTO available is about "+lvH(Math.max(0,est))+" hrs (0.0077 × "+Math.round(hrs)+" hrs worked in the last year, 16 max, minus PTO used). HR will confirm in Paychex.");}
     if((S.type==="sick"||S.type==="sick_as_pto")&&S.hire&&S.hire>lvAdd(today,-365)){const hrs=S.worked.filter(x=>x.date>=S.hire).reduce((a,x)=>a+lvHrs(x),0);const acc=hrs/30-(+byYr[today.slice(0,4)]||0);
@@ -5865,7 +5875,9 @@ async function lvUpload(row,f,kind){const x=f.blob?f:await lvReadFile(f);
   const {error:e2}=await gcClient().from("gc_leave_files").insert({request_id:row.id,kind,storage_path:path,file_name:x.name,size_bytes:x.size,mime:x.type});if(e2)throw e2;
   if(kind==="doctor_note")LV_DOCS_CT[row.id]=(LV_DOCS_CT[row.id]||0)+1;else LV_FILES_CT[row.id]=(LV_FILES_CT[row.id]||0)+1;}
 // Handbook 6.13 blackout periods (approximate dates; HR has the final say)
-function lvBlackout(d){const y=+d.slice(0,4),md=d.slice(5);
+function lvBlackout(d,sid){ // blackout list from the dashboard (Time off requests → Blackout dates); handbook estimate for years not entered yet
+  if(typeof TR!=="undefined"&&TR.boLoaded){const yy=d.slice(0,4);if(TR.blackouts.some(b=>b.start_date.slice(0,4)===yy||b.end_date.slice(0,4)===yy)){const m=trBlackoutsOn(d,sid);return m.length?m.map(b=>b.label).join(", "):null;}}
+ const y=+d.slice(0,4),md=d.slice(5);
   const tg=(()=>{const n=new Date(y,10,1);const off=(4-n.getDay()+7)%7;return gmIso(new Date(y,10,1+off+21));})();
   if(d>=lvAdd(tg,-3)&&d<=lvAdd(tg,3))return "Thanksgiving";
   if(md>="12-15")return "Christmas";if(md<="01-02")return "New Year";if(md>="07-25"&&md<="08-20")return "Back to school";
@@ -5892,6 +5904,7 @@ async function lvOpen(id){const r=LV.rows.find(x=>x.id===id);if(!r)return;const 
     +(r.leave_type!=="pto"?row("Sick hours "+yr,'<b>'+lvH(otherSick+(r.status==="cancelled"||r.status==="denied"?0:thisYr))+'</b> of 64 used, including this request'):row("PTO used (12 mo)",lvH(+info.pto_12mo||0)+' hrs on other requests'))
     +row("Hire date",r.hire_date?fmtDate(r.hire_date)+(r.hire_source?' <span class="hint">('+esc(r.hire_source)+')</span>':''):'<span class="hint">Not on file</span>')
     +row("Submitted",esc(r.submitted_by_name||"—")+' · '+lvWhen(r.created_at))
+    +(r.timeoff_id?row("Time-off request",(()=>{const t=typeof TR!=="undefined"&&TR.rows.find(x=>x.id===r.timeoff_id);return t?'<button type="button" class="gm-link" id="lvTR" data-tr="'+t.id+'">TR-'+t.ref+'</button> · approved by '+esc(t.decided_by_name||"")+(t.decided_at?' '+lvWhen(t.decided_at):''):'Approved by the Area Manager';})()):'')
     +(r.notes?row("Notes",'<div style="white-space:pre-wrap">'+esc(r.notes)+'</div>'):'')
     +((r.warnings||[]).length?row("Reviewed warnings",'<ul class="lv-wl">'+r.warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>'):'')
     +((info.overlaps||[]).length?row("Overlaps",(info.overlaps||[]).map(o=>'TO-'+o.ref+' '+lvMD(o.date)+' ('+(LV_STATUS[o.status]||[o.status])[0]+')').join(", ")):'')+'</div>';
@@ -5917,7 +5930,7 @@ async function lvOpen(id){const r=LV.rows.find(x=>x.id===id);if(!r)return;const 
     +(answering?'<button class="btn" id="lvReply">Send answer to HR</button>':(canQ&&open?'<button class="gm-cancel" id="lvNote">Add note</button><button class="btn" id="lvAsk">Ask manager</button>':'<button class="btn" id="lvNote">Add note</button>'))+'</div></div></div>';
   h+='<div class="gm-actions">'+(open&&(lvMine(r)||!hr||lvRole()==="owner")?'<button class="gm-cancel" id="lvCancelReq">Cancel request</button><button class="gm-btn2" id="lvEdit">Edit</button>':'')
     +(hr&&!open?'<button class="gm-cancel" id="lvReopen">Reopen</button>':'')+'<button class="btn" id="lvClose">Close</button></div></div>';
-  gmModal(h);$("#lvClose").onclick=gmClose;
+  gmModal(h);$("#lvClose").onclick=gmClose;if($("#lvTR"))$("#lvTR").onclick=()=>{const tid=$("#lvTR").dataset.tr;gmClose();TR.view="requests";trShow().then(()=>trOpen(tid));};
   document.querySelectorAll(".lv-fbtn").forEach(b=>b.onclick=async()=>{const w=window.open("","_blank");const {data,error}=await sb.storage.from(LV_BUCKET).createSignedUrl(b.dataset.path,600);
     if(error||!data){if(w)w.close();gmToast("Couldn’t open the file.");return;}if(w)w.location=data.signedUrl;else location.href=data.signedUrl;});
   const addFiles=async fs=>{if(!fs.length)return;try{for(const f of fs){gmToast("Uploading "+f.name+"…");await lvUpload(r,f,$("#lvDKind").value);}await lvLoad(true);lvRender();lvOpen(id);gmToast("File added");}catch(x){gmToast(lvErr(x));}};
@@ -5951,6 +5964,274 @@ function lvEv(e){const lbl={submitted:"Submitted",question:"Question",reply:"Ans
   const w=setInterval(()=>{if(!(GCU&&GCU.perms))return;clearInterval(w);
     if(lvRole()==="hr"){document.body.classList.add("gc-hr");try{localStorage.setItem("gc_tour_seen:"+GCU.perms.id,"1");}catch(e){}}
     if(!gcHas("leave"))return;lvLoad().then(()=>{if(LV.openRef){const tab=document.querySelector('.tab[data-t="leave"]');if(tab&&!tab.hidden)tab.click();}}).catch(()=>{});},800);})();
+</script>
+<script>
+// ===== TIME OFF REQUESTS (schedule approval) =====
+// Managers submit a stylist's signed Time Off Request Form (drag-and-drop or a phone photo; the form is read by
+// the gc-timeoff-read edge function when ANTHROPIC_API_KEY is set). The dashboard warns about blackout dates
+// (gc_blackout_dates: general + per-salon, e.g. back to school) and other stylists already off. The Area Manager
+// approves or denies; the manager is emailed (gc-timeoff-notify) and sees a badge until they open it.
+// Approved requests paid with PTO / Sick-as-PTO automatically become PTO / Sick payroll requests for HR
+// (gc_leave_requests, linked by timeoff_id, same form attached) — see the gc_timeoff_check DB trigger.
+const TR_PAY={unpaid:{lbl:"Unpaid",desc:"Time off without pay. Nothing goes to payroll."},
+  pto:{lbl:"PTO",desc:"Paid time off. Only after the 1-year anniversary. Goes to HR for payroll once approved."},
+  sick_as_pto:{lbl:"Sick Leave used as PTO",desc:"Uses sick-leave hours (64/yr limit). Goes to HR for payroll once approved."}};
+const TR_STATUS={pending:["Waiting on Area Manager","gm-a"],approved:["Approved","gm-g"],denied:["Not approved","gm-r"],cancelled:["Cancelled","gm-n"]};
+const TR={rows:[],loaded:false,loading:null,view:null,filter:"open",salon:"",blackouts:[],boLoaded:false,openRef:null};
+function trCanDecide(r){const ro=lvRole();return ro==="owner"||(ro==="am"&&(GCU.perms.salon_ids||[]).map(String).includes(String(r.salon_id)));}
+function trIsLeader(){return ["manager","asst_manager"].includes(lvRole());}
+function trNeedsMe(r){if(r.status==="pending")return trCanDecide(r);if(trIsLeader()&&(r.status==="approved"||r.status==="denied")&&!r.seen_at)return true;return false;}
+function trDays(r){return (r.days||[]).map(d=>d.date).sort();}
+function trRange(r){return LV_DOW[lvD(r.start_date).getDay()]+" "+lvMD(r.start_date)+" – back "+LV_DOW[lvD(r.return_date).getDay()]+" "+lvMD(r.return_date);}
+async function trLoad(force){if(TR.loading&&!force)return TR.loading;
+  TR.loading=(async()=>{const sb=gcClient();const [a,b]=await Promise.all([sb.from("gc_timeoff_requests").select("*").order("start_date",{ascending:true}).limit(3000),trLoadBlackouts(force)]);
+    if(a.error)throw a.error;TR.rows=a.data||[];TR.loaded=true;lvBadge();return TR.rows;})();
+  try{return await TR.loading;}finally{TR.loading=null;}}
+async function trLoadBlackouts(force){if(TR.boLoaded&&!force)return TR.blackouts;try{const {data,error}=await gcClient().from("gc_blackout_dates").select("*").order("start_date");if(!error){TR.blackouts=data||[];TR.boLoaded=true;}}catch(e){}return TR.blackouts;}
+// blackout periods that touch a date (general + that salon)
+function trBlackoutsOn(d,sid){return TR.blackouts.filter(b=>(!b.salon_id||String(b.salon_id)===String(sid))&&b.start_date<=d&&b.end_date>=d);}
+// other people at the salon already off on these dates (time-off requests + PTO/sick payroll requests)
+function trConflicts(sid,dates,name,exclId){const key=name?gmKey(name):"",out={};const add=(d,who,what)=>{(out[d]=out[d]||[]).push({who,what});};
+  TR.rows.forEach(r=>{if(r.id===exclId||String(r.salon_id)!==String(sid)||!(r.status==="pending"||r.status==="approved"))return;
+    (r.days||[]).forEach(x=>{if(dates.includes(x.date))add(x.date,r.stylist_name,"TR-"+r.ref+" · "+(r.status==="approved"?"approved":"waiting on AM"));});});
+  (LV.rows||[]).forEach(r=>{if(String(r.salon_id)!==String(sid)||r.status==="cancelled"||r.status==="denied")return;if(exclId&&r.timeoff_id===exclId)return;
+    if(r.timeoff_id&&TR.rows.some(t=>t.id===r.timeoff_id))return; // already counted through its time-off request
+    (r.days||[]).forEach(x=>{if(dates.includes(x.date))add(x.date,r.stylist_name,(LV_TYPES[r.leave_type]||{}).short+" TO-"+r.ref);});});
+  const same={},others={};Object.keys(out).forEach(d=>out[d].forEach(o=>{const t=gmKey(o.who)===key?same:others;(t[d]=t[d]||[]).push(o);}));
+  return {same,others};}
+
+// ---- view switch inside the Time Off tab ----
+function trSwitch(){const host=$("#trTop");if(!host)return;if(!TR.view)TR.view=lvIsHR()?"payroll":"requests";
+  const nT=TR.rows.filter(trNeedsMe).length,nL=(LV.rows||[]).filter(lvNeedsMe).length;
+  host.innerHTML='<div class="det-mode tr-switch"><button data-v="requests"'+(TR.view==="requests"?' class="active"':'')+'>Time off requests'+(nT?' <i class="tr-n">'+nT+'</i>':'')+'</button><button data-v="payroll"'+(TR.view==="payroll"?' class="active"':'')+'>PTO &amp; Sick (payroll)'+(nL?' <i class="tr-n">'+nL+'</i>':'')+'</button></div>';
+  host.querySelectorAll("button").forEach(b=>b.onclick=()=>{TR.view=b.dataset.v;trShow(true);});
+  $("#lvBody").hidden=TR.view!=="payroll";$("#trBody").hidden=TR.view!=="requests";}
+async function trShow(fromSwitch){trSwitch();if(TR.view==="requests"){const h=$("#trBody");if(!TR.loaded)h.innerHTML='<div class="card">Loading time-off requests…</div>';
+    try{await Promise.all([trLoad(true),LV.loaded?null:lvLoad().catch(()=>{})]);}catch(e){h.innerHTML='<div class="card"><div class="gm-banner red">Couldn’t load time-off requests: '+esc(lvErr(e))+'</div></div>';return;}
+    trSwitch();trRender();if(TR.openRef){const r=TR.rows.find(x=>String(x.ref)===String(TR.openRef));TR.openRef=null;if(r)trOpen(r.id);}}
+  else if(fromSwitch)lvInit();}
+
+function trRender(){const host=$("#trBody");if(!host)return;const today=localToday(),ro=lvRole(),dec=ro==="owner"||ro==="am";
+  const rows=TR.rows.filter(r=>!TR.salon||r.salon_id===TR.salon);
+  const nPend=rows.filter(r=>r.status==="pending").length,nMine=rows.filter(trNeedsMe).length,nUp=rows.filter(r=>r.status==="approved"&&r.return_date>today).length;
+  let h='<div class="lv-head card"><div><h3 style="margin:0">Time Off Requests</h3><div class="hint" style="margin:2px 0 0">'
+    +(dec?'Approve or deny stylists’ time off. Watch for blackout dates and others already off. Paid time off goes to HR automatically once you approve it.'
+        :'Submit a stylist’s signed Time Off Request Form at least 21 days ahead. Your Area Manager approves it and you’ll get an email.')+'</div></div>'
+    +'<div class="lv-hbtns"><button class="gm-link" id="trBO">📅 Blackout dates</button>'+(ro!=="hr"?'<button class="btn lv-new" id="trNew">+ New request</button>':'')+'</div></div>';
+  h+='<div class="lv-tiles">'+lvTile("mine",dec?"Needs your approval":"New decisions",nMine,nMine?(dec?"amber":"red"):"",dec?"Waiting on you":"Approved/denied since you looked")
+    +lvTile("open","Waiting on Area Manager",nPend,"","Submitted, not decided")+lvTile("up","Approved · coming up",nUp,"","Stylists off soon")
+    +lvTile("bo","Blackout periods",TR.blackouts.filter(b=>b.end_date>=today).length,"","Upcoming")+'</div>';
+  const sal=lvSalons();
+  h+='<div class="lv-bar"><div class="det-mode" id="trSeg">'+[["open","Waiting"],["mine",dec?"Needs approval":"New decisions"],["up","Coming up"],["past","Past"],["closed","Denied / cancelled"],["all","All"]].map(([k,l])=>'<button data-f="'+k+'"'+(TR.filter===k?' class="active"':'')+'>'+l+'</button>').join("")+'</div>'
+    +(sal.length>1?'<select id="trSal" aria-label="Salon"><option value="">All salons</option>'+sal.map(s=>'<option value="'+s+'"'+(TR.salon===s?" selected":"")+'>'+esc(lvSalonLbl(s))+'</option>').join("")+'</select>':'')+'</div>';
+  const f=TR.filter,list=rows.filter(r=>f==="open"?r.status==="pending":f==="mine"?trNeedsMe(r):f==="up"?r.status==="approved"&&r.return_date>today:f==="past"?r.status==="approved"&&r.return_date<=today:f==="closed"?(r.status==="denied"||r.status==="cancelled"):true);
+  if(f==="past"||f==="closed"||f==="all")list.sort((a,b)=>a.start_date<b.start_date?1:-1);
+  if(!list.length)h+='<div class="card lv-empty">'+(TR.rows.length?'Nothing here with these filters.':'No time-off requests yet.'+(ro!=="hr"?' Tap <b>+ New request</b> and drop in the signed form.':''))+'</div>';
+  else{const groups={};list.forEach(r=>{const k=r.start_date.slice(0,7);(groups[k]=groups[k]||[]).push(r);});
+    Object.keys(groups).forEach(k=>{h+='<div class="lv-group"><div class="lv-gh"><b>'+lvD(k+"-01").toLocaleDateString("en-US",{month:"long",year:"numeric"})+'</b></div>'+groups[k].map(trRow).join("")+'</div>';});}
+  host.innerHTML=h;
+  if($("#trNew"))$("#trNew").onclick=()=>trForm();$("#trBO").onclick=trBlackoutMgr;
+  host.querySelectorAll("#trSeg button").forEach(b=>b.onclick=()=>{TR.filter=b.dataset.f;trRender();});
+  host.querySelectorAll(".lv-tile").forEach(t=>t.onclick=()=>{const k=t.dataset.k;if(k==="bo"){trBlackoutMgr();return;}TR.filter=k;trRender();});
+  if($("#trSal"))$("#trSal").onchange=e=>{TR.salon=e.target.value;trRender();};
+  host.querySelectorAll(".lv-row").forEach(el=>el.onclick=()=>trOpen(el.dataset.id));}
+function trRow(r){const st=TR_STATUS[r.status],need=trNeedsMe(r),live=r.status==="pending"||r.status==="approved";
+  const c=live?trConflicts(r.salon_id,trDays(r),r.stylist_name,r.id):{others:{}};const nOth=new Set([].concat(...Object.values(c.others)).map(o=>gmKey(o.who))).size;
+  const bl=live?[...new Set(trDays(r).flatMap(d=>trBlackoutsOn(d,r.salon_id).map(b=>b.label)))]:[];
+  return '<div class="lv-row tr-row tr-'+r.status+(need?" need":"")+'" data-id="'+r.id+'" role="button" tabindex="0"><div class="lv-main"><div class="lv-who">'+esc(lvName(r.stylist_name))+' <span class="lv-sal">'+esc(lvSalonLbl(r.salon_id))+'</span></div>'
+    +'<div class="lv-what"><b>'+esc(trRange(r))+'</b> · '+(r.days||[]).length+' scheduled day'+((r.days||[]).length===1?'':'s')+' off · '+esc(TR_PAY[r.pay_type].lbl)+(r.pay_type!=="unpaid"?' '+lvH(r.paid_hours)+' hrs':'')+(r.reason?' · '+esc(r.reason):'')+'</div>'
+    +'<div class="gm-why">TR-'+r.ref+' · by '+esc(r.submitted_by_name||"—")+' · '+esc(lvAgo(r.created_at))+(r.decided_by_name?' · '+(r.status==="approved"?"approved":"decided")+' by '+esc(r.decided_by_name):'')+'</div></div>'
+    +'<div class="lv-side">'+gmChip(st[1],need&&r.status==="pending"?"Needs your approval":need?"New: "+st[0]:st[0])+(bl.length?' '+gmChip("gm-r","Blackout: "+bl.join(", ")):'')+(nOth?' '+gmChip("gm-a","⚠ "+nOth+" other"+(nOth>1?"s":"")+" off"):'')+((r.leave_request_ids||[]).length?' '+gmChip("gm-n","Sent to HR"):'')+'</div></div>';}
+
+// ---- reading the form photo ----
+function trB64(buf){let s="";const a=new Uint8Array(buf);for(let i=0;i<a.length;i+=0x8000)s+=String.fromCharCode.apply(null,a.subarray(i,i+0x8000));return btoa(s);}
+async function trPrep(x){ // x = lvReadFile result
+  if(x.type==="application/pdf")return {media_type:x.type,data:trB64(await x.blob.arrayBuffer())};
+  let bmp;try{bmp=await createImageBitmap(x.blob);}catch(e){return null;} // e.g. HEIC on a browser that can't open it
+  const sc=Math.min(1,1800/Math.max(bmp.width,bmp.height)),c=document.createElement("canvas");c.width=Math.round(bmp.width*sc);c.height=Math.round(bmp.height*sc);
+  c.getContext("2d").drawImage(bmp,0,0,c.width,c.height);const url=c.toDataURL("image/jpeg",0.85);return {media_type:"image/jpeg",data:url.split(",")[1]};}
+async function trRead(x,names){const p=await trPrep(x);if(!p)return {ok:false,reason:"unsupported_type"};
+  const {data:{session}}=await gcClient().auth.getSession();if(!session)throw new Error("Your session expired. Sign in again.");
+  const r=await fetch(SUPA_URL+"/functions/v1/gc-timeoff-read",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPA_KEY,Authorization:"Bearer "+session.access_token},body:JSON.stringify(Object.assign(p,{names,today:localToday()}))});
+  const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||("HTTP "+r.status));return j;}
+
+// ---- new request ----
+async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.length){gmToast("Your login isn’t assigned to a salon yet.");return;}
+  await Promise.all([lvContacts(),trLoadBlackouts(),TR.loaded?null:trLoad().catch(()=>{}),LV.loaded?null:lvLoad().catch(()=>{})]);
+  const today=localToday();
+  const S={salon:sal.includes(current)?current:sal[0],name:"",formDate:today,start:"",ret:"",off:{},hours:{},pay:"unpaid",reason:"",notes:"",files:[],read:null,reading:false,info:null,hire:null,ack:false,busy:false,formHrs:null};
+  let h='<div class="lv-form tr-form"><h3>New time-off request</h3>'
+    +'<div class="lv-step"><div class="lv-sn">1</div><div class="lv-sb"><div class="lv-sl">Signed Time Off Request Form</div>'
+      +'<label class="lv-drop tr-drop"><input type="file" id="trFFile" accept="image/*,application/pdf" multiple><span>📸 Take a photo of the form or attach it<small>Tap to use the camera or pick a file<i class="lv-dd"> · or drag it here</i>. The form is read and the boxes below are filled in for you to check.</small></span></label>'
+      +'<div class="lv-files" id="trFFiles"></div><div id="trFRead"></div></div></div>'
+    +'<div class="lv-step"><div class="lv-sn">2</div><div class="lv-sb"><div class="lv-sl">Stylist</div><div class="lv-two">'
+      +(sal.length>1?'<select id="trFSal">'+sal.map(s=>'<option value="'+s+'"'+(s===S.salon?" selected":"")+'>'+esc(lvSalonLbl(s))+'</option>').join("")+'</select>':'<div class="lv-fixed">'+esc(lvSalonLbl(S.salon))+'</div>')
+      +'<div><input id="trFName" list="trNames" placeholder="Start typing a name…" autocomplete="off"><datalist id="trNames"></datalist></div></div><div class="lv-info" id="trFInfo"></div></div></div>'
+    +'<div class="lv-step"><div class="lv-sn">3</div><div class="lv-sb"><div class="lv-sl">Dates</div><div class="tr-dates">'
+      +'<label class="gm-f"><span class="hint">Date completing form</span><input type="date" id="trFForm" value="'+today+'"></label>'
+      +'<label class="gm-f"><span class="hint">Time off start date</span><input type="date" id="trFStart"></label>'
+      +'<label class="gm-f"><span class="hint">Return date (first day back)</span><input type="date" id="trFRet"></label></div>'
+      +'<div class="hint" style="margin:8px 0 6px">Days off below. Untick any day the stylist wasn’t scheduled to work.</div><div class="lv-cal" id="trFCal"></div></div></div>'
+    +'<div class="lv-step"><div class="lv-sn">4</div><div class="lv-sb"><div class="lv-sl">Reason for request</div><input id="trFReason" placeholder="e.g. Family vacation"></div></div>'
+    +'<div class="lv-step"><div class="lv-sn">5</div><div class="lv-sb"><div class="lv-sl">Paid time off</div><div class="lv-types" id="trFPay">'
+      +Object.keys(TR_PAY).map(k=>'<button type="button" class="lv-tbtn tr-p-'+k+'" data-k="'+k+'"><b>'+TR_PAY[k].lbl+'</b><span>'+TR_PAY[k].desc+'</span><em class="lv-tlock"></em></button>').join("")+'</div><div id="trFPayHint" class="hint" style="margin-top:6px"></div></div></div>'
+    +'<div class="lv-step"><div class="lv-sn">6</div><div class="lv-sb"><div class="lv-sl">Notes for your Area Manager (optional)</div><textarea id="trFNotes" rows="2"></textarea></div></div>'
+    +'<div class="lv-sum" id="trFSum"></div>'
+    +'<div class="gm-actions"><span class="gm-err" id="trFErr"></span><button class="gm-cancel" id="trFCancel">Cancel</button><button class="btn" id="trFSave">Send to Area Manager</button></div></div>';
+  gmModal(h);$("#trFCancel").onclick=gmClose;
+  const loadNames=async()=>{const n=await lvStylists(S.salon);S.names=n;if($("#trNames"))$("#trNames").innerHTML=n.map(x=>'<option value="'+esc(x)+'">').join("");};loadNames();
+  if($("#trFSal"))$("#trFSal").onchange=e=>{S.salon=e.target.value;loadNames();paint();};
+  let seq=0;const lookup=async()=>{const name=S.name,q=++seq;S.info=null;S.hire=name?gmContactHire(name):null;paint();if(!name)return;
+    try{const {data}=await gcClient().rpc("gc_leave_stylist_info",{p_name:name,p_dates:Object.keys(S.off).length?Object.keys(S.off):[today],p_exclude:null});if(q===seq)S.info=data||{};}catch(e){}paint();};
+  const setName=v=>{v=(v||"").trim();if(v===S.name)return;S.name=v;$("#trFName").value=v;lookup();};
+  $("#trFName").addEventListener("change",()=>setName($("#trFName").value));$("#trFName").addEventListener("blur",()=>setName($("#trFName").value));
+  const setDates=()=>{const a=S.start,b=S.ret;const keep={};if(a&&b&&b>a&&lvDiff(a,b)<=62){for(let d=a;d<b;d=lvAdd(d,1))keep[d]=S.off[d]!=null?S.off[d]:true;}S.off=keep;paint();clearTimeout(setDates._t);setDates._t=setTimeout(lookup,400);};
+  $("#trFForm").onchange=e=>{S.formDate=e.target.value;paint(true);};
+  $("#trFStart").onchange=e=>{S.start=e.target.value;if(S.start&&(!S.ret||S.ret<=S.start)){S.ret=lvAdd(S.start,1);$("#trFRet").value=S.ret;}setDates();};
+  $("#trFRet").onchange=e=>{S.ret=e.target.value;setDates();};
+  $("#trFReason").oninput=e=>{S.reason=e.target.value;};$("#trFNotes").oninput=e=>{S.notes=e.target.value;};
+  $("#trFPay").onclick=e=>{const b=e.target.closest(".lv-tbtn");if(!b||b.classList.contains("locked"))return;S.pay=b.dataset.k;paint();};
+  // files: read them, then ask Claude to read the first form
+  const fileList=()=>{$("#trFFiles").innerHTML=S.files.map((f,i)=>'<span class="lv-file">'+esc(f.name)+' <button type="button" data-i="'+i+'" aria-label="Remove">×</button></span>').join("");
+    $("#trFFiles").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.files.splice(+b.dataset.i,1);fileList();paint();});};
+  const addFiles=async fs=>{const err=$("#trFErr");err.textContent="";const got=[];for(const f of fs){try{got.push(await lvReadFile(f));}catch(e){err.textContent=e.message;}}
+    if(!got.length)return;const firstNew=!S.files.length;S.files.push(...got);fileList();paint();if(firstNew)readForm(got[0]);};
+  $("#trFFile").onchange=e=>{addFiles([...e.target.files]);e.target.value="";};lvDropZone($("#trFFile").closest("label"),addFiles);
+  const readForm=async x=>{const box=$("#trFRead");S.reading=true;box.innerHTML='<div class="tr-reading">⏳ Reading the form…</div>';
+    try{if(!S.names)await loadNames();const j=await trRead(x,S.names||[]);if(!$("#trFRead"))return;
+      if(!j.ok){box.innerHTML='<div class="gm-banner info" style="margin:8px 0 0">'+(j.reason==="not_configured"?'Automatic reading isn’t turned on yet. Fill in the boxes below from the form.':j.reason==="unsupported_type"?'This photo type can’t be read automatically. Fill in the boxes below from the form.':'Couldn’t read the form automatically. Fill in the boxes below from the form.')+'</div>';S.reading=false;return;}
+      const f=j.fields||{};S.read=f;const got=[];
+      if(f.match||f.employee_name){const nm=f.match&&(S.names||[]).includes(f.match)?f.match:null;if(nm){setName(nm);got.push("stylist");}}
+      if(f.form_date){S.formDate=f.form_date;$("#trFForm").value=f.form_date;got.push("form date");}
+      if(f.start_date){S.start=f.start_date;$("#trFStart").value=f.start_date;got.push("start date");}
+      if(f.return_date&&(!f.start_date||f.return_date>f.start_date)){S.ret=f.return_date;$("#trFRet").value=f.return_date;got.push("return date");}
+      else if(S.start&&!S.ret){S.ret=lvAdd(S.start,1);$("#trFRet").value=S.ret;}
+      if(f.reason){S.reason=f.reason;$("#trFReason").value=f.reason;got.push("reason");}
+      if(f.pto_hours>0){S.formHrs=f.pto_hours;if(S.pay==="unpaid")S.pay="pto";got.push("PTO hours");}
+      setDates();
+      const flags=[];if(!f.employee_signed)flags.push("No employee signature found on the form.");if(f.decision==="not_approved")flags.push("The “Not Approved” box is checked on the form.");
+      if((f.match||f.employee_name)&&!got.includes("stylist"))flags.push("Couldn’t match “"+(f.employee_name||f.match)+"” to a stylist. Pick the name below.");
+      box.innerHTML='<div class="gm-banner green tr-readok" style="margin:8px 0 0">✓ <b>Read from the form</b>'+(got.length?': '+esc(got.join(", ")):'')+'. Please check every box below.'
+        +(f.pto_text?'<div class="hint" style="margin-top:4px">PTO written on the form: “'+esc(f.pto_text)+'”</div>':'')+(f.notes?'<div class="hint" style="margin-top:4px">'+esc(f.notes)+'</div>':'')
+        +(flags.length?'<ul class="lv-wl" style="margin:6px 0 0">'+flags.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':'')+'</div>';}
+    catch(e){if($("#trFRead"))box.innerHTML='<div class="gm-banner info" style="margin:8px 0 0">Couldn’t read the form automatically ('+esc(lvErr(e))+'). Fill in the boxes below.</div>';}
+    S.reading=false;paint();};
+  const cal=()=>{const el=$("#trFCal");const ds=Object.keys(S.off).sort();if(!ds.length){el.innerHTML='<div class="hint">Pick the start and return dates.</div>';return;}
+    el.innerHTML=ds.map(d=>{const on=!!S.off[d],dt=lvD(d),bl=trBlackoutsOn(d,S.salon).length;return '<div class="lv-day'+(on?" on":"")+(bl?" tr-bl":"")+'"><button type="button" class="lv-dbtn" data-d="'+d+'" title="'+(bl?esc(trBlackoutsOn(d,S.salon).map(b=>b.label).join(", ")):"")+'"><span>'+LV_DOW[dt.getDay()]+'</span><b>'+lvMD(d)+'</b>'+(bl?'<i>blackout</i>':'')+'</button>'
+      +(on&&S.pay!=="unpaid"?'<label class="lv-hrs"><input type="number" min="0" max="12" step="0.25" inputmode="decimal" data-h="'+d+'" value="'+(S.hours[d]!=null?S.hours[d]:8)+'"> hrs</label>':'')+'</div>';}).join("");
+    el.querySelectorAll(".lv-dbtn").forEach(b=>b.onclick=()=>{S.off[b.dataset.d]=!S.off[b.dataset.d];paint();});
+    el.querySelectorAll("input[data-h]").forEach(i=>i.oninput=()=>{const v=parseFloat(i.value);S.hours[i.dataset.h]=isNaN(v)?0:v;paint(true);});};
+  const checks=()=>{const block=[],warn=[];const days=Object.keys(S.off).filter(d=>S.off[d]).sort();const first=S.name?lvName(S.name).split(" ")[0]:"The stylist";
+    const hrs=d=>S.pay==="unpaid"?0:(S.hours[d]!=null?+S.hours[d]:8);const tot=days.reduce((a,d)=>a+hrs(d),0);
+    if(!S.files.length)block.push("Attach the signed Time Off Request Form (photo or PDF).");
+    if(!S.name)block.push("Pick the stylist.");if(!S.start||!S.ret)block.push("Enter the start date and the return date.");else if(S.ret<=S.start)block.push("The return date must be after the start date.");
+    else if(lvDiff(S.start,S.ret)>62)block.push("Time off longer than 2 months needs to go to HR as a leave of absence.");
+    else if(!days.length)block.push("Leave at least one scheduled day off ticked.");
+    if(S.pay!=="unpaid"){days.forEach(d=>{const v=hrs(d);if(v<0||v>12)block.push(lvMD(d)+": paid hours must be 0 to 12.");});if(days.length&&tot<=0)block.push("Enter the paid hours, or choose Unpaid.");
+      if(S.formHrs!=null&&Math.abs(S.formHrs-tot)>0.01)warn.push("The form asks for "+lvH(S.formHrs)+" PTO hours; this request has "+lvH(tot)+".");}
+    const anniv=S.hire?S.hire.replace(/^(\d{4})/,y=>String(+y+1)):null;
+    if(S.pay==="pto"&&S.name){if(!S.hire)block.push("No hire date on file for "+first+". Add their anniversary in Contacts, or use Sick Leave as PTO.");else if(days.length&&days[0]<anniv)block.push(first+" isn’t eligible for PTO until "+fmtDate(anniv)+". Use Sick Leave as PTO or Unpaid.");}
+    if(S.pay==="sick_as_pto"&&S.info){const byYr=S.info.sick_by_year||{};const yrs={};days.forEach(d=>{const y=d.slice(0,4);yrs[y]=(yrs[y]||0)+hrs(d);});
+      Object.keys(yrs).forEach(y=>{const used=+byYr[y]||0;if(used+yrs[y]>LV_SICK_CAP+1e-9)block.push(first+" has "+lvH(used)+" of 64 sick hours used in "+y+". Only "+lvH(Math.max(0,LV_SICK_CAP-used))+" hrs left.");});}
+    if(S.start){const n=lvDiff(S.formDate||today,S.start);if(n<21)warn.push("Requests should be made 21 days ahead. This one is "+(n<0?"after the fact":n+" days’ notice")+".");}
+    const bl=[...new Set(days.flatMap(d=>trBlackoutsOn(d,S.salon).map(b=>b.label+" ("+(b.start_date===b.end_date?lvMD(b.start_date):lvMD(b.start_date)+"–"+lvMD(b.end_date))+")")))];
+    if(bl.length)warn.push("Blackout date"+(bl.length>1?"s":"")+": "+bl.join(", ")+". The Area Manager will need a reason to approve it.");
+    if(S.name&&days.length){const c=trConflicts(S.salon,days,S.name,null);
+      Object.keys(c.same).sort().forEach(d=>block.push(first+" already has "+c.same[d].map(o=>o.what).join(", ")+" for "+lvMD(d)+"."));
+      Object.keys(c.others).sort().forEach(d=>warn.push(lvMD(d)+": "+c.others[d].map(o=>lvName(o.who)+" ("+o.what+")").join(", ")+" also off."));}
+    if(S.read&&S.read.employee_signed===false)warn.push("The form doesn’t look signed by the employee.");
+    return {block,warn,days,tot,hrs};};
+  const paint=soft=>{if(!$("#trFCal"))return;if(!soft)cal();
+    const anniv=S.hire?S.hire.replace(/^(\d{4})/,y=>String(+y+1)):null,firstDay=Object.keys(S.off).sort()[0],elig=S.hire&&anniv<=(firstDay||today);
+    document.querySelectorAll("#trFPay .lv-tbtn").forEach(b=>{b.classList.toggle("on",S.pay===b.dataset.k);b.querySelector(".lv-tlock").textContent=b.dataset.k==="pto"&&S.name?(!S.hire?"No hire date on file":!elig?"Eligible "+fmtDate(anniv):""):"";});
+    const yr=(firstDay||today).slice(0,4),used=S.info?+((S.info.sick_by_year||{})[yr])||0:null;
+    $("#trFInfo").innerHTML=!S.name?'':'<span>'+(S.hire?'Hired '+fmtDate(S.hire)+(elig?' · <b class="ok">PTO eligible</b>':' · PTO eligible '+fmtDate(anniv)):'<b class="warn">No hire date on file</b>')+'</span>'+(used!=null?'<span>Sick hours used '+yr+': <b>'+lvH(used)+'</b> of 64</span>':'');
+    $("#trFPayHint").textContent=S.pay==="unpaid"?"":"Once approved, this goes to HR as "+TR_PAY[S.pay].lbl+" and shows under PTO & Sick (payroll)."+(S.formHrs!=null?" The form asks for "+lvH(S.formHrs)+" hrs.":"");
+    const c=checks();let s='<div class="lv-sumrow"><b>'+(S.name?esc(lvName(S.name)):'Stylist?')+'</b> · '+(S.start&&S.ret?esc(LV_DOW[lvD(S.start).getDay()]+" "+lvMD(S.start)+" – back "+lvMD(S.ret)):'dates?')+' · '+c.days.length+' scheduled day'+(c.days.length===1?'':'s')+' off · '+TR_PAY[S.pay].lbl+(S.pay!=="unpaid"?' <b>'+lvH(c.tot)+' hrs</b>':'')+'</div>';
+    if(c.block.length)s+='<ul class="lv-block">'+c.block.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>';
+    if(c.warn.length)s+='<div class="lv-warn"><b>Please review</b><ul>'+c.warn.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul><label class="lv-check"><input type="checkbox" id="trFAck"'+(S.ack?" checked":"")+'> I’ve checked these and want to send it to the Area Manager</label></div>';
+    $("#trFSum").innerHTML=s;if($("#trFAck"))$("#trFAck").onchange=e=>{S.ack=e.target.checked;};};
+  paint();
+  $("#trFSave").onclick=async()=>{const err=$("#trFErr");err.textContent="";if(S.reading){err.textContent="Still reading the form…";return;}const c=checks();
+    if(c.block.length){err.textContent=c.block[0];$("#trFSum").scrollIntoView({behavior:"smooth",block:"nearest"});return;}
+    if(c.warn.length&&!S.ack){err.textContent="Check the box to confirm you reviewed the warnings.";$("#trFSum").scrollIntoView({behavior:"smooth",block:"nearest"});return;}
+    const btn=$("#trFSave");btn.disabled=true;btn.textContent="Saving…";
+    try{let row=S.saved;
+      if(!row){const {data,error}=await gcClient().from("gc_timeoff_requests").insert({salon_id:S.salon,stylist_name:S.name,form_date:S.formDate||null,start_date:S.start,return_date:S.ret,
+          days:c.days.map(d=>({date:d,hours:c.hrs(d)})),reason:S.reason.trim()||null,pay_type:S.pay,notes:S.notes.trim()||null,warnings:c.warn,ai_read:S.read}).select().single();
+        if(error)throw error;row=data;S.saved=row;}
+      while(S.files.length){const f=S.files[0];btn.textContent="Uploading "+f.name+"…";await trUpload(row,f);S.files.shift();}
+      gmClose();gmToast("Sent to your Area Manager · TR-"+row.ref);await trLoad(true);trSwitch();trRender();}
+    catch(e){err.textContent=S.saved?"TR-"+S.saved.ref+" was saved, but a file didn’t upload ("+lvErr(e)+"). Tap Retry.":lvErr(e);fileList();btn.disabled=false;btn.textContent=S.saved?"Retry upload":"Send to Area Manager";}};}
+async function trUpload(row,x){const safe=x.name.replace(/[^\w.\-]+/g,"_").slice(-80);const path=row.salon_id+"/tr-"+row.id+"/"+Date.now()+"-"+safe;
+  let r=await gcClient().storage.from(LV_BUCKET).upload(path,x.blob,{contentType:x.type,upsert:false});
+  if(r.error){await new Promise(z=>setTimeout(z,1500));r=await gcClient().storage.from(LV_BUCKET).upload(path,x.blob,{contentType:x.type,upsert:true});}
+  if(r.error)throw new Error("Upload failed for "+x.name+": "+r.error.message);
+  const {error}=await gcClient().from("gc_timeoff_files").insert({request_id:row.id,storage_path:path,file_name:x.name,size_bytes:x.size,mime:x.type});if(error)throw error;}
+
+// ---- detail: approve / deny / cancel ----
+async function trOpen(id){const r=TR.rows.find(x=>x.id===id);if(!r)return;const sb=gcClient();gmModal('<div class="lv-detail"><div class="gm-why">Loading TR-'+r.ref+'…</div></div>');
+  let fl=[],info={};try{const [a,b]=await Promise.all([sb.from("gc_timeoff_files").select("*").eq("request_id",id).order("created_at"),sb.rpc("gc_leave_stylist_info",{p_name:r.stylist_name,p_dates:trDays(r),p_exclude:null})]);fl=a.data||[];info=b.data||{};}catch(e){}
+  if(trIsLeader()&&(r.status==="approved"||r.status==="denied")&&!r.seen_at){sb.from("gc_timeoff_requests").update({seen_at:new Date().toISOString()}).eq("id",id).then(()=>{r.seen_at=new Date().toISOString();lvBadge();trSwitch();trRender();});}
+  const st=TR_STATUS[r.status],live=r.status==="pending"||r.status==="approved",dec=r.status==="pending"&&trCanDecide(r);
+  const c=live?trConflicts(r.salon_id,trDays(r),r.stylist_name,r.id):{others:{},same:{}};
+  const bl=[...new Map(trDays(r).flatMap(d=>trBlackoutsOn(d,r.salon_id)).map(b=>[b.id,b])).values()];
+  const links=(LV.rows||[]).filter(l=>(r.leave_request_ids||[]).includes(l.id)||l.timeoff_id===r.id);
+  const row=(k,v)=>'<div class="lv-kv"><span>'+k+'</span><div>'+v+'</div></div>';const yr=(trDays(r)[0]||localToday()).slice(0,4);
+  let h='<div class="lv-detail"><div class="lv-dh"><div><div class="gm-why">TR-'+r.ref+' · '+esc(lvSalonLbl(r.salon_id))+'</div><h3 style="margin:2px 0 0">'+esc(lvName(r.stylist_name))+'</h3></div>'+gmChip(st[1],st[0])+'</div>';
+  if(bl.length&&live)h+='<div class="gm-banner red" style="margin-top:10px"><b>Blackout date'+(bl.length>1?'s':'')+':</b> '+bl.map(b=>esc(b.label)+' ('+(b.start_date===b.end_date?lvMD(b.start_date):lvMD(b.start_date)+'–'+lvMD(b.end_date))+(b.salon_id?' · #'+esc(b.salon_id):'')+')').join(", ")+(dec?'. Add a reason below to approve it anyway.':'')+'</div>';
+  const oth=Object.keys(c.others).sort();
+  if(oth.length&&live)h+='<div class="gm-banner amber" style="margin-top:10px"><b>Others already off at this salon:</b><ul class="lv-wl" style="margin:4px 0 0">'+oth.map(d=>'<li>'+LV_DOW[lvD(d).getDay()]+' '+lvMD(d)+': '+c.others[d].map(o=>esc(lvName(o.who))+' <span class="hint">('+esc(o.what)+')</span>').join(", ")+'</li>').join("")+'</ul></div>';
+  h+='<div class="lv-kvs">'+row("Time off",esc(trRange(r))+' <span class="hint">(form dated '+(r.form_date?fmtDate(r.form_date):'—')+(r.form_date?' · '+lvDiff(r.form_date,r.start_date)+' days’ notice':'')+')</span>')
+    +row("Scheduled days off",'<table class="lv-dt">'+(r.days||[]).map(d=>'<tr><td>'+LV_DOW[lvD(d.date).getDay()]+' '+fmtDate(d.date)+(trBlackoutsOn(d.date,r.salon_id).length?' <span class="gm-chip gm-r">blackout</span>':'')+'</td><td>'+(r.pay_type!=="unpaid"?'<b>'+lvH(d.hours)+'</b> hrs':'')+'</td></tr>').join("")+(r.pay_type!=="unpaid"?'<tr class="tot"><td>Paid total</td><td><b>'+lvH(r.paid_hours)+'</b> hrs</td></tr>':'')+'</table>')
+    +row("Pay",esc(TR_PAY[r.pay_type].lbl)+(r.pay_type!=="unpaid"?' · '+lvH(r.paid_hours)+' hrs · <span class="hint">'+(r.pay_type==="pto"?lvH(+info.pto_12mo||0)+' PTO hrs on other requests (12 mo)':'sick hours used '+yr+': '+lvH(+((info.sick_by_year||{})[yr])||0)+' of 64 incl. this once sent to HR')+'</span>':''))
+    +(r.reason?row("Reason",esc(r.reason)):'')+row("Submitted",esc(r.submitted_by_name||"—")+' · '+lvWhen(r.created_at))+(r.notes?row("Notes",'<div style="white-space:pre-wrap">'+esc(r.notes)+'</div>'):'')
+    +((r.warnings||[]).length?row("Reviewed warnings",'<ul class="lv-wl">'+r.warnings.map(w=>'<li>'+esc(w)+'</li>').join("")+'</ul>'):'')
+    +(r.decided_by_name?row(r.status==="approved"?"Approved":r.status==="denied"?"Not approved":"Decided",esc(r.decided_by_name)+' · '+lvWhen(r.decided_at)+(r.decision_note?'<div style="white-space:pre-wrap;margin-top:2px">'+esc(r.decision_note)+'</div>':'')):'')
+    +(links.length?row("Payroll",links.map(l=>'<button type="button" class="gm-link tr-lvlink" data-lv="'+l.id+'">TO-'+l.ref+' · '+esc(LV_TYPES[l.leave_type].short)+' '+lvH(l.total_hours)+'h · '+esc(LV_STATUS[l.status][0])+'</button>').join("<br>")):r.status==="approved"&&r.pay_type!=="unpaid"?row("Payroll",'<span class="hint">Sent to HR</span>'):'')+'</div>';
+  h+='<div class="lv-sec"><div class="lv-sl">Signed form</div>'+(fl.length?fl.map(f=>'<button type="button" class="lv-fbtn" data-path="'+esc(f.storage_path)+'">'+(f.mime&&f.mime.startsWith("image")?"🖼":"📄")+' '+esc(f.file_name||"file")+' <span class="hint">'+esc(f.uploaded_by_name||"")+'</span></button>').join(""):'<div class="gm-banner red" style="margin:0">No form attached.</div>')
+    +(live?'<label class="lv-drop sm" style="margin-top:8px"><input type="file" id="trDFile" accept="image/*,application/pdf" multiple><span>+ Add a file</span></label>':'')+'</div>';
+  if(dec)h+='<div class="lv-sec lv-proc"><div class="lv-sl">Your decision</div><textarea id="trDNote" rows="2" placeholder="'+(bl.length?'Reason for approving on a blackout date (required to approve)':'Note for the manager (required if not approved)')+'"></textarea>'
+    +'<div class="gm-actions" style="margin-top:8px"><span class="gm-err" id="trDErr"></span><button class="gm-cancel" id="trDeny">Not approved</button><button class="btn" id="trApprove">✓ Approve'+(r.pay_type!=="unpaid"?' & send to HR':'')+'</button></div></div>';
+  const canCancel=live&&(lvRole()!=="hr")&&(trIsLeader()||trCanDecide(r));
+  h+='<div class="gm-actions"><span class="gm-err" id="trCErr"></span>'+(canCancel?'<button class="gm-cancel" id="trCancel">Cancel request</button>':'')+'<button class="btn" id="trClose">Close</button></div></div>';
+  gmModal(h);$("#trClose").onclick=gmClose;
+  document.querySelectorAll(".lv-fbtn").forEach(b=>b.onclick=async()=>{const w=window.open("","_blank");const {data,error}=await sb.storage.from(LV_BUCKET).createSignedUrl(b.dataset.path,600);
+    if(error||!data){if(w)w.close();gmToast("Couldn’t open the file.");return;}if(w)w.location=data.signedUrl;else location.href=data.signedUrl;});
+  document.querySelectorAll(".tr-lvlink").forEach(b=>b.onclick=()=>{gmClose();TR.view="payroll";trSwitch();lvInit().then(()=>lvOpen(b.dataset.lv));});
+  if($("#trDFile")){const add=async fs=>{try{for(const f of fs){gmToast("Uploading "+f.name+"…");await trUpload(r,await lvReadFile(f));}gmToast("File added");trOpen(id);}catch(e){gmToast(lvErr(e));}};
+    $("#trDFile").onchange=e=>add([...e.target.files]);lvDropZone($("#trDFile").closest("label"),add);}
+  const set=async(patch,msg,errEl)=>{const {error}=await sb.from("gc_timeoff_requests").update(patch).eq("id",id);if(error){errEl.textContent=lvErr(error);return;}
+    gmToast(msg);await Promise.all([trLoad(true),lvLoad(true).catch(()=>{})]);trSwitch();trRender();trOpen(id);};
+  if($("#trApprove"))$("#trApprove").onclick=()=>{const n=$("#trDNote").value.trim();if(bl.length&&!n){$("#trDErr").textContent="This is on a blackout date. Add a reason to approve it.";$("#trDNote").focus();return;}
+    $("#trApprove").disabled=true;set({status:"approved",decision_note:n||null},"TR-"+r.ref+" approved"+(r.pay_type!=="unpaid"?" · sent to HR":""),$("#trDErr")).finally(()=>{if($("#trApprove"))$("#trApprove").disabled=false;});};
+  if($("#trDeny"))$("#trDeny").onclick=()=>{const n=$("#trDNote").value.trim();if(!n){$("#trDErr").textContent="Type the reason in the box first.";$("#trDNote").focus();return;}set({status:"denied",decision_note:n},"TR-"+r.ref+" not approved",$("#trDErr"));};
+  if($("#trCancel"))$("#trCancel").onclick=()=>{const b=$("#trCancel");if(!b.dataset.sure){b.dataset.sure="1";b.textContent=r.status==="approved"&&links.length?"Tap again: also cancels the PTO sent to HR":"Tap again to cancel it";return;}set({status:"cancelled"},"TR-"+r.ref+" cancelled",$("#trCErr"));};}
+
+// ---- blackout dates (general list + per-salon, e.g. back to school) ----
+async function trBlackoutMgr(){await trLoadBlackouts(true);const ro=lvRole(),own=ro==="owner",am=ro==="am",today=localToday();const sal=lvSalons();
+  const canEdit=b=>own||(am&&b.salon_id&&sal.includes(String(b.salon_id)));
+  const list=TR.blackouts.filter(b=>b.end_date>=lvAdd(today,-30)&&(!b.salon_id||sal.includes(String(b.salon_id))||own));
+  let h='<div class="lv-form"><h3>Blackout dates</h3><div class="hint">No time off during these periods without the Area Manager’s OK. General dates apply to every salon; salon dates (like back to school) apply only there.</div>'
+    +'<table class="tr-bot"><thead><tr><th>Dates</th><th>Blackout</th><th>Applies to</th><th></th></tr></thead><tbody>'+list.map(b=>'<tr><td>'+(b.start_date===b.end_date?fmtDate(b.start_date):fmtDate(b.start_date)+' – '+fmtDate(b.end_date))+'</td><td>'+esc(b.label)+'</td><td>'+(b.salon_id?esc(lvSalonLbl(b.salon_id)):'All salons')+'</td><td>'+(canEdit(b)?'<button class="gm-link" data-del="'+b.id+'">Remove</button>':'')+'</td></tr>').join("")+'</tbody></table>';
+  if(own||am)h+='<div class="lv-sec"><div class="lv-sl">Add a blackout period</div><div class="tr-dates">'
+    +'<label class="gm-f"><span class="hint">From</span><input type="date" id="boS"></label><label class="gm-f"><span class="hint">To</span><input type="date" id="boE"></label>'
+    +'<label class="gm-f"><span class="hint">Applies to</span><select id="boSal">'+(own?'<option value="">All salons</option>':'')+sal.map(s=>'<option value="'+s+'">'+esc(lvSalonLbl(s))+'</option>').join("")+'</select></label></div>'
+    +'<label class="gm-f" style="margin-top:6px"><span class="hint">Name</span><input id="boL" value="Back to School"></label>'
+    +'<div class="gm-actions" style="margin-top:8px"><span class="gm-err" id="boErr"></span><button class="btn" id="boAdd">Add</button></div></div>';
+  h+='<div class="gm-actions"><button class="btn" id="boClose">Done</button></div></div>';gmModal(h);
+  $("#boClose").onclick=()=>{gmClose();if($("#trBody")&&!$("#trBody").hidden)trRender();};
+  document.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{if(!b.dataset.sure){b.dataset.sure="1";b.textContent="Tap again to remove";return;}
+    const {error}=await gcClient().from("gc_blackout_dates").delete().eq("id",b.dataset.del);if(error){gmToast(lvErr(error));return;}trBlackoutMgr();});
+  if($("#boAdd"))$("#boAdd").onclick=async()=>{const s=$("#boS").value,e=$("#boE").value||$("#boS").value,l=$("#boL").value.trim(),sid=$("#boSal").value||null;const err=$("#boErr");
+    if(!s){err.textContent="Pick the first date.";return;}if(e<s){err.textContent="The end date is before the start date.";return;}if(!l){err.textContent="Name the blackout.";return;}
+    const {error}=await gcClient().from("gc_blackout_dates").insert({start_date:s,end_date:e,label:l,salon_id:sid});if(error){err.textContent=lvErr(error);return;}gmToast("Blackout added");trBlackoutMgr();};}
+
+// wiring: the Time Off tab shows the switch; ?timeoff=5001 deep link from the emails
+(function(){const t=document.querySelector('.tab[data-t="leave"]');if(t)t.addEventListener("click",()=>{if(!$("#trTop"))return;trShow();});
+  try{const m=location.search.match(/[?&]timeoff=(\d+)/);if(m){TR.openRef=m[1];TR.view="requests";}if(/[?&]leave=\d+/.test(location.search))TR.view="payroll";}catch(e){}
+  const w=setInterval(()=>{if(!(GCU&&GCU.perms))return;clearInterval(w);if(!gcHas("leave"))return;
+    trLoad().then(()=>{trSwitch();if(TR.openRef){const tab=document.querySelector('.tab[data-t="leave"]');if(tab&&!tab.hidden)tab.click();}}).catch(()=>{});},900);})();
 </script>
 <script>
 // ===== GUIDED TOUR (spotlight walkthrough of the dashboard) =====

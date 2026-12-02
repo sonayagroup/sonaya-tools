@@ -6001,7 +6001,7 @@ function trConflicts(sid,dates,name,exclId){const key=name?gmKey(name):"",out={}
   return {same,others};}
 
 // ---- view switch inside the Time Off tab ----
-function trSwitch(){const host=$("#trTop");if(!host)return;if(!TR.view)TR.view=lvIsHR()?"payroll":"requests";
+function trSwitch(){const host=$("#trTop");if(!host)return;if(!TR.view)TR.view=lvRole()==="hr"?"payroll":"requests";
   const nT=TR.rows.filter(trNeedsMe).length,nL=(LV.rows||[]).filter(lvNeedsMe).length;
   host.innerHTML='<div class="det-mode tr-switch"><button data-v="requests"'+(TR.view==="requests"?' class="active"':'')+'>Time off requests'+(nT?' <i class="tr-n">'+nT+'</i>':'')+'</button><button data-v="payroll"'+(TR.view==="payroll"?' class="active"':'')+'>PTO &amp; Sick (payroll)'+(nL?' <i class="tr-n">'+nL+'</i>':'')+'</button></div>';
   host.querySelectorAll("button").forEach(b=>b.onclick=()=>{TR.view=b.dataset.v;trShow(true);});
@@ -6116,7 +6116,7 @@ async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.
         +(flags.length?'<ul class="lv-wl" style="margin:6px 0 0">'+flags.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>':'')+'</div>';}
     catch(e){if($("#trFRead"))box.innerHTML='<div class="gm-banner info" style="margin:8px 0 0">Couldn’t read the form automatically ('+esc(lvErr(e))+'). Fill in the boxes below.</div>';}
     S.reading=false;paint();};
-  const cal=()=>{const el=$("#trFCal");const ds=Object.keys(S.off).sort();if(!ds.length){el.innerHTML='<div class="hint">Pick the start and return dates.</div>';return;}
+  const cal=()=>{const el=$("#trFCal");const ds=Object.keys(S.off).sort();if(!ds.length){el.innerHTML='<div class="hint" style="grid-column:1/-1">Pick the start and return dates to list the days off.</div>';return;}
     el.innerHTML=ds.map(d=>{const on=!!S.off[d],dt=lvD(d),bl=trBlackoutsOn(d,S.salon).length;return '<div class="lv-day'+(on?" on":"")+(bl?" tr-bl":"")+'"><button type="button" class="lv-dbtn" data-d="'+d+'" title="'+(bl?esc(trBlackoutsOn(d,S.salon).map(b=>b.label).join(", ")):"")+'"><span>'+LV_DOW[dt.getDay()]+'</span><b>'+lvMD(d)+'</b>'+(bl?'<i>blackout</i>':'')+'</button>'
       +(on&&S.pay!=="unpaid"?'<label class="lv-hrs"><input type="number" min="0" max="12" step="0.25" inputmode="decimal" data-h="'+d+'" value="'+(S.hours[d]!=null?S.hours[d]:8)+'"> hrs</label>':'')+'</div>';}).join("");
     el.querySelectorAll(".lv-dbtn").forEach(b=>b.onclick=()=>{S.off[b.dataset.d]=!S.off[b.dataset.d];paint();});
@@ -6167,7 +6167,9 @@ async function trUpload(row,x){const safe=x.name.replace(/[^\w.\-]+/g,"_").slice
   let r=await gcClient().storage.from(LV_BUCKET).upload(path,x.blob,{contentType:x.type,upsert:false});
   if(r.error){await new Promise(z=>setTimeout(z,1500));r=await gcClient().storage.from(LV_BUCKET).upload(path,x.blob,{contentType:x.type,upsert:true});}
   if(r.error)throw new Error("Upload failed for "+x.name+": "+r.error.message);
-  const {error}=await gcClient().from("gc_timeoff_files").insert({request_id:row.id,storage_path:path,file_name:x.name,size_bytes:x.size,mime:x.type});if(error)throw error;}
+  const {error}=await gcClient().from("gc_timeoff_files").insert({request_id:row.id,storage_path:path,file_name:x.name,size_bytes:x.size,mime:x.type});if(error)throw error;
+  // already approved and sent to HR: attach the file to the payroll request(s) too
+  for(const lid of (row.leave_request_ids||[])){try{await gcClient().from("gc_leave_files").insert({request_id:lid,kind:"request_form",storage_path:path,file_name:x.name,size_bytes:x.size,mime:x.type});}catch(e){}}}
 
 // ---- detail: approve / deny / cancel ----
 async function trOpen(id){const r=TR.rows.find(x=>x.id===id);if(!r)return;const sb=gcClient();gmModal('<div class="lv-detail"><div class="gm-why">Loading TR-'+r.ref+'…</div></div>');
@@ -7310,7 +7312,7 @@ async function invFn(body){const {data:{session}}=await gcClient().auth.getSessi
   const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||("HTTP "+r.status));return j;}
 
 // ---- Orders (owners / Area Managers) ----
-function invOrders(host){if(!INV.omonth)INV.omonth=invMonth();const m=INV.omonth;
+function invOrders(host){if(!INV.omonth)INV.omonth=gmToday()<=gmAdd(gmMonthStart(gmToday()),19)?gmMonthStart(gmToday()):invMonth(); // through the 20th, open on this month (late inventories are still coming in)const m=INV.omonth;
   if(!INV.all||INV.all.m!==m){host.innerHTML='<div class="card" style="padding:18px">Loading orders…</div>';
     Promise.all([gmGet("gc_inv_submissions?select=*&month=eq."+m),gmGet("gc_inv_order_hist?select=salon_id,item_key,ordered_on,ref&ordered_on=gte."+gmAdd(gmToday(),-300)+"&order=ordered_on.desc").catch(()=>[])]).then(([rows,hr])=>{const hs={};(hr||[]).forEach(r=>{(hs[r.salon_id]=hs[r.salon_id]||[]).push(r);});const hist={};Object.keys(hs).forEach(k=>hist[k]=invHistMap(hs[k]));INV.all={m,rows,hist,raw:hs};invRefresh();}).catch(e=>{host.innerHTML='<div class="gm-banner red">'+esc(e.message)+'</div>';});return;}
   const mine=invSalons();

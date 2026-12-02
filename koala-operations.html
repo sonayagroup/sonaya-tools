@@ -7369,6 +7369,12 @@ function officeChecklistHtml(d) {
    "Assigned tasks done on time" part of the Front Office Health score (scored by the koala-office function). */
 const OF_WEEKDAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 function officeIsAdmin() { return !!(currentUser && currentUser.role === 'admin'); }
+/* Front Office: the office manager can add her own tasks (2026-12-02, per Pranav). They're "Added by" her, can be
+   edited / removed only by her or an admin, send no assignment email, and don't count toward her health score. */
+function officeIsTaskOwner() { const d = office.data; return !!(currentUser && d && d.taskAssignee && d.taskAssignee.id === currentUser.id); }
+function officeCanAddTask() { return officeIsAdmin() || officeIsTaskOwner(); }
+function officeTaskSelf(t) { return !!t && (t.selfAdded != null ? t.selfAdded : (!!t.assignedById && t.assignedById === t.assigneeId)); }
+function officeCanEditTask(t) { return !!t && (officeIsAdmin() || (officeIsTaskOwner() && officeTaskSelf(t) && (t.createdById ? t.createdById === currentUser.id : t.assignedById === currentUser.id))); }
 function officeTask(id) { return ((office.data && office.data.tasks) || []).find(t => t.id === id); }
 function officeTaskWhen(t) {
   if (t.recur === 'daily') return 'Every business day';
@@ -7384,7 +7390,7 @@ function officeTaskChip(t) {
   return '';
 }
 function officeTaskForm(mode, id) {
-  if (!officeIsAdmin()) return;
+  if (mode === 'edit' ? !officeCanEditTask(officeTask(id)) : !officeCanAddTask()) return;
   officeRevokePics(office.taskForm);
   office.taskForm = { mode, id: id || null, confirmDelete: false, pics: [], saving: false };
   renderOffice();
@@ -7406,8 +7412,9 @@ function officeTaskSave() {
   const d = office.data || {};
   const assignee = (d.taskAssignee && d.taskAssignee.id) || v('ofTaskAssignee');
   if (!assignee) { office.error = 'No one is set up to receive tasks yet.'; renderOffice(); return; }
-  const row = { title, notes: v('ofTaskNotes') || null, assignee_id: assignee, assigned_by_id: v('ofTaskAssignedBy') || null, recur,
+  const row = { title, notes: v('ofTaskNotes') || null, assignee_id: assignee, assigned_by_id: officeIsAdmin() ? (v('ofTaskAssignedBy') || null) : undefined, recur,
     due_date: recur === 'none' ? (v('ofTaskDue') || null) : null, weekday: recur === 'weekly' ? Number(v('ofTaskWd') || 5) : null };
+  if (row.assigned_by_id === undefined) delete row.assigned_by_id;
   if (f.saving) return;
   officeTaskCaptureDraft();
   f.saving = true;
@@ -7486,8 +7493,8 @@ function officeTaskFormHtml(d) {
     </div>
     ${existing.length || f.pics.length ? `<div class="of-pics">${existing.map((x, i) => officePicHtml(t.id, x, i)).join('')}${f.pics.map(x => `<span class="of-pic pending" title="${officeEsc(x.file.name)} (not saved yet)"><img src="${x.url}" alt="${officeEsc(x.file.name)}" onerror="this.parentNode.classList.add('noprev')"><span class="of-pic-ph">${officeEsc(officePicExt(x.file.name))}</span><button type="button" class="of-pic-x" aria-label="Remove ${officeEsc(x.file.name)}" onclick="officeFormRemovePic('${x.key}')">&times;</button></span>`).join('')}</div>` : ''}
     <div class="of-task-row">
-      <label>Assigned by <select id="ofTaskAssignedBy" class="of-input">${t && t.assignedById && !assigners.some(u => u.id === t.assignedById) ? `<option value="${officeEsc(t.assignedById)}" selected>${officeEsc(t.assignedByName || 'Unknown')}</option>` : ''}${assigners.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultBy ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>
-      ${fixed ? `<span class="of-task-for">For <b>${officeEsc(fixed.name)}</b></span>` : `<label>Assign to <select id="ofTaskAssignee" class="of-input">${people.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultAssignee ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
+      ${!officeIsAdmin() ? `<span class="of-task-for">Added by <b>you</b></span>` : `<label>Assigned by <select id="ofTaskAssignedBy" class="of-input">${t && t.assignedById && !assigners.some(u => u.id === t.assignedById) ? `<option value="${officeEsc(t.assignedById)}" selected>${officeEsc(t.assignedByName || 'Unknown')}</option>` : ''}${assigners.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultBy ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
+      ${fixed && !officeIsAdmin() ? '' : fixed ? `<span class="of-task-for">For <b>${officeEsc(fixed.name)}</b></span>` : `<label>Assign to <select id="ofTaskAssignee" class="of-input">${people.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultAssignee ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
       <label>Repeat <select id="ofTaskRecur" class="of-input" onchange="officeTaskRecurChanged()">
         <option value="none" ${recur === 'none' ? 'selected' : ''}>One time</option>
         <option value="daily" ${recur === 'daily' ? 'selected' : ''}>Every business day</option>
@@ -7502,7 +7509,7 @@ function officeTaskFormHtml(d) {
         ? `<span class="of-del-confirm">Remove this task? <button class="of-btn bad-btn" onclick="officeTaskDelete()">Yes, remove</button><button class="of-btn ghost" onclick="office.taskForm.confirmDelete=false;renderOffice()">Keep</button></span>`
         : `<button class="of-btn ghost of-del" onclick="officeTaskAskDelete()">Remove task</button>`) : ''}
     </div>
-    <div class="of-meta">${t ? '' : `${fixed ? officeEsc(fixed.name.split(' ')[0]) : 'The assignee'} gets it in Front Office right away${fixed ? ' (and an email)' : ''}. Tasks with a due date count toward the Front Office Health score.`}</div>
+    <div class="of-meta">${t ? '' : !officeIsAdmin() ? `It goes on your list right away, marked “Added by you”. Tasks you add for yourself don’t count toward your Front Office Health score.` : `${fixed ? officeEsc(fixed.name.split(' ')[0]) : 'The assignee'} gets it in Front Office right away${fixed ? ' (and an email)' : ''}. Tasks with a due date count toward the Front Office Health score.`}</div>
   </div>`;
 }
 function officeTaskRowHtml(t) {
@@ -7520,11 +7527,11 @@ function officeTaskRowHtml(t) {
       ${(t.files || []).length ? `<div class="of-pics">${t.files.map((x, i) => officePicHtml(t.id, x, i)).join('')}</div>` : ''}
       ${picBusy ? `<div class="of-meta"><span class="of-spin sm"></span>Uploading pictures…</div>` : ''}
       <div class="of-meta">${officeTaskWhen(t)}${t.recur !== 'none' ? ` · ${officeDay(t.dueOn)}` : ''}${d.taskAssignee && d.taskAssignee.id === t.assigneeId ? '' : ` · for ${officeEsc(t.assigneeName || '')}`}</div>
-      <div class="of-meta of-assigned-by">${OF_ICON.user}<span>Assigned by <b>${officeEsc(t.assignedByName || t.createdByName || 'a manager')}</b>${t.createdOn ? ` · ${officeDay(t.createdOn)}` : ''}${t.createdByName && t.assignedByName && t.createdByName !== t.assignedByName ? ` · entered by ${officeEsc(t.createdByName.split(' ')[0])}` : ''}</span>${canPic && !picBusy ? `<label class="of-pic-add" for="ofPicIn-${officeDomId(t.id)}" title="Add pictures (you can also drag them onto this task)">${OF_ICON.image}Add picture</label><input type="file" id="ofPicIn-${officeDomId(t.id)}" accept="image/*,.heic,.heif" multiple hidden onchange="officeAddPicsToTask('${id}',this.files);this.value=''">` : ''}</div>
+      <div class="of-meta of-assigned-by">${OF_ICON.user}<span>${officeTaskSelf(t) ? `Added by <b>${currentUser && t.assigneeId === currentUser.id ? 'you' : officeEsc(t.assigneeName || t.createdByName || '')}</b>` : `Assigned by <b>${officeEsc(t.assignedByName || t.createdByName || 'a manager')}</b>`}${t.createdOn ? ` · ${officeDay(t.createdOn)}` : ''}${!officeTaskSelf(t) && t.createdByName && t.assignedByName && t.createdByName !== t.assignedByName ? ` · entered by ${officeEsc(t.createdByName.split(' ')[0])}` : ''}</span>${canPic && !picBusy ? `<label class="of-pic-add" for="ofPicIn-${officeDomId(t.id)}" title="Add pictures (you can also drag them onto this task)">${OF_ICON.image}Add picture</label><input type="file" id="ofPicIn-${officeDomId(t.id)}" accept="image/*,.heic,.heif" multiple hidden onchange="officeAddPicsToTask('${id}',this.files);this.value=''">` : ''}</div>
       ${t.done ? `<div class="of-meta of-task-done">${OF_ICON.check} Done ${t.done.on === d.today ? 'today' : officeDay(t.done.on)} ${officeTime(t.done.at)} by ${officeEsc(t.done.by || '')}${t.done.note ? ` — “${officeEsc(t.done.note)}”` : ''}${office.taskNote === t.id ? '' : ` · <a href="#" onclick="officeTaskNoteOpen('${id}');return false;">${t.done.note ? 'edit note' : 'add note'}</a>`}</div>` : ''}
       ${office.taskNote === t.id ? `<div class="of-inline"><input id="ofTaskNote" class="of-input" maxlength="1000" placeholder="How did it go?" value="${officeEsc(t.done && t.done.note ? t.done.note : '')}" onkeydown="if(event.key==='Enter')officeTaskNoteSave('${id}');if(event.key==='Escape'){office.taskNote=null;renderOffice();}"><button class="of-btn primary" onclick="officeTaskNoteSave('${id}')">Save</button></div>` : ''}
     </div>
-    <div class="of-task-side">${officeTaskChip(t)}${admin ? `<button class="of-btn ghost of-task-edit" onclick="officeTaskForm('edit','${id}')" aria-label="Edit task">Edit</button>` : ''}</div>
+    <div class="of-task-side">${officeTaskChip(t)}${officeCanEditTask(t) ? `<button class="of-btn ghost of-task-edit" onclick="officeTaskForm('edit','${id}')" aria-label="Edit task">Edit</button>` : ''}</div>
   </div>`;
 }
 function officeTasksHtml(d) {
@@ -7534,7 +7541,7 @@ function officeTasksHtml(d) {
   const older = tasks.filter(t => t.done && !recentDone(t));
   const adding = office.taskForm && office.taskForm.mode === 'add';
   return `${adding ? officeTaskFormHtml(d) : ''}
-    <div class="of-tasks-list">${open.length ? open.map(officeTaskRowHtml).join('') : `<div class="of-empty">${officeIsAdmin() ? 'No tasks yet — use “Add task” to give one.' : 'No tasks assigned right now.'}</div>`}
+    <div class="of-tasks-list">${open.length ? open.map(officeTaskRowHtml).join('') : `<div class="of-empty">${officeIsAdmin() ? 'No tasks yet — use “Add task” to give one.' : officeIsTaskOwner() ? 'No tasks right now — use “Add task” to add your own.' : 'No tasks assigned right now.'}</div>`}
       ${older.length ? `<button type="button" class="of-more-done" onclick="office.showDoneTasks=!office.showDoneTasks;renderOffice()">${office.showDoneTasks ? 'Hide' : 'Show'} ${older.length} completed task${older.length === 1 ? '' : 's'}</button>${office.showDoneTasks ? older.map(officeTaskRowHtml).join('') : ''}` : ''}
     </div>`;
 }
@@ -7836,7 +7843,7 @@ function renderOffice() {
           ${officeChecklistHtml(d)}
         </section>
         <section id="ofTasks">
-          <div class="of-sec-h"><h3>Assigned tasks</h3>${(() => { const act = (d.tasks || []).filter(t => t.status !== 'upcoming' && (!t.done || t.recur !== 'none' || t.done.on === d.today)); const dn = act.filter(t => t.done).length; return act.length ? `<span class="of-count ${dn === act.length ? 'good' : ''}">${dn}/${act.length}</span>` : ''; })()}${officeIsAdmin() && !(office.taskForm && office.taskForm.mode === 'add') ? `<button class="of-btn primary of-add-task" onclick="officeTaskForm('add')">+ Add task</button>` : ''}${officeHowHtml('Tasks a manager has given you. Check each one off when it’s done — you can add a note. Click a picture to see it full size; drag a picture onto a task (or use “Add picture”) to attach one. One-time tasks can have a due date; others repeat every business day or on one day each week. Tasks with a due date count toward the Front Office Health score: done by the due date counts for you, overdue counts against.')}</div>
+          <div class="of-sec-h"><h3>Assigned tasks</h3>${(() => { const act = (d.tasks || []).filter(t => t.status !== 'upcoming' && (!t.done || t.recur !== 'none' || t.done.on === d.today)); const dn = act.filter(t => t.done).length; return act.length ? `<span class="of-count ${dn === act.length ? 'good' : ''}">${dn}/${act.length}</span>` : ''; })()}${officeCanAddTask() && !(office.taskForm && office.taskForm.mode === 'add') ? `<button class="of-btn primary of-add-task" onclick="officeTaskForm('add')">+ Add task</button>` : ''}${officeHowHtml('Tasks a manager has given you. Check each one off when it’s done — you can add a note. Click a picture to see it full size; drag a picture onto a task (or use “Add picture”) to attach one. One-time tasks can have a due date; others repeat every business day or on one day each week. Tasks with a due date count toward the Front Office Health score: done by the due date counts for you, overdue counts against. You can also add your own tasks with “+ Add task” — they show “Added by you”, you can edit or remove them, and they don’t count toward the score.')}</div>
           ${officeTasksHtml(d)}
         </section>
       </aside>

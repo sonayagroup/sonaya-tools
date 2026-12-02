@@ -396,6 +396,9 @@ body {
 .su-status.carried { background: var(--status-warn-bg); color: var(--status-warn); }
 .su-status.open { background: var(--surface-page); color: var(--text-muted); }
 .su-target { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-chart); margin-bottom: 10px; }
+.su-pd-day { display: inline-block; font-size: 11.5px; font-weight: 700; border-radius: 6px; padding: 1px 6px; background: var(--surface-page); margin: 1px 2px 1px 0; }
+.su-pd-day.good { background: var(--status-good-bg); color: var(--status-good); }
+.su-pd-day.bad { background: var(--status-critical-bg); color: var(--status-critical); }
 .su-target-num { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; min-width: 40px; text-align: center; }
 .su-stage-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 4px 0 6px; }
 .su-stage-strip div { background: var(--surface-page); border-radius: var(--radius-sm); padding: 6px 6px 5px; text-align: center; }
@@ -1326,7 +1329,7 @@ body.of-touring { overflow-x: hidden; }
     </div>
     <div class="kpi-summary" id="crmKpiRow"></div>
 
-    <div class="section-title">2-2-1 Daily Prospecting <span class="section-title-sub">— every workday: 2 emails, 2 phone calls and 1 in-person prospecting visit. Log each one here instead of emailing it in. Part of each estimator's health score.</span></div>
+    <div class="section-title">2-2-1 Daily Prospecting <span class="section-title-sub">— required Tue, Wed and Thu: 2-2-1 (2 emails, 2 calls, 1 in-person visit — at least 2 brand-new contacts, up to 3 existing prospects) plus 3 follow-ups on existing prospects. Extra days and extra activity earn bonus points. Part of each estimator's health score.</span></div>
     <div id="t221Root" style="margin-bottom:24px;"></div>
 
     <div class="section-title">Estimator Health <span class="section-title-sub">— 0–100 score for how well each rep is working the prospecting + estimating pipeline. Weighted by role. <b>Click any line with a › (Follow-ups set, Touched in 14 days, Estimates decided, Prospecting touches, 2-2-1) to see every account or day in it.</b> Green 80+, amber 60–79, red under 60.</span></div>
@@ -5179,7 +5182,7 @@ async function renderCrmTab() {
   crmInitActorPicker();
   renderEstimatorHealth();
   ehRefreshViews({ maxAge: 30000 }).catch(e => console.warn('estimator health failed', e));
-  if (window.t221Refresh) t221Refresh().catch(e => console.warn('2-2-1 failed', e));
+  if (window.t221Refresh) t221Refresh(true).catch(e => console.warn('2-2-1 failed', e));
   if (typeof rfRefresh === 'function') rfRefresh().catch(e => console.warn('retrofits failed', e));
 
   const counts = {};
@@ -5275,7 +5278,7 @@ const STANDUP_REPS = [
   { name: 'Frank Emanuel', short: 'Frank', windowDays: 365, hotDays: 14, riskDays: 45, goal: 'monthly' },
 ];
 const STANDUP_STEP_SECONDS = { scoreboard: 60, rep: 120, wrap: 45 };
-const STANDUP_DEFAULT_TARGET = 3;          // prospecting touches per day (was 10; 3 from 12/1/2026 per Pranav — 2-2-1 covers new prospects)
+const STANDUP_DEFAULT_TARGET = 3;          // legacy: the stand-up target stepper was replaced 12/2/2026 by the fixed Tue/Wed/Thu rule (PD_*)
 const STANDUP_TARGET_FROM = '2026-12-01';   // targets set in stand-ups before this (on the old 10/day basis) are ignored
 const STANDUP_LIST_CAP = 5;
 const STANDUP_ACTIONS = {
@@ -5394,6 +5397,7 @@ async function standupLoad(opts = {}) {
     for (const r of STANDUP_REPS) if (standup.targets[r.name] == null) standup.targets[r.name] = suLastTarget(r.name);
     standup.loaded = true;
     standup.error = null;
+    if (typeof t221Load === 'function') t221Load(true).then(() => { if (typeof renderStandup === 'function') renderStandup(); });
     ehRefreshViews({ maxAge: 30000 }).catch(e => console.warn('estimator health failed', e));
   } catch (err) {
     standup.error = err.message;
@@ -5940,17 +5944,7 @@ function suRepHtml(cfg) {
       </div>
       <div class="su-panel">
         <h3>3 · Prospecting <span class="su-h-sub">${pros.wonCount} prospect${pros.wonCount === 1 ? '' : 's'} won in 30d</span></h3>
-        <div class="su-target">
-          <div><div style="font-size:12px;font-weight:600;">Today's touch target</div><div class="su-item-meta">${touchesToday} logged so far today</div></div>
-          <div style="display:flex;align-items:center;gap:6px;margin-left:auto;">
-            <button class="su-btn" onclick="suTargetStep('${cfg.name}',-1)" aria-label="Lower target">−</button>
-            <div class="su-target-num">${tVal}</div>
-            <button class="su-btn" onclick="suTargetStep('${cfg.name}',1)" aria-label="Raise target">+</button>
-            ${targetDirty
-              ? `<button class="su-btn primary" ${tBusy ? 'disabled' : ''} onclick="suSaveTarget('${cfg.name}')">${tBusy ? 'Saving…' : targetC ? 'Update' : 'Commit'}</button>`
-              : `<span class="su-committed">✓ Committed</span>`}
-          </div>
-        </div>
+        ${suPdHtml(cfg.name)}
         <div class="su-sub">Pipeline <span>${touchesY} touches ${suDayName(yday).split(',')[0]} · ${touchesWeek} this week</span></div>
         <div class="su-stage-strip">${strip}</div>
         <div class="su-sub">Follow-ups due <span>${dueItems.length}</span></div>
@@ -5961,6 +5955,21 @@ function suRepHtml(cfg) {
     </div>`;
 }
 
+// Daily prospecting progress (12/2/2026 — replaces Mark's per-rep touch target): today + this week's required days.
+function suPdHtml(rep) {
+  if (typeof pdDay !== 'function' || !t221.loaded) return '<div class="su-target"><div class="su-item-meta">Loading daily prospecting…</div></div>';
+  const today = suTodayISO();
+  const src = { t221rows: t221.rows, acts: t221.acts || [], dealById: suDealsById() };
+  const x = pdDay(rep, today, src), b = pdBonus(rep, today, src);
+  const days = t221WeekDays(today).filter(d => d >= PD_START && d <= today).map(d => { const y = pdDay(rep, d, src); const req = pdIsRequired(d);
+    return `<span class="su-pd-day ${y.full ? 'good' : req && d < today ? 'bad' : ''}" title="2-2-1 ${y.credit221}/5 · follow-ups ${y.fu}/3${req ? '' : ' (bonus day)'}">${pdDayName(d)} ${y.total}/8${req ? '' : '*'}</span>`; }).join(' ');
+  const left = pdLeftText(x);
+  return `<div class="su-target" style="display:block;">
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;"><div style="font-size:12px;font-weight:600;">Daily prospecting — ${x.required ? 'required today' : 'bonus day today'}</div>${b.pts ? `<span class="eh-bonus">⭐ +${b.pts} bonus</span>` : ''}</div>
+    <div class="su-item-meta" style="margin-top:2px;">2-2-1 <b>${x.credit221}/5</b> (${x.newUsed} new, ${x.exUsed} existing) · follow-ups <b>${x.fu}/3</b>${x.full ? ' · ✓ done' : left.length ? ' · left: ' + crmEsc(left.join('; ')) : ''}</div>
+    <div class="su-item-meta" style="margin-top:4px;">${days || '—'}${days.includes('*') ? ' <span style="opacity:.7">(* bonus day)</span>' : ''}</div>
+  </div>`;
+}
 function suScoreboardHtml() {
   const today = suTodayISO();
   const yday = suPrevBizDay(today);
@@ -6130,9 +6139,9 @@ setInterval(() => {
                    whose CRM deal is closed out (Estimate Won/Lost) or still being followed up (upcoming follow-up
                    date). Expired with none of those = counts against. Needs 3+ to score. (Changed 2026-11-13,
                    per Pranav: keep the metric but don't penalize long lead times.)
-     prospecting — prospecting touches (notes / stage moves / new cards / Trello comments on the rep's
-                   prospecting deals — same rule as the stand-up) in the last 7 days vs a weekly target of
-                   5 x the daily touch target set in the stand-up (default 3/day from 12/1/2026; was 10).
+     prospecting — (rebuilt 12/2/2026) 3 follow-up touches on existing prospects every Tue/Wed/Thu, on top of
+                   2-2-1 — see PD_* in the 2-2-1 module. p221 = 2-2-1 on the same days (2+ new, up to 3 existing).
+                   Bonus up to +10 on top of the score for extra days / extra activity.
      commitments — share of stand-up commitments due in the last 30 days, and reviewed in a stand-up, that
                    were marked Done (unreviewed ones don't count either way). Needs 3+.
    Weights (per Pranav 2026-11-11): Frank = commercial; Gabriel, Mike and Joel (Las Cruces, a blend of all
@@ -6152,7 +6161,7 @@ const EH_WEIGHTS = {
   res: { followups: 30, prospecting: 25, fresh: 15, outcomes: 15, bids: 10, commitments: 5, p221: 20, rfu: 20, rclose: 10 },
 };
 const EH_ROLE_LABEL = { com: 'Commercial weighting', res: 'Residential / blend weighting' };
-const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting touches', commitments: 'Stand-up follow-through', p221: '2-2-1 prospecting', rfu: 'Retrofit follow-ups', rclose: 'Retrofit close rate' };
+const EH_LABELS = { followups: 'Follow-ups set', fresh: 'Touched in 14 days', bids: 'Bids sent 24h+ early', outcomes: 'Estimates decided', prospecting: 'Prospecting follow-ups', commitments: 'Stand-up follow-through', p221: '2-2-1 prospecting', rfu: 'Retrofit follow-ups', rclose: 'Retrofit close rate' };
 // Components whose row opens the "all accounts" pop-up (2026-11-13, per Pranav).
 const EH_POPUP = new Set(['followups', 'fresh', 'prospecting', 'outcomes', 'p221', 'rfu', 'rclose']);
 const EH_ORDER = ['followups', 'bids', 'fresh', 'outcomes', 'prospecting', 'p221', 'rfu', 'rclose', 'commitments'];
@@ -6210,7 +6219,7 @@ function ehLoad(opts) {
       const [deals, moves, touches, commitments, proposals, snaps, archived, t221rows, decisions, retro] = await Promise.all([
         crmFetchDeals(),
         ehFetchJSON(`${CRM_ACTIVITY_REST}?action=eq.stage_change&detail=ilike.*${encodeURIComponent('to Estimate Completed')}*&created_at=gte.${iso(150)}&select=deal_id,detail,created_at&order=created_at.asc&limit=5000`),
-        ehFetchJSON(`${CRM_ACTIVITY_REST}?created_at=gte.${iso(8)}&action=in.(note,stage_change,created,trello_comment)&select=deal_id,action,detail,created_at&limit=5000`),
+        ehFetchJSON(`${CRM_ACTIVITY_REST}?created_at=gte.${iso(17)}&action=in.(note,stage_change,created,trello_comment)&select=deal_id,action,detail,created_at&limit=10000`),
         ehFetchJSON(`${STANDUP_REST.commitments}?due_on=gte.${suAddDays(today, -45)}&select=rep,kind,status,due_on,subject,action,target,created_at&order=created_at.asc&limit=3000`),
         liveProposals.status === 'ready' ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => r.allProposals || []),
         ehFetchJSON(`${EH_REST_SNAP}?snap_date=gte.${suAddDays(today, -21)}&select=snap_date,rep,score&limit=500`).catch(() => []),
@@ -6404,53 +6413,43 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
       ],
       rule: `ServiceMinder estimates sent ${suShort(lo)}–${suShort(hi)} (every estimate gets 2 months before it counts). Handled = won, marked Declined in ServiceMinder, or — for long-lead jobs that expired — the CRM deal is marked lost/won or still has an upcoming follow-up date. To fix one: tap Won or Lost next to it (its open CRM card moves to Estimate Won / Lost too), mark it Declined in ServiceMinder, or set a follow-up date / mark it lost on its CRM card.` } : null;
 
-    // Prospecting touches (last 7 days) vs weekly target
-    const targets = commitments.filter(c => c.kind === 'prospecting_target' && suSameRep(c.rep, cfg.name) && c.target != null && (c.due_on || '') >= STANDUP_TARGET_FROM);
-    const daily = targets.length ? targets[targets.length - 1].target : STANDUP_DEFAULT_TARGET;
-    const weekly = Math.max(1, daily * 5);
-    let touchCount = 0;
-    const since = now - 7 * 86400000;
-    const byDeal = new Map();   // deal id -> { n, last }
-    for (const a of touches) {
-      if (!STANDUP_TOUCH_ACTIONS.has(a.action) || Date.parse(a.created_at) < since) continue;
-      const d = dealById.get(a.deal_id);
-      if (!d || !owns(d, cfg.name)) continue;
-      if (!(STANDUP_PROSPECT_STAGES.has(d.stage) || /prospect/i.test(a.detail || ''))) continue;
-      touchCount++;
-      const t = Date.parse(a.created_at), b = byDeal.get(d.id) || { n: 0, last: 0 };
-      b.n++; b.last = Math.max(b.last, t); byDeal.set(d.id, b);
-    }
-    const prospectDeals = mine.filter(d => CRM_PROSPECT_ACTIVE.includes(d.stage) || d.stage === 'Prospecting On Hold');
-    const touchedRows = [...byDeal.entries()].map(([id, b]) => ({ d: dealById.get(id), b })).sort((x, y) => y.b.last - x.b.last)
-      .map(({ d, b }) => ({ d, status: `${b.n} touch${b.n === 1 ? '' : 'es'} · last ${new Date(b.last).toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' })}` }));
-    const untouched = prospectDeals.filter(d => !byDeal.has(d.id)).sort((a, b) => crmDaysStale(b.last_activity_at) - crmDaysStale(a.last_activity_at))
-      .map(d => { const n = crmDaysStale(d.last_activity_at); return { d, status: d.last_activity_at ? `last activity ${n} day${n === 1 ? '' : 's'} ago` : 'no activity yet', bad: true }; });
-    parts.prospecting = { value: Math.min(100, 100 * touchCount / weekly), ok: touchCount, n: weekly,
-      detail: `${touchCount} prospecting touches in the last 7 days · target ${weekly}/week (${daily}/day from the stand-up)`, items: [],
-      groups: [
-        { title: `Touched in the last 7 days (${touchCount} touch${touchCount === 1 ? '' : 'es'})`, rows: touchedRows },
-        { title: 'Prospects not touched in the last 7 days', bad: true, rows: untouched },
-      ],
-      rule: `A touch = a note, stage move, new card or Trello comment on one of the rep's prospecting deals. Target ${weekly} a week (${daily}/day — Mark sets this in the stand-up).` };
-
-    // 2-2-1 daily prospecting (11/30/2026): 2 emails + 2 calls + 1 in-person visit per workday, logged in the
-    // 2-2-1 section. Last 5 workdays; today joins once it's complete. Extra of one kind doesn't cover another.
-    parts.p221 = null;
-    if (typeof t221ScoreDays === 'function') {
-      const days221 = t221ScoreDays(t221rows || [], cfg.name, today);
-      if (days221.length) {
-        const info = days221.map(d => { const c = t221Counts(t221DayRows(t221rows || [], cfg.name, d)); return { d, c, n: t221Credit(c) }; });
-        const sum221 = info.reduce((a, x) => a + x.n, 0), full = info.filter(x => x.n >= 5);
-        const lbl = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
-        const txt = (c) => `✉️ ${c.email}/2 · 📞 ${c.call}/2 · 🚶 ${c.visit}/1`;
-        parts.p221 = { value: 100 * sum221 / (5 * info.length), ok: full.length, n: info.length,
-          detail: `${full.length} of ${info.length} workday${info.length === 1 ? '' : 's'} hit 2-2-1 · ${sum221} of ${5 * info.length} activities counted (2 emails + 2 calls + 1 visit a day)`,
-          items: info.filter(x => x.n < 5).map(x => ({ name: lbl(x.d), note: `${txt(x.c)} — ${x.n} of 5`, bad: true })),
+    // Daily prospecting (rebuilt 12/2/2026 — see PD_* in the 2-2-1 module): Tue/Wed/Thu over the last 2 weeks.
+    //   p221        = 2-2-1 credit (5 a day: 2 emails, 2 calls, 1 visit; 2+ new contacts, up to 3 existing prospects)
+    //   prospecting = 3 follow-up touches a day on existing prospects, on top of 2-2-1
+    const pdS = { t221rows: t221rows || [], acts: touches, dealById };
+    const dlbl = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
+    parts.p221 = null; parts.prospecting = null;
+    let pdToday = null, bonus = { pts: 0, fullDays: 0, extra: 0, days: [] };
+    if (typeof pdDay === 'function') {
+      pdToday = pdDay(cfg.name, today, pdS);
+      bonus = pdBonus(cfg.name, today, pdS);
+      const d1 = pdScoreDays(cfg.name, today, pdS, 'p221');
+      if (d1.length) {
+        const info = d1.map(d => pdDay(cfg.name, d, pdS));
+        const sum = info.reduce((a, x) => a + x.credit221, 0), full = info.filter(x => x.credit221 >= 5);
+        const txt = (x) => `✉️ ${x.slots.email}/2 · 📞 ${x.slots.call}/2 · 🚶 ${x.slots.visit}/1 — ${x.newUsed} new, ${x.exUsed} existing`;
+        parts.p221 = { value: 100 * sum / (5 * info.length), ok: full.length, n: info.length,
+          detail: `${full.length} of ${info.length} required day${info.length === 1 ? '' : 's'} with full 2-2-1 · ${sum} of ${5 * info.length} counted (2 emails, 2 calls, 1 visit — 2+ new contacts)`,
+          items: info.filter(x => x.credit221 < 5).map(x => ({ name: dlbl(x.day), note: `${txt(x)} — ${x.credit221} of 5`, bad: true })),
           groups: [
-            { title: 'Short of 2-2-1', bad: true, rows: info.filter(x => x.n < 5).map(x => ({ name: lbl(x.d), meta: '2-2-1 log', status: `${txt(x.c)} — ${x.n} of 5`, bad: true })) },
-            { title: '2-2-1 done', rows: full.map(x => ({ name: lbl(x.d), meta: '2-2-1 log', status: `${txt(x.c)} ✓` })) },
+            { title: 'Short of 2-2-1', bad: true, rows: info.filter(x => x.credit221 < 5).map(x => ({ name: dlbl(x.day), meta: 'Required day', status: `${txt(x)} — ${x.credit221} of 5`, bad: true })) },
+            { title: '2-2-1 done', rows: full.map(x => ({ name: dlbl(x.day), meta: 'Required day', status: `${txt(x)} ✓` })) },
           ],
-          rule: 'Every workday: 2 emails, 2 phone calls and 1 in-person prospecting visit, logged in 2-2-1 Daily Prospecting at the top of this tab. Scored over the last 5 workdays — today counts as soon as it’s complete, so an unfinished today never counts against you. Extras in one kind don’t make up for another.' };
+          rule: 'Required every Tue, Wed and Thu: 2 emails, 2 phone calls and 1 in-person visit. At least 2 must be brand-new contacts (logged in 2-2-1 Daily Prospecting); up to 3 can be existing prospects (the call / email / visit buttons on their card). Partial credit; an extra call doesn’t cover a missing visit. Scored over the last 2 weeks of required days — today counts once it’s complete.' };
+      }
+      const d2 = pdScoreDays(cfg.name, today, pdS, 'fu');
+      if (d2.length) {
+        const info = d2.map(d => pdDay(cfg.name, d, pdS));
+        const sum = info.reduce((a, x) => a + x.fu, 0), full = info.filter(x => x.fu >= PD_FU);
+        const names = (x) => x.ex.slice(x.exUsed).map(e => e.d.name).slice(0, 4).join(', ');
+        parts.prospecting = { value: 100 * sum / (PD_FU * info.length), ok: full.length, n: info.length,
+          detail: `${full.length} of ${info.length} required day${info.length === 1 ? '' : 's'} with 3 follow-ups · ${sum} of ${PD_FU * info.length} counted`,
+          items: info.filter(x => x.fu < PD_FU).map(x => ({ name: dlbl(x.day), note: `${x.fu} of 3 follow-ups`, bad: true })),
+          groups: [
+            { title: 'Short of 3 follow-ups', bad: true, rows: info.filter(x => x.fu < PD_FU).map(x => ({ name: dlbl(x.day), meta: 'Required day', status: `${x.fu} of 3${x.fu ? ' — ' + names(x) : ''}`, bad: true })) },
+            { title: '3 follow-ups done', rows: full.map(x => ({ name: dlbl(x.day), meta: 'Required day', status: `${names(x)} ✓` })) },
+          ],
+          rule: 'Required every Tue, Wed and Thu, on top of 2-2-1: 3 follow-up touches on existing prospects — a call / email / visit button, a note or a stage move on one of your prospecting cards. Each prospect counts once a day; existing touches fill 2-2-1 first (up to 3), the rest count here. Scored over the last 2 weeks of required days — today counts once it’s complete.' };
       }
     }
 
@@ -6471,17 +6470,18 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
     const w = EH_WEIGHTS[cfg.role];
     let wSum = 0, total = 0;
     for (const k of EH_ORDER) if (parts[k]) { wSum += w[k]; total += w[k] * parts[k].value; }
-    const score = wSum ? Math.round(total / wSum) : null;
+    // Bonus (12/2/2026): up to +10 on top, so a top performer can show 105/100 (max 110).
+    const score = wSum ? Math.min(100 + PD_BONUS_MAX, Math.round(total / wSum + (bonus.pts || 0))) : null;
     for (const k of EH_ORDER) if (parts[k]) { parts[k].weight = w[k]; parts[k].lost = wSum ? w[k] * (100 - parts[k].value) / wSum : 0; }
 
     // Trend: snapshot closest to 7 days ago (6-9 days back)
     const past = snaps.filter(s => suSameRep(s.rep, cfg.name) && s.snap_date >= suAddDays(today, -9) && s.snap_date <= suAddDays(today, -6) && s.score != null)
       .sort((a, b) => Math.abs(suDaysBetween(a.snap_date, suAddDays(today, -7))) - Math.abs(suDaysBetween(b.snap_date, suAddDays(today, -7))));
     const delta = past.length && score != null ? score - past[0].score : null;
-    const t221Today = typeof t221Credit === 'function' ? t221Credit(t221Counts(t221DayRows(t221rows || [], cfg.name, today))) : null;
+    const t221Today = pdToday ? pdToday.credit221 : null;
     const history = snaps.filter(s => suSameRep(s.rep, cfg.name) && s.score != null && s.snap_date < today).sort((a, b) => a.snap_date.localeCompare(b.snap_date)).map(s => [s.snap_date, s.score]);
     if (score != null) history.push([today, score]);
-    return { ...cfg, score, parts, delta, weights: w, t221Today, history };
+    return { ...cfg, score, parts, delta, weights: w, t221Today, pdToday, bonus, history };
   });
   return { reps, bidsDue, computedAt: now };
 }
@@ -6542,8 +6542,9 @@ function ehSparkHtml(r) {
   return `<svg class="eh-spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Score over the last ${h.length} days: ${h.map(x => x[1]).join(', ')}"><title>${h.map(x => `${suShort(x[0])}: ${x[1]}`).join(' · ')}</title><polyline points="${pts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}"/><circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.5" fill="var(--status-${ehColor(r.score) === 'good' ? 'good' : ehColor(r.score) === 'warn' ? 'warn' : 'critical'})" stroke="var(--surface-card)" stroke-width="2"/></svg>`;
 }
 function ehPartRow(r, k) {
-  // 2-2-1 before its first full day: shown (today's progress) but not scored yet, so it can't cost points.
-  if (!r.parts[k]) return `<div class="eh-part eh-part-pending" title="Not scored yet — 2-2-1 counts (×${(r.weights || {}).p221 || 20}) from ${ehEsc(r.short || r.name)}’s first full day (2 emails, 2 calls, 1 visit), logged in 2-2-1 Daily Prospecting at the top of this tab."><span class="eh-part-l">${EH_LABELS[k]}</span><span class="eh-bar"><i style="width:${Math.max(2, 20 * r.t221Today)}%;background:var(--text-muted)"></i></span><span class="eh-part-v">${r.t221Today}/5</span><span class="eh-gain zero">not scored</span></div>`;
+  // Daily prospecting lines before their first required day (Tue/Wed/Thu): today's progress, not scored yet.
+  if (!r.parts[k]) { const t = r.pdToday || { credit221: r.t221Today || 0, fu: 0 }; const fu = k === 'prospecting'; const v = fu ? t.fu : t.credit221, g = fu ? 3 : 5;
+    return `<div class="eh-part eh-part-pending" title="Not scored yet — counts from the first required day (Tue, Wed, Thu). ${fu ? '3 follow-up touches on existing prospects a day, on top of 2-2-1.' : '2 emails, 2 calls, 1 visit a day — at least 2 new contacts.'}"><span class="eh-part-l">${EH_LABELS[k]}</span><span class="eh-bar"><i style="width:${Math.max(2, 100 * v / g)}%;background:var(--text-muted)"></i></span><span class="eh-part-v">${v}/${g}</span><span class="eh-gain zero">not scored</span></div>`; }
   const p = r.parts[k], v = Math.round(p.value), gain = Math.round(p.lost);
   const tip = `${p.detail} · weight ×${p.weight}${gain ? ` · fixing it fully adds ${gain} point${gain === 1 ? '' : 's'}` : ''}`;
   const inner = `<span class="eh-part-l">${EH_LABELS[k]}${EH_POPUP.has(k) && p.groups ? ' <span class="eh-part-go">›</span>' : ''}</span><span class="eh-bar"><i class="${ehColor(v)}" style="width:${Math.max(2, v)}%"></i></span><span class="eh-part-v">${v}%</span><span class="eh-gain${gain ? '' : ' zero'}">${gain ? `+${gain} pt${gain === 1 ? '' : 's'}` : '✓'}</span>`;
@@ -6554,7 +6555,7 @@ function ehCardHtml(r, compact) {
   const scored = EH_ORDER.filter(k => r.parts[k]).sort((a, b) => r.parts[b].lost - r.parts[a].lost);
   const top = scored.filter(k => r.parts[k].lost >= 2).slice(0, 3);
   const rest = scored.filter(k => !top.includes(k));
-  const pending = !r.parts.p221 && r.t221Today != null ? ['p221'] : [];
+  const pending = r.pdToday ? ['p221', 'prospecting'].filter(k => !r.parts[k]) : [];
   const st = ehStatus(r.score), col = ehColor(r.score);
   const open = !!eh.open[r.name];
   return `<div class="eh-card eh2">
@@ -6562,8 +6563,8 @@ function ehCardHtml(r, compact) {
       <div><div class="eh-name">${ehEsc(r.name)}</div><div class="eh-role">${EH_ROLE_LABEL[r.role]}</div></div>
       <div class="eh-score ${col}">${r.score == null ? '—' : r.score}<span>/100</span></div>
     </div>
-    <div class="eh-meter" role="img" aria-label="Score ${r.score == null ? 'not available' : r.score + ' of 100'}; green is 80 and up, amber 60 to 79" title="Green 80+ · amber 60–79 · red under 60"><i class="${col}" style="width:${Math.max(2, r.score || 0)}%"></i><b style="left:calc(60% - 1px)"></b><b style="left:calc(80% - 1px)"></b></div>
-    <div class="eh-status-row"><div>${st ? `<span class="eh-status ${st[0]}">${st[0] === 'good' ? '✓' : '●'} ${st[1]}</span>` : ''}${ehTrendHtml(r)}</div></div>
+    <div class="eh-meter" role="img" aria-label="Score ${r.score == null ? 'not available' : r.score + ' of 100'}; green is 80 and up, amber 60 to 79" title="Green 80+ · amber 60–79 · red under 60"><i class="${col}" style="width:${Math.min(100, Math.max(2, r.score || 0))}%"></i><b style="left:calc(60% - 1px)"></b><b style="left:calc(80% - 1px)"></b></div>
+    <div class="eh-status-row"><div>${st ? `<span class="eh-status ${st[0]}">${st[0] === 'good' ? '✓' : '●'} ${st[1]}</span>` : ''}${r.bonus && r.bonus.pts ? `<span class="eh-bonus" title="Prospecting bonus, last 7 days: ${r.bonus.fullDays} full bonus day${r.bonus.fullDays === 1 ? '' : 's'} (+3 each) and ${r.bonus.extra} extra activit${r.bonus.extra === 1 ? 'y' : 'ies'} (+1 per 3; new contacts count double). Max +10, already added to the score.">⭐ +${r.bonus.pts} bonus</span>` : ''}${ehTrendHtml(r)}</div></div>
     <div class="eh-parts">
       ${top.length ? `<div class="eh-sec">Biggest opportunities</div><div class="eh-top">${top.map(k => ehPartRow(r, k)).join('')}</div>` : ''}
       ${rest.length || pending.length ? `<div class="eh-sec">${top.length ? 'Everything else' : 'Score lines'}</div>${rest.map(k => ehPartRow(r, k)).join('')}${pending.map(k => ehPartRow(r, k)).join('')}` : ''}
@@ -8800,7 +8801,16 @@ const tab=document.querySelector('.tab-btn[data-tab="contacts"]');if(tab)tab.add
 .t221-btn { border: 1px solid var(--brand-teal); background: var(--brand-teal); color: var(--surface-card); border-radius: 9px; padding: 9px 14px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .t221-btn.ghost { background: transparent; color: var(--text-primary); border-color: var(--border); }
 .t221-btn:disabled { opacity: .6; cursor: default; }
-.t221-meters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.t221-meters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 12px; }
+.t221-ms { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
+.t221-m-new, .t221-m-fu { background: var(--surface-page); }
+.t221-banner.bonus { background: var(--brand-teal-light); color: var(--text-primary); }
+.t221-day i { display: block; font-style: normal; font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); }
+.t221-day.opt { border-style: dashed; }
+.t221-bonus { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; border-radius: 999px; padding: 2px 9px; background: var(--surface-page); color: var(--text-muted); margin-left: 6px; white-space: nowrap; }
+.t221-bonus.on { background: var(--status-warn-bg); color: var(--status-warn); }
+.t221-how { font-size: 12.5px; color: var(--text-secondary); margin: -4px 0 6px; }
+.eh-bonus { display: inline-flex; align-items: center; gap: 3px; font-size: 11.5px; font-weight: 800; border-radius: 999px; padding: 2px 8px; background: var(--status-warn-bg); color: var(--status-warn); margin-left: 6px; white-space: nowrap; }
 .t221-m { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; }
 .t221-m .l { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: var(--text-muted); font-weight: 700; }
 .t221-m .v { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; margin-top: 2px; }
@@ -8864,7 +8874,7 @@ const tab=document.querySelector('.tab-btn[data-tab="contacts"]');if(tab)tab.add
   .t221 { padding: 12px; }
   .t221-btns { margin-left: 0; width: 100%; }
   .t221-btn { flex: 1 1 0; padding: 9px 8px; font-size: 13px; }
-  .t221-meters { gap: 6px; }
+  .t221-meters { gap: 6px; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .t221-m { padding: 8px; }
   .t221-m .v { font-size: 20px; }
   .t221-form .row { grid-template-columns: 1fr; }
@@ -8882,7 +8892,108 @@ const T221_REST = CRM_SUPABASE_URL + '/rest/v1/crm_221_log';
 const T221_KINDS = { email: { label: 'Email', plural: 'Emails', icon: '✉️', goal: 2 }, call: { label: 'Call', plural: 'Calls', icon: '📞', goal: 2 }, visit: { label: 'Visit', plural: 'Visits', icon: '🚶', goal: 1 } };
 const T221_ORDER = ['email', 'call', 'visit'];
 const T221_START = '2026-12-01';   // first full workday of 2-2-1 on the dashboard (launched the afternoon of 11/30); earlier days never count
-let t221 = { rows: [], loaded: false, error: null, at: 0, rep: null, form: null, saving: false, sure: null, toast: '' };
+let t221 = { rows: [], acts: [], loaded: false, error: null, at: 0, rep: null, form: null, saving: false, sure: null, toast: '' };
+/* ===== Daily prospecting rule (rebuilt 12/2/2026, per Pranav) =====
+   Required every Tue, Wed and Thu (8 a day):
+     2-2-1  — 2 emails, 2 calls, 1 in-person visit. At least 2 must be brand-new contacts (logged in 2-2-1 Daily
+              Prospecting); up to 3 can be existing prospects (the call / email / visit buttons on a prospecting card).
+     +3     — 3 more follow-up touches on existing prospects (any touch on one of the rep's prospecting cards).
+   An existing prospect counts once a day. Existing touches fill open 2-2-1 slots of the same kind first (max 3), the
+   rest count as follow-ups. Partial credit: each of the 5 and each of the 3 counts. Cards created that day are new
+   contacts, not existing touches.
+   Bonus (rolling 7 days, max +10, added on top of the Estimator Health score — up to 110): +3 for each full day
+   (all 8) on a day that isn't required (Mon / Fri / weekend); +1 for every 3 extra activities above the 8 on any day,
+   where extra new contacts count double. */
+const PD_START = '2026-12-02';               // new rule starts; earlier days never count
+const PD_REQUIRED = new Set([2, 3, 4]);       // Tue, Wed, Thu
+const PD_SLOTS = { email: 2, call: 2, visit: 1 };
+const PD_EXIST_MAX = 3, PD_NEW_MIN = 2, PD_FU = 3;
+const PD_BONUS_FULL_DAY = 3, PD_BONUS_PER_EXTRA = 3, PD_BONUS_MAX = 10;
+function pdIsRequired(iso) { return PD_REQUIRED.has(new Date(iso + 'T12:00:00').getDay()); }
+function pdDayName(iso) { return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }); }
+function pdLocalDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+function pdActKind(detail) {
+  const s = String(detail || '').trim();
+  if (s.startsWith('📞')) return 'call';
+  if (s.startsWith('✉')) return 'email';
+  if (s.startsWith('🚶')) return 'visit';
+  return 'other';
+}
+const PD_TOUCH_ACTIONS = new Set(['note', 'stage_change', 'trello_comment']);
+const PD_PROSPECT_STAGES = new Set(['Prospecting List', 'Prospecting 1st Contact', 'Prospecting 2nd Contact', 'Prospecting 3rd Contact', 'Prospecting On Hold', 'Dead Prospecting List', 'Prospect Won']);
+// src = { t221rows, acts: crm_activity rows, dealById: Map }. Cached per (rep, day) for one src object.
+function pdExisting(rep, day, src) {
+  const seen = new Map();
+  for (const a of src.acts || []) {
+    if (!PD_TOUCH_ACTIONS.has(a.action)) continue;
+    if (pdLocalDay(a.created_at) !== day) continue;
+    const d = src.dealById.get(a.deal_id);
+    if (!d || !(d.reps || []).some(r => suSameRep(r, rep))) continue;
+    if (!(PD_PROSPECT_STAGES.has(d.stage) || /prospect|contact\b/i.test(a.detail || ''))) continue;
+    if (d.created_at && pdLocalDay(d.created_at) === day) continue;   // a new contact's card, not an existing prospect
+    const kind = pdActKind(a.detail), prev = seen.get(d.id);
+    if (!prev || (prev.kind === 'other' && kind !== 'other')) seen.set(d.id, { d, kind, at: a.created_at, detail: a.detail });
+  }
+  return [...seen.values()];
+}
+function pdDay(rep, day, src) {
+  src._c = src._c || new Map();
+  const key = rep.toLowerCase() + '|' + day;
+  if (src._c.has(key)) return src._c.get(key);
+  const nrows = (src.t221rows || []).filter(r => r.logged_on === day && suSameRep(r.rep, rep));
+  const nc = { email: 0, call: 0, visit: 0 };
+  nrows.forEach(r => { if (nc[r.kind] != null) nc[r.kind]++; });
+  const ex = pdExisting(rep, day, src);
+  const ec = { email: 0, call: 0, visit: 0, other: 0 };
+  ex.forEach(x => ec[x.kind]++);
+  const newUsed = {}, exUsed = {};
+  let cap = PD_EXIST_MAX;
+  for (const k of ['email', 'call', 'visit']) newUsed[k] = Math.min(nc[k], PD_SLOTS[k]);
+  for (const k of ['call', 'email', 'visit']) { exUsed[k] = Math.min(ec[k], PD_SLOTS[k] - newUsed[k], cap); cap -= exUsed[k]; }
+  const nUsed = newUsed.email + newUsed.call + newUsed.visit, eUsed = exUsed.email + exUsed.call + exUsed.visit;
+  const credit221 = nUsed + eUsed, exLeft = ex.length - eUsed, fu = Math.min(PD_FU, exLeft);
+  const extra = 2 * (nrows.length - nUsed) + Math.max(0, exLeft - PD_FU);
+  const slots = {}; for (const k of ['email', 'call', 'visit']) slots[k] = newUsed[k] + exUsed[k];
+  const out = { day, required: pdIsRequired(day), nrows, ex, nc, ec, newCount: nrows.length, exCount: ex.length, newUsed: nUsed, exUsed: eUsed,
+    slots, credit221, fu, total: credit221 + fu, extra, full: credit221 >= 5 && fu >= PD_FU };
+  src._c.set(key, out);
+  return out;
+}
+// Required days scored: Tue/Wed/Thu in the last 2 weeks (from PD_START); today joins once that part is complete.
+function pdScoreDays(rep, today, src, part) {
+  const days = [];
+  if (today >= PD_START && pdIsRequired(today)) { const x = pdDay(rep, today, src); if (part === 'p221' ? x.credit221 >= 5 : x.fu >= PD_FU) days.push(today); }
+  for (let i = 1; i <= 14; i++) { const d = suAddDays(today, -i); if (d >= PD_START && pdIsRequired(d)) days.push(d); }
+  return days.slice(0, 6);
+}
+function pdBonus(rep, today, src) {
+  let fullDays = 0, extra = 0; const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = suAddDays(today, -i);
+    if (d < PD_START) continue;
+    const x = pdDay(rep, d, src);
+    if (!x.required && x.full) { fullDays++; days.push(`${pdDayName(d)} ${suShort(d)} full bonus day`); }
+    if (x.extra) days.push(`${pdDayName(d)} ${suShort(d)}: ${x.extra} extra`);
+    extra += x.extra;
+  }
+  const pts = Math.min(PD_BONUS_MAX, fullDays * PD_BONUS_FULL_DAY + Math.floor(extra / PD_BONUS_PER_EXTRA));
+  return { pts, fullDays, extra, days };
+}
+function pdLeftText(x) {
+  const parts = [];
+  for (const k of ['email', 'call', 'visit']) { const n = PD_SLOTS[k] - x.slots[k]; if (n > 0) parts.push(`${n} ${n === 1 ? T221_KINDS[k].label.toLowerCase() : T221_KINDS[k].plural.toLowerCase()}`); }
+  const out = [];
+  if (parts.length) out.push(`2-2-1: ${parts.join(', ')}`);
+  const newNeed = Math.max(0, PD_NEW_MIN - x.newUsed);
+  if (newNeed) out.push(newNeed === 1 ? '1 of those must be a new contact' : `${newNeed} of those must be new contacts`);
+  if (x.fu < PD_FU) out.push(`${PD_FU - x.fu} follow-up${PD_FU - x.fu === 1 ? '' : 's'} on existing prospects`);
+  return out;
+}
+function pdSrc() {
+  const deals = (typeof crmDeals !== 'undefined' && crmDeals.length) ? crmDeals : (typeof standup !== 'undefined' ? standup.deals : []);
+  return { t221rows: t221.rows, acts: t221.acts || [], dealById: new Map((deals || []).map(d => [d.id, d])) };
+}
+
 
 function t221Esc(s) { return crmEsc(s); }
 function t221Dow(iso) { return new Date(iso + 'T12:00:00').getDay(); }
@@ -8924,9 +9035,13 @@ async function t221Load(force) {
   if (!force && t221.loaded && Date.now() - t221.at < 20000) return;
   try {
     const since = suAddDays(suTodayISO(), -21);
-    const res = await fetch(`${T221_REST}?logged_on=gte.${since}&select=*&order=created_at.desc&limit=3000`, { headers: CRM_HEADERS });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    t221.rows = await res.json();
+    const sinceTs = encodeURIComponent(new Date(since + 'T00:00:00').toISOString());
+    const [rows, acts] = await Promise.all([
+      fetch(`${T221_REST}?logged_on=gte.${since}&select=*&order=created_at.desc&limit=3000`, { headers: CRM_HEADERS }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+      // existing-prospect touches (12/2/2026 rule): notes / stage moves / Trello comments
+      fetch(`${CRM_ACTIVITY_REST}?created_at=gte.${sinceTs}&action=in.(note,stage_change,trello_comment)&select=deal_id,action,detail,actor,created_at&order=created_at.asc&limit=10000`, { headers: CRM_HEADERS }).then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }),
+    ]);
+    t221.rows = rows; t221.acts = acts;
     t221.loaded = true; t221.error = null; t221.at = Date.now();
   } catch (e) {
     t221.error = e.message;
@@ -8941,53 +9056,75 @@ function t221Render() {
   const top = document.getElementById('t221Top'), body = document.getElementById('t221Body');
   if (!t221.loaded) { top.innerHTML = `<div class="t221-empty">${t221.error ? 'Couldn’t load 2-2-1 activity (' + t221Esc(t221.error) + ').' : 'Loading 2-2-1 activity…'}</div>`; body.innerHTML = ''; return; }
   const today = suTodayISO(), rep = t221DefaultRep(); t221.rep = rep;
-  const mine = t221DayRows(t221.rows, rep, today), c = t221Counts(mine), credit = t221Credit(c);
+  const src = pdSrc();
+  const x = pdDay(rep, today, src);
   const isMe = currentUser && suSameRep(currentUser.name, rep);
+  const first = t221Esc(rep.split(' ')[0]);
   const who = t221IsAdmin() || !t221IsEstimator()
     ? `<label for="t221Rep">${t221IsAdmin() ? 'Estimator' : 'Viewing'}</label><select id="t221Rep" onchange="t221PickRep(this.value)">${t221Reps().map(n => `<option${suSameRep(n, rep) ? ' selected' : ''}>${t221Esc(n)}</option>`).join('')}</select>`
     : `Logging as <b>${t221Esc(rep)}</b>`;
   const btns = t221CanLog() && (isMe || t221IsAdmin())
-    ? `<div class="t221-btns">${T221_ORDER.map(k => `<button type="button" class="t221-btn" onclick="t221Open('${k}')">${T221_KINDS[k].icon} Log ${T221_KINDS[k].label.toLowerCase()}</button>`).join('')}</div>` : '';
-  const meters = T221_ORDER.map(k => { const g = T221_KINDS[k].goal, n = c[k]; return `<div class="t221-m${n >= g ? ' done' : ''}"><div class="l">${T221_KINDS[k].icon} ${T221_KINDS[k].plural}</div><div class="v">${n}<span>/ ${g}${n >= g ? ' ✓' : ''}</span></div></div>`; }).join('');
-  const left = T221_ORDER.filter(k => c[k] < T221_KINDS[k].goal).map(k => `${T221_KINDS[k].goal - c[k]} ${(T221_KINDS[k].goal - c[k]) === 1 ? T221_KINDS[k].label.toLowerCase() : T221_KINDS[k].plural.toLowerCase()}`);
-  const banner = !t221IsWorkday(today) ? '' : credit >= 5
-    ? `<div class="t221-banner good">2-2-1 done for today ✓${c.email + c.call + c.visit > 5 ? ` — ${c.email + c.call + c.visit} activities logged` : ''}</div>`
-    : `<div class="t221-banner todo">${isMe ? 'Still to do today' : 'Still to do today for ' + t221Esc(rep.split(' ')[0])}: ${left.join(', ')}.</div>`;
+    ? `<div class="t221-btns">${T221_ORDER.map(k => `<button type="button" class="t221-btn" onclick="t221Open('${k}')">${T221_KINDS[k].icon} New ${T221_KINDS[k].label.toLowerCase()}</button>`).join('')}</div>` : '';
+  const bonus = pdBonus(rep, today, src);
+  const meter = (cls, l, v, goal, sub) => `<div class="t221-m${v >= goal ? ' done' : ''}${cls}"><div class="l">${l}</div><div class="v">${v}<span>/ ${goal}${v >= goal ? ' ✓' : ''}</span></div>${sub ? `<div class="t221-ms">${sub}</div>` : ''}</div>`;
+  const meters = T221_ORDER.map(k => meter('', `${T221_KINDS[k].icon} ${T221_KINDS[k].plural}`, x.slots[k], PD_SLOTS[k], `${Math.min(x.nc[k], PD_SLOTS[k])} new · ${x.slots[k] - Math.min(x.nc[k], PD_SLOTS[k])} existing`)).join('')
+    + meter(' t221-m-new', '✨ New contacts', x.newUsed, PD_NEW_MIN, `at least ${PD_NEW_MIN} of the 5${x.newCount > x.newUsed ? ` · +${x.newCount - x.newUsed} extra` : ''}`)
+    + meter(' t221-m-fu', '🔁 Follow-ups', x.fu, PD_FU, `existing prospects, on top of 2-2-1${x.exCount - x.exUsed > PD_FU ? ` · +${x.exCount - x.exUsed - PD_FU} extra` : ''}`);
+  const left = pdLeftText(x);
+  const dayName = pdDayName(today);
+  let banner;
+  if (today < PD_START) banner = '';
+  else if (x.required) banner = x.full
+    ? `<div class="t221-banner good">${dayName} is done ✓ — 2-2-1 and 3 follow-ups${x.extra ? ` · ${x.extra} extra toward bonus` : ''}</div>`
+    : `<div class="t221-banner todo">${dayName} is a required day. ${isMe ? 'Still to do' : 'Still to do for ' + first}: ${left.join(' · ')}.</div>`;
+  else banner = x.full
+    ? `<div class="t221-banner good">Bonus day done ✓ — +${PD_BONUS_FULL_DAY} bonus points${x.extra ? ` · ${x.extra} extra on top` : ''}</div>`
+    : `<div class="t221-banner bonus">${dayName} isn’t a required day (Tue, Wed, Thu are). A full day today — 2-2-1 plus 3 follow-ups — earns +${PD_BONUS_FULL_DAY} bonus points.</div>`;
   const week = t221WeekDays(today).map(d => {
-    const n = t221Credit(t221Counts(t221DayRows(t221.rows, rep, d)));
-    const lbl = new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }) + ' ' + suShort(d);
-    const cls = d > today || d < T221_START ? 'na' : n >= 5 ? 'full' : d < today ? 'short' : '';
-    return `<div class="t221-day ${cls}${d === today ? ' today' : ''}" title="${n} of 5">${lbl}<b>${d > today || d < T221_START ? '—' : n + '/5'}</b></div>`;
+    const y = pdDay(rep, d, src), req = pdIsRequired(d);
+    const lbl = `${pdDayName(d)} ${suShort(d)}`;
+    const na = d > today || d < PD_START;
+    const cls = na ? 'na' : y.full ? 'full' : req && d < today ? 'short' : '';
+    return `<div class="t221-day ${cls}${d === today ? ' today' : ''}${req ? '' : ' opt'}" title="${req ? 'Required' : 'Bonus day'} · 2-2-1 ${y.credit221}/5 · follow-ups ${y.fu}/3${y.extra ? ` · ${y.extra} extra` : ''}">${lbl}<b>${na ? '—' : y.total + '/8'}</b><i>${req ? 'required' : 'bonus'}</i></div>`;
   }).join('');
-  top.innerHTML = `<div class="t221-top"><div class="t221-who">${who}</div>${btns}</div>
-    <div class="t221-meters">${meters}</div>${banner}<div class="t221-week" aria-label="This week">${week}</div>`;
+  const bonusChip = `<span class="t221-bonus${bonus.pts ? ' on' : ''}" title="Last 7 days: ${bonus.fullDays} full bonus day${bonus.fullDays === 1 ? '' : 's'} (+${PD_BONUS_FULL_DAY} each) and ${bonus.extra} extra activit${bonus.extra === 1 ? 'y' : 'ies'} (+1 per ${PD_BONUS_PER_EXTRA}; new contacts count double). Max +${PD_BONUS_MAX}, added on top of the health score.">⭐ ${bonus.pts ? '+' + bonus.pts + ' bonus' : 'No bonus yet'}</span>`;
+  top.innerHTML = `<div class="t221-top"><div class="t221-who">${who}${bonusChip}</div>${btns}</div>
+    <div class="t221-meters">${meters}</div>${banner}<div class="t221-week" aria-label="This week">${week}</div>
+    <div class="t221-how">New contacts: log them with the buttons above. Existing prospects: use the call / email / visit buttons on their card (Follow-Ups or the Prospecting board) — up to 3 fill 2-2-1, the rest count as follow-ups.</div>`;
 
   const canDel = (r) => currentUser && (t221IsAdmin() || r.created_by === currentUser.id);
   const deal = (id) => id ? crmDeals.find(d => d.id === id) : null;
   const item = (r) => {
     const d = deal(r.deal_id), k = T221_KINDS[r.kind] || { icon: '•', label: r.kind };
     const time = new Date(r.created_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-    const sub = [r.logged_on !== today ? suShort(r.logged_on) : time, d ? `card: <a href="#" onclick="openCrmDealModal('${d.id}');return false;">${t221Esc(d.name)}</a>` : '', r.notes ? t221Esc(r.notes) : '', r.created_by_name && !suSameRep(r.created_by_name, r.rep) ? 'logged by ' + t221Esc(r.created_by_name) : ''].filter(Boolean).join(' · ');
+    const sub = [r.logged_on !== today ? suShort(r.logged_on) : time, 'new contact', d ? `card: <a href="#" onclick="openCrmDealModal('${d.id}');return false;">${t221Esc(d.name)}</a>` : '', r.notes ? t221Esc(r.notes) : '', r.created_by_name && !suSameRep(r.created_by_name, r.rep) ? 'logged by ' + t221Esc(r.created_by_name) : ''].filter(Boolean).join(' · ');
     const sure = t221.sure === r.id;
     return `<li><span class="t221-ic" aria-hidden="true">${k.icon}</span><div class="t221-main"><b>${t221Esc(k.label)}</b> — ${t221Esc(r.contact)}${r.company ? ', ' + t221Esc(r.company) : ''}<div class="t221-sub">${sub}</div></div>
       ${canDel(r) ? `<button type="button" class="t221-del${sure ? ' sure' : ''}" onclick="t221Delete('${r.id}')">${sure ? 'Tap again to remove' : 'Remove'}</button>` : ''}</li>`;
   };
+  const exItem = (e) => {
+    const k = T221_KINDS[e.kind] || { icon: '🔁', label: 'Touch' };
+    const time = new Date(e.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return `<li><span class="t221-ic" aria-hidden="true">${k.icon}</span><div class="t221-main"><b>${t221Esc(e.kind === 'other' ? 'Follow-up' : k.label)}</b> — <a href="#" onclick="openCrmDealModal('${e.d.id}');return false;">${t221Esc(e.d.name)}</a><div class="t221-sub">${time} · existing prospect · ${t221Esc(String(e.detail || '').replace(/^\S+\s*/, '').slice(0, 120))}</div></div></li>`;
+  };
   const recent = t221.rows.filter(r => suSameRep(r.rep, rep) && r.logged_on >= suAddDays(today, -7)).sort((a, b) => b.logged_on.localeCompare(a.logged_on) || b.created_at.localeCompare(a.created_at));
   const todays = recent.filter(r => r.logged_on === today), earlier = recent.filter(r => r.logged_on !== today);
+  const exToday = x.ex.slice().sort((a, b) => b.at.localeCompare(a.at));
   const team = t221Reps().map(n => {
-    const tc = t221Counts(t221DayRows(t221.rows, n, today));
-    const days = t221ScoreDays(t221.rows, n, today);
-    const pct = days.length ? Math.round(100 * days.reduce((s, d) => s + t221Credit(t221Counts(t221DayRows(t221.rows, n, d))), 0) / (5 * days.length)) : null;
-    const wk = t221WeekDays(today).filter(d => d >= T221_START && (d < today || (d === today && t221Credit(t221Counts(t221DayRows(t221.rows, n, d))) >= 5)));
-    const full = wk.filter(d => t221Credit(t221Counts(t221DayRows(t221.rows, n, d))) >= 5).length;
-    const cell = (k) => `<span class="${tc[k] >= T221_KINDS[k].goal ? 'ok' : t221IsWorkday(today) ? 'no' : ''}">${tc[k]}/${T221_KINDS[k].goal}</span>`;
-    return `<tr><td><b>${t221Esc(n)}</b></td><td>✉️ ${cell('email')} &nbsp;📞 ${cell('call')} &nbsp;🚶 ${cell('visit')}</td><td>${wk.length ? `${full} of ${wk.length} day${wk.length === 1 ? '' : 's'}` : '—'}</td><td>${pct == null ? '<span style="color:var(--text-muted)">starts after the first full day</span>' : `<span class="eh-num ${ehColor(pct)}">${pct}%</span>`}</td></tr>`;
+    const t = pdDay(n, today, src);
+    const wk = t221WeekDays(today).filter(d => d >= PD_START && pdIsRequired(d) && (d < today || (d === today && pdDay(n, d, src).full)));
+    const full = wk.filter(d => pdDay(n, d, src).full).length;
+    const pct = (part) => { const days = pdScoreDays(n, today, src, part); if (!days.length) return null; return Math.round(100 * days.reduce((s, d) => { const y = pdDay(n, d, src); return s + (part === 'p221' ? y.credit221 / 5 : y.fu / PD_FU); }, 0) / days.length); };
+    const p1 = pct('p221'), p2 = pct('fu'), b = pdBonus(n, today, src);
+    const cell = (v, g) => `<span class="${v >= g ? 'ok' : x.required ? 'no' : ''}">${v}/${g}</span>`;
+    const sc = (v) => v == null ? '<span style="color:var(--text-muted)">from the first required day</span>' : `<span class="eh-num ${ehColor(v)}">${v}%</span>`;
+    return `<tr><td><b>${t221Esc(n)}</b></td><td>2-2-1 ${cell(t.credit221, 5)} · new ${cell(t.newUsed, PD_NEW_MIN)} · follow-ups ${cell(t.fu, PD_FU)}</td><td>${wk.length ? `${full} of ${wk.length}` : '—'}</td><td>${sc(p1)}</td><td>${sc(p2)}</td><td>${b.pts ? `<span class="t221-bonus on">⭐ +${b.pts}</span>` : '—'}</td></tr>`;
   }).join('');
-  body.innerHTML = `<div class="t221-h">${isMe ? 'Your' : t221Esc(rep.split(' ')[0]) + '’s'} activity today (${todays.length})</div>
-    ${todays.length ? `<ul class="t221-list">${todays.map(item).join('')}</ul>` : `<div class="t221-empty">Nothing logged yet today.</div>`}
-    ${earlier.length ? `<div class="t221-h">Earlier this week</div><ul class="t221-list">${earlier.slice(0, 25).map(item).join('')}</ul>` : ''}
+  body.innerHTML = `<div class="t221-h">${isMe ? 'Your' : first + '’s'} activity today (${todays.length + exToday.length})</div>
+    ${todays.length || exToday.length ? `<ul class="t221-list">${todays.map(item).join('')}${exToday.map(exItem).join('')}</ul>` : `<div class="t221-empty">Nothing logged yet today.</div>`}
+    ${earlier.length ? `<div class="t221-h">New contacts earlier this week</div><ul class="t221-list">${earlier.slice(0, 25).map(item).join('')}</ul>` : ''}
     <div class="t221-h">Team today</div>
-    <div class="t221-team-wrap"><table class="t221-team"><thead><tr><th>Estimator</th><th>Today</th><th>2-2-1 days this week</th><th>2-2-1 score (last 5 workdays)</th></tr></thead><tbody>${team}</tbody></table></div>`;
+    <div class="t221-team-wrap"><table class="t221-team"><thead><tr><th>Estimator</th><th>Today</th><th>Required days done this week</th><th>2-2-1 score</th><th>Follow-up score</th><th>Bonus (7 days)</th></tr></thead><tbody>${team}</tbody></table></div>`;
 }
 function t221PickRep(v) { t221.rep = v; try { localStorage.setItem('koala_t221_rep', v); } catch (e) {} t221.form = null; t221.sure = null; document.getElementById('t221Form').innerHTML = ''; t221Render(); }
 
@@ -9004,7 +9141,7 @@ function t221Open(kind) {
     <div class="row">
       <div><label for="t221Day">Date</label><input id="t221Day" type="date" value="${today}" min="${minDay}" max="${today}"></div>
       <div><label class="t221-chk"><input type="checkbox" id="t221Add" onchange="document.getElementById('t221AddMore').hidden=!this.checked"> Add to Prospecting pipeline</label>
-        <div class="hint">2-2-1 is for new prospects. This creates a card for them at Prospecting 1st Contact, assigned to ${t221Esc(rep.split(' ')[0])}. Follow-ups on that card count as prospecting touches.</div>
+        <div class="hint">Log brand-new contacts here. This creates a card for them at Prospecting 1st Contact, assigned to ${t221Esc(rep.split(' ')[0])}. Existing prospects: use the call / email / visit buttons on their card instead.</div>
         <div id="t221AddMore" hidden>
           <div class="crm-temp-pick" role="group" aria-label="How receptive?" id="t221Temp" style="margin:8px 0 0;"><span class="lbl">How receptive?</span>${CRM_TEMP_ORDER.map(t => `<button type="button" data-t="${t}" aria-pressed="${t === 'warm'}" onclick="t221TempPick('${t}')">${CRM_TEMPS[t].icon ? CRM_TEMPS[t].icon + ' ' : ''}${CRM_TEMPS[t].label}</button>`).join('')}</div>
           <div class="row"><div><label for="t221Phone">Phone</label><input id="t221Phone" inputmode="tel" autocomplete="off"></div><div><label for="t221Email">Email</label><input id="t221Email" type="email" autocomplete="off"></div></div>
@@ -9043,8 +9180,16 @@ async function t221Save() {
   const cardName = company || contact;
   if (addCard) {
     if (!document.getElementById('t221Phone').value.trim() && !document.getElementById('t221Email').value.trim()) { err.textContent = 'Add a phone or email so the card has a way to follow up.'; document.getElementById('t221Phone').focus(); return; }
-    const k = ehNormName(cardName), dup = k ? crmDeals.find(d => ehNormName(d.name) === k) : null;
-    if (dup) { err.textContent = `${dup.name} is already in the pipeline (${dup.stage}). Log follow-ups on that card — they count as prospecting touches. Uncheck “Add to Prospecting pipeline” to save this 2-2-1.`; return; }
+  }
+  // 12/2/2026: an existing prospect isn't a new contact — log it on their card instead (counts toward 2-2-1, up to 3, or as a follow-up).
+  if (!t221.form.forceNew) {
+    const keys = [company, contact].map(ehNormName).filter(k => k.length >= 4);
+    const dup = keys.length ? crmDeals.find(d => !CRM_TERMINAL_STAGES.has(d.stage) && keys.includes(d._nk || (d._nk = ehNormName(d.name)))) : null;
+    if (dup) {
+      const pros = CRM_PROSPECT_ACTIVE.includes(dup.stage) || dup.stage === 'Prospecting On Hold';
+      err.innerHTML = `${t221Esc(dup.name)} is already ${pros ? 'a prospect' : 'in the pipeline'} (${t221Esc(dup.stage)}) — that’s an existing contact, not a new one. ${pros ? `<button type="button" class="t221-btn" style="padding:4px 10px;font-size:12.5px" onclick="t221LogOnCard('${dup.id}')">Log it on that card</button> ` : ''}<button type="button" class="t221-btn ghost" style="padding:4px 10px;font-size:12.5px" onclick="t221.form.forceNew=true;t221Save()">It’s a different contact</button>`;
+      return;
+    }
   }
   const rep = t221DefaultRep(), kind = t221.form.kind;
   t221.saving = true; btn.disabled = true; btn.textContent = 'Saving…';
@@ -9080,6 +9225,22 @@ async function t221Save() {
     t221.saving = false;
     const b = document.getElementById('t221Save'); if (b) { b.disabled = false; b.textContent = 'Save ' + T221_KINDS[t221.form ? t221.form.kind : kind].label.toLowerCase(); }
   }
+}
+// Existing prospect from the 2-2-1 form -> the same one-tap touch as the card's buttons (today only).
+async function t221LogOnCard(dealId) {
+  const d = crmDeals.find(x => x.id === dealId);
+  if (!d || !t221.form) return;
+  const kind = t221.form.kind, notes = (document.getElementById('t221Notes') || {}).value || '';
+  const note = [notes.trim(), '(2-2-1)'].filter(Boolean).join(' ');
+  if (crmCadenceNext(d.stage)) await crmQuickTouch(d.id, kind, null, note);
+  else {
+    const q = CRM_QUICK[kind];
+    try { await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: CRM_HEADERS, body: JSON.stringify({ deal_id: d.id, actor: (currentUser && currentUser.name) || null, action: 'note', detail: `${q.icon} ${q.label} — ${note}` }) }); }
+    catch (e) { console.warn('2-2-1 card note failed', e); }
+    if (typeof ehMarkDirty === 'function') ehMarkDirty();
+  }
+  t221Close();
+  await t221Refresh(true);
 }
 async function t221Delete(id) {
   if (t221.sure !== id) { t221.sure = id; t221Render(); clearTimeout(t221.sureTimer); t221.sureTimer = setTimeout(() => { if (t221.sure === id) { t221.sure = null; t221Render(); } }, 4000); return; }

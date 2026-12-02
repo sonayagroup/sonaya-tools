@@ -667,6 +667,8 @@ body.gc-locked header,body.gc-locked nav.tabs,body.gc-locked .wrap{display:none!
 .io-l{display:grid;grid-template-columns:34px 1fr auto auto;gap:10px;align-items:center;padding:5px 12px;font-size:14px;border-top:1px solid #f0f4f2}.io-l.flag{background:#fff8e6}.io-l.oos .io-n{color:#8a8f8e;text-decoration:line-through}
 .io-q{font-weight:700;color:var(--blue-dk);text-align:right}.io-n em{display:block;font-style:normal;font-size:11.5px;color:#a3530a;text-decoration:none}.io-l.oos .io-n em{color:#9b1c1c}
 .io-id{font-size:12px;color:var(--muted)}.io-id a{color:var(--blue);text-decoration:none}
+.io2-x .io-x{display:block;margin-left:auto;white-space:nowrap}.io-x.io-skip:hover{color:#8a5a00}.io2-v.io2-skip .io2-vh{background:#f2f5f4!important}.io2-v.io2-skip .io2-vh b{color:#3d5a53}
+.inv-skipbox{background:#f5f7f6;border-color:#dfe6e3}.inv-skipbox b{color:#3d5a53}
 .io-x{border:none;background:none;font:inherit;font-size:11.5px;color:#a7b4b1;cursor:pointer;padding:2px 4px}.io-x:hover{color:var(--red-dk)}.io-x.on{color:var(--blue);font-weight:700}
 .io-oosv .io-vh{background:#fbeeee}.io-mgr{margin-top:10px;font-size:13px}.io-mgr summary{cursor:pointer;color:var(--muted);font-weight:600}.io-mgr summary span{font-weight:400}
 .io-act{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:12px}.io-act .gm-link{margin-right:auto}
@@ -7161,10 +7163,15 @@ function invMonthLbl(m){return gmD(m).toLocaleDateString("en-US",{month:"long",y
 function invPrevMonth(m){const d=gmD(m);d.setMonth(d.getMonth()-1);return gmIso(d);}
 function invQ(v){return v===""||v==null?null:Math.max(0,Math.round(+v*10)/10);}
 // Out of stock (marked on Supply Orders; stored in its own column so the manager's autosave never overwrites it)
+// row.oos[ok] = {d,by} out of stock, or {d,by,skip:true} = office decided not to order it ("Not needed"). Either way it isn't ordered.
 function invOOS(row,ok){return (row&&row.oos&&row.oos[ok])||null;}
-function invOOSLines(row){return invNeeded(row).filter(l=>invOOS(row,l.ok));}
-function invOOSList(row,title){const L=invOOSLines(row);if(!L.length)return "";
-  return '<div class="inv-oosbox"><b>'+esc(title)+'</b><ul>'+L.map(l=>{const o=invOOS(row,l.ok);return '<li>'+esc(l.label)+' <span>— '+esc(INV_VEND[l.v]||"")+(o.d?', marked '+esc(gmShort(o.d)):'')+(o.by?' by '+esc(o.by):'')+'</span></li>';}).join("")+'</ul></div>';}
+function invIsOOS(row,ok){const o=invOOS(row,ok);return !!o&&!o.skip;}
+function invIsSkip(row,ok){const o=invOOS(row,ok);return !!o&&!!o.skip;}
+function invOOSLines(row){return invNeeded(row).filter(l=>invIsOOS(row,l.ok));}
+function invSkipLines(row){return invNeeded(row).filter(l=>invIsSkip(row,l.ok));}
+function invOOSList(row,title){const L=invOOSLines(row),K=invSkipLines(row).filter(l=>l.v!=="mgr");if(!L.length&&!K.length)return "";
+  return (K.length?'<div class="inv-oosbox inv-skipbox"><b>Not ordered — the office decided you don’t need these this month</b><ul>'+K.map(l=>{const o=invOOS(row,l.ok);return '<li>'+esc(l.label)+' <span>— asked for '+esc(l.qty)+(o.by?', '+esc(o.by):'')+'</span></li>';}).join("")+'</ul></div>':'')
+    +(!L.length?'':'<div class="inv-oosbox"><b>'+esc(title)+'</b><ul>'+L.map(l=>{const o=invOOS(row,l.ok);return '<li>'+esc(l.label)+' <span>— '+esc(INV_VEND[l.v]||"")+(o.d?', marked '+esc(gmShort(o.d)):'')+(o.by?' by '+esc(o.by):'')+'</span></li>';}).join("")+'</ul></div>');}
 function invNeeded(row){const out=[];const it=(row&&row.items)||{};const ex=(row&&row.extras)||{};
   Object.keys(it).forEach(k=>{const d=INV_ITEM[k];const n=it[k]&&it[k].need;if(!d||!(n>0))return;
     let label=d.n;if(d.model)label+=" — "+(ex[d.model+"_model"]||"model ?");if(d.free&&it[k].txt)label+=" — "+it[k].txt;if(d.size)label+=" — size "+(ex.glove_size||"?");
@@ -7208,7 +7215,7 @@ function invPastPanel(){const P=INV.past||[];if(!P.length)return "";
     if(si)h+='<div class="inv-pd-si"><b>Salon Innovations + backbar order</b><pre class="inv-sp-t">'+esc(si)+'</pre><button type="button" class="inv-sicopy" data-sicopy-past="'+i+'">📋 Copy Salon Innovations order</button></div>';
     else h+='<div class="gm-why">No Salon Innovations or backbar items that month.</div>';
     const other=L.filter(l=>l.v!=="mgr");
-    if(other.length){h+='<div class="inv-pd-l"><b>Ordered by the office</b><ul>';["sams","staples","amazon","other"].forEach(v=>other.filter(l=>l.v===v).forEach(l=>{const o=invOOS(r,l.ok);h+='<li><span>'+esc(l.qty)+'</span> '+esc(l.label)+' <i>'+esc(INV_VEND[v]||"")+(o?' · out of stock':'')+'</i></li>';}));h+='</ul></div>';}
+    if(other.length){h+='<div class="inv-pd-l"><b>Ordered by the office</b><ul>';["sams","staples","amazon","other"].forEach(v=>other.filter(l=>l.v===v).forEach(l=>{const o=invOOS(r,l.ok);h+='<li><span>'+esc(l.qty)+'</span> '+esc(l.label)+' <i>'+esc(INV_VEND[v]||"")+(o?(o.skip?' · not ordered (not needed)':' · out of stock'):'')+'</i></li>';}));h+='</ul></div>';}
     h+='</div></details>';});
   return h+'</div>';}
 // Salon Innovations order, readable and copyable from the Manager tab (no need to reopen the form)
@@ -7272,7 +7279,7 @@ function invRender(){const o=$("#invFull");if(!o)return;
         +ordLine
         +'<div class="inv-body">'+(d.hint?'<div class="inv-hint">'+esc(d.hint)+'</div>':'')+extra
         +invHowLine(d.k)+'<div class="inv-pair">'+stepper(d.k,"oh",v.oh,"On hand"+(INV_HOW[d.k]?" · "+invHowShort(INV_HOW[d.k][0]):""))+stepper(d.k,"need",v.need,"Need"+(INV_HOW[d.k]?" · "+INV_HOW[d.k][1]:""))+'</div>'+(rec?'<div class="inv-warn">Ordered '+esc(invFull(rc.last))+' — only order more if you’re running low.</div>':'')
-        +(INV.prev&&invOOS(INV.prev,d.k)&&!mg?'<div class="inv-oosprev">⛔ Out of stock last month — still need it? Enter it in Need.</div>':'')
+        +(INV.prev&&invIsOOS(INV.prev,d.k)&&!mg?'<div class="inv-oosprev">⛔ Out of stock last month — still need it? Enter it in Need.</div>':'')
         +(due?'<div class="inv-due">Due for a reorder — this usually runs out by now. Double-check how many you have and enter what you need.</div>':'')
         +(p&&(p.oh!=null||p.need>0)?'<div class="inv-last">Last month: '+(p.oh!=null?p.oh+' on hand':'')+(p.need>0?(p.oh!=null?', ':'')+'needed '+p.need:'')+'</div>':'')+'</div></div>';});
     (ex.other||[]).forEach((o2,i)=>{if(o2.sec!==s.k)return;
@@ -7397,7 +7404,7 @@ function invOrders(host){if(!INV.omonth)INV.omonth=gmToday()<=gmAdd(gmMonthStart
   else h+=(st==="ordered"?'<span class="gm-chip gm-g">✓ Ordered '+esc(invFull(gmIso(new Date(r.ordered_at))))+(r.ordered_by?' · '+esc(r.ordered_by):'')+'</span>':st==="ready"?'<span class="gm-chip gm-a">Ready to order</span>':'<span class="gm-chip gm-n">Draft — not submitted</span>')
     +(r.submitted_at?' Submitted '+esc(gmShort(gmIso(new Date(r.submitted_at))))+'':'')+(r.completed_by?' by '+esc(r.completed_by):'');
   h+='</div></div><div class="io2-nav"><button class="gm-cancel" data-onav="'+prev+'" title="Previous salon (←)">‹</button><button class="gm-cancel" data-onav="'+next+'" title="Next salon (→)">›</button></div></div>';
-  if(r){const all=invNeeded(r);const live=all.filter(l=>!invOOS(r,l.ok)),oos=all.filter(l=>invOOS(r,l.ok));
+  if(r){const all=invNeeded(r);const live=all.filter(l=>!invOOS(r,l.ok)),oos=all.filter(l=>invIsOOS(r,l.ok)),skip=all.filter(l=>invIsSkip(r,l.ok));
     const shop=live.filter(l=>l.v!=="mgr"),mgr=live.filter(l=>l.v==="mgr");
     const hh=invHistMap(((INV.all.raw||{})[sel]||[]).filter(x=>x.ref!==r.id));const cart=invCart(r.id);
     const oh=l=>{const w=INV_HOW[l.k];if(l.oh==null||l.oh==="")return '<span class="io2-oh na">—</span>';const n=+l.oh;
@@ -7409,7 +7416,7 @@ function invOrders(host){if(!INV.omonth)INV.omonth=gmToday()<=gmAdd(gmMonthStart
         +'<td class="io2-it">'+esc(l.label)+(l.req?'<span class="io2-req">Manager request</span>':'')+(l.add?'<span class="io2-add">Added by you</span>'+(!ro&&!r.ordered_at?'<button class="io2-unadd" data-unadd="'+r.id+'|'+l.ok+'">undo</button>':''):'')+(w&&w[2]?'<span class="io2-pk">'+esc(w[2])+'</span>':'')+(rc&&rc.recent?'<span class="io2-warn">⚠ already ordered '+esc(invFull(rc.last))+'</span>':'')+'</td>'
         +'<td>'+oh(l)+'</td>'
         +'<td class="io2-id">'+(l.v==="sams"&&l.id?'<a href="'+esc(l.url||(INV_SAMS+l.id))+'" target="_blank" rel="noopener">'+esc(l.id)+' ↗</a>':l.num?'#'+esc(l.num):(l.req?'<span class="io2-nolink">no link</span>':''))+'</td>'
-        +'<td class="io2-x">'+(ro?'':'<button class="io-x" data-oos="'+r.id+'|'+l.ok+'" title="Couldn’t get it — move to Out of stock">Out of stock</button>')+'</td></tr>';};
+        +'<td class="io2-x">'+(ro?'':'<button class="io-x" data-oos="'+r.id+'|'+l.ok+'" title="Couldn’t get it — move to Out of stock">Out of stock</button><button class="io-x io-skip" data-skip="'+r.id+'|'+l.ok+'" title="Don’t order it this month — they have enough">Not needed</button>')+'</td></tr>';};
     const thead='<thead><tr><th></th><th>Order</th><th>Item</th><th>On hand</th><th>Item #</th><th></th></tr></thead>';
     if(r.extras&&r.extras.notes)h+='<div class="io-note"><b>Note from manager:</b> '+esc(r.extras.notes)+'</div>';
     if(st==="draft")h+='<div class="io2-dnote">This inventory isn’t submitted yet — counts may still change.</div>';
@@ -7419,9 +7426,11 @@ function invOrders(host){if(!INV.omonth)INV.omonth=gmToday()<=gmAdd(gmMonthStart
       h+='<section class="io2-v'+(d===L.length?' done':'')+'"><div class="io2-vh"><b>'+esc(INV_VEND[v])+'</b><span>'+(d===L.length?'✓ all '+L.length+' in cart':d+' / '+L.length+' in cart')+'</span><button class="gm-link" data-copy="'+sel+'|'+v+'">Copy list</button></div>'
         +'<table class="io2-t">'+thead+'<tbody>'+invOSecs(L).map(g=>'<tr class="io2-sec"><td colspan="6">'+esc(g.t)+'</td></tr>'+g.lines.map(l=>row(l,false)).join("")).join("")+'</tbody></table></section>';});
     if(st==="ready")h+='<button type="button" class="io2-addbtn" data-additem="'+r.id+'">+ Add an item they didn’t ask for</button>';
-    if(!shop.length)h+='<div class="io-empty card">Nothing to order from the stores'+(oos.length?' — everything left is marked out of stock':'')+'.</div>';
+    if(!shop.length)h+='<div class="io-empty card">Nothing to order from the stores'+(oos.length||skip.length?' — everything left is marked out of stock or not needed':'')+'.</div>';
     if(oos.length)h+='<section class="io2-v io2-oos"><div class="io2-vh"><b>Out of stock</b><span>try again next month</span></div><table class="io2-t"><tbody>'+oos.map(l=>{const o=invOOS(r,l.ok);
       return '<tr><td></td><td class="io2-q"><b>'+esc(l.qty)+'</b></td><td class="io2-it">'+esc(l.label)+'<span class="io2-pk">'+esc(INV_VEND[l.v]||"")+(o.d?' · marked '+esc(gmShort(o.d)):'')+(o.by?' by '+esc(o.by):'')+'</span></td><td>'+oh(l)+'</td><td></td><td class="io2-x"><button class="io-x on" data-oos="'+r.id+'|'+l.ok+'">Undo</button></td></tr>';}).join("")+'</tbody></table></section>';
+    if(skip.length)h+='<section class="io2-v io2-oos io2-skip"><div class="io2-vh"><b>Not needed</b><span>not ordered this month · listed in the manager’s email</span></div><table class="io2-t"><tbody>'+skip.map(l=>{const o=invOOS(r,l.ok);
+      return '<tr><td></td><td class="io2-q"><b>'+esc(l.qty)+'</b></td><td class="io2-it">'+esc(l.label)+'<span class="io2-pk">'+esc(INV_VEND[l.v]||"")+(o.d?' · marked '+esc(gmShort(o.d)):'')+(o.by?' by '+esc(o.by):'')+'</span></td><td>'+oh(l)+'</td><td></td><td class="io2-x"><button class="io-x on" data-skip="'+r.id+'|'+l.ok+'">Undo</button></td></tr>';}).join("")+'</tbody></table></section>';
     if(mgr.length)h+='<details class="io2-v io2-mgr"><summary><b>Salon Innovations &amp; backbar</b><span>'+mgr.length+' item'+(mgr.length===1?"":"s")+' · the manager orders these</span></summary><table class="io2-t">'+thead+'<tbody>'+mgr.map(l=>row(l,true)).join("")+'</tbody></table></details>';
     const moreReady=G.ready.filter(x=>x!==sel).length;
     const sent=r.order_summary&&r.order_summary.note;
@@ -7442,8 +7451,8 @@ function invFullView(row){const it=row.items||{},ex=row.extras||{};const sid=row
   INV_SECS.forEach(s=>{const rows=s.items.filter(d=>it[d.k]&&(it[d.k].oh!=null||it[d.k].need!=null));const oth=(ex.other||[]).map((o,i)=>({o,i})).filter(x=>x.o.sec===s.k&&(x.o.txt||x.o.num));
     if(!rows.length&&!oth.length)return;
     h+='<div class="inv-fv-sec">'+esc(s.t)+'</div><table class="inv-fv-t"><thead><tr><th>Item</th><th>On hand</th><th>Need</th></tr></thead><tbody>'
-      +rows.map(d=>{const v=it[d.k],w=INV_HOW[d.k],o=invOOS(row,d.k);return '<tr class="'+(v.need>0?'nd':'')+'"><td>'+esc(d.n)+(d.num?' <span class="inv-fv-n">#'+esc(d.num)+'</span>':'')+(o?' <span class="inv-fv-oos">⛔ out of stock</span>':'')+'</td><td>'+(v.oh!=null?esc(v.oh)+(w?' <i>'+esc(invHowShort(w[0]))+'</i>':''):'—')+'</td><td>'+(v.need>0?'<b>'+esc(v.need)+'</b>'+(w?' <i>'+esc(w[1])+'</i>':''):'—')+'</td></tr>';}).join("")
-      +oth.map(({o,i})=>{const oo=invOOS(row,"o"+i);return '<tr class="'+(o.need>0?'nd':'')+'"><td>'+esc(o.txt||("Item #"+o.num))+(o.num&&o.txt?' <span class="inv-fv-n">#'+esc(o.num)+'</span>':'')+' <span class="inv-fv-n">(added)</span>'+(oo?' <span class="inv-fv-oos">⛔ out of stock</span>':'')+'</td><td>—</td><td>'+(o.need>0?'<b>'+esc(o.need)+'</b>':'—')+'</td></tr>';}).join("")+'</tbody></table>';});
+      +rows.map(d=>{const v=it[d.k],w=INV_HOW[d.k],o=invOOS(row,d.k);return '<tr class="'+(v.need>0?'nd':'')+'"><td>'+esc(d.n)+(d.num?' <span class="inv-fv-n">#'+esc(d.num)+'</span>':'')+(o?' <span class="inv-fv-oos">'+(o.skip?'not needed':'⛔ out of stock')+'</span>':'')+'</td><td>'+(v.oh!=null?esc(v.oh)+(w?' <i>'+esc(invHowShort(w[0]))+'</i>':''):'—')+'</td><td>'+(v.need>0?'<b>'+esc(v.need)+'</b>'+(w?' <i>'+esc(w[1])+'</i>':''):'—')+'</td></tr>';}).join("")
+      +oth.map(({o,i})=>{const oo=invOOS(row,"o"+i);return '<tr class="'+(o.need>0?'nd':'')+'"><td>'+esc(o.txt||("Item #"+o.num))+(o.num&&o.txt?' <span class="inv-fv-n">#'+esc(o.num)+'</span>':'')+' <span class="inv-fv-n">(added)</span>'+(oo?' <span class="inv-fv-oos">'+(oo.skip?'not needed':'⛔ out of stock')+'</span>':'')+'</td><td>—</td><td>'+(o.need>0?'<b>'+esc(o.need)+'</b>':'—')+'</td></tr>';}).join("")+'</tbody></table>';});
   if(ex.notes)h+='<div class="inv-fv-notes"><b>Notes:</b> '+esc(ex.notes)+'</div>';
   return h+'</div>';}
 function pnameShort(s){return typeof portName==="function"?portName(SALONS[s]||""):(SALONS[s]||"");}
@@ -7472,7 +7481,8 @@ function invTab(){const body=$("#invTabBody"),bar=$("#invViewBar");if(!body)retu
 function invOrderSummary(r){if(!r)return null;const L=invNeeded(r).filter(l=>l.v!=="mgr");const u=l=>{const w=INV_HOW[l.k];return w?w[1]:"";};
   const m=l=>Object.assign({v:l.v,label:l.label,qty:l.qty,unit:u(l)},l.add?{added:true}:{});
   const note=String((INV.onote||{})[r.id]||"").trim();
-  return Object.assign({ordered:L.filter(l=>!invOOS(r,l.ok)).map(m),oos:L.filter(l=>invOOS(r,l.ok)).map(m)},note?{note}:{});}
+  const sk=L.filter(l=>invIsSkip(r,l.ok)).map(m);
+  return Object.assign({ordered:L.filter(l=>!invOOS(r,l.ok)).map(m),oos:L.filter(l=>invIsOOS(r,l.ok)).map(m)},sk.length?{skipped:sk}:{},note?{note}:{});}
 // Office adds an item the manager didn't ask for (tracked: items[k].added / extras.other[].added_by — shows "Added by you", goes to order history, flagged in the email)
 async function invPatchRow(id,body){const r=await fetch(SUPA_URL+"/rest/v1/gc_inv_submissions?id=eq."+id,{method:"PATCH",headers:gmHdr({Prefer:"return=representation"}),body:JSON.stringify(body)});if(!r.ok)throw new Error("HTTP "+r.status);
   const j=await r.json();const i=INV.all.rows.findIndex(x=>x.id===id);if(i>=0&&j[0])INV.all.rows[i]=j[0];return j[0];}
@@ -7521,8 +7531,8 @@ function invOWire(host){const sel=$("#invOMonth");if(sel)sel.onchange=function()
     (navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>gmToast("Copied")).catch(()=>gmModal('<h3>Copy</h3><textarea style="width:100%;height:240px">'+esc(txt)+'</textarea><div class="gm-actions"><button class="btn" data-act="close">Close</button></div>'));});
   host.querySelectorAll("[data-fullinv]").forEach(b=>b.onclick=()=>{const r=INV.all.rows.find(x=>x.id===b.dataset.fullinv);if(!r)return;
     gmModal(invFullView(r)+'<div class="gm-actions"><button class="btn sec" data-act="close">Close</button></div>');const md=document.querySelector(".gm-modal");if(md)md.classList.add("inv-fv-wide");});
-  host.querySelectorAll("[data-oos]").forEach(b=>b.onclick=async()=>{const [id,ok]=b.dataset.oos.split("|");const i=INV.all.rows.findIndex(x=>x.id===id);if(i<0)return;
-    const o=Object.assign({},INV.all.rows[i].oos||{});if(o[ok])delete o[ok];else o[ok]={d:gmToday(),by:gmWho().n||""};b.disabled=true;
+  host.querySelectorAll("[data-oos],[data-skip]").forEach(b=>b.onclick=async()=>{const sk=!!b.dataset.skip;const [id,ok]=(b.dataset.oos||b.dataset.skip).split("|");const i=INV.all.rows.findIndex(x=>x.id===id);if(i<0)return;
+    const o=Object.assign({},INV.all.rows[i].oos||{});if(o[ok])delete o[ok];else o[ok]=Object.assign({d:gmToday(),by:gmWho().n||""},sk?{skip:true}:{});b.disabled=true;
     try{const r=await fetch(SUPA_URL+"/rest/v1/gc_inv_submissions?id=eq."+id,{method:"PATCH",headers:gmHdr({Prefer:"return=representation"}),body:JSON.stringify({oos:o})});if(!r.ok)throw new Error("HTTP "+r.status);
       const j=await r.json();INV.all.rows[i]=j[0]||Object.assign(INV.all.rows[i],{oos:o});if(INV.row&&INV.row.id===id)INV.row.oos=o;invRefresh();}catch(e){gmToast("Could not update: "+e.message);b.disabled=false;}});
   host.querySelectorAll("[data-order],[data-unorder]").forEach(b=>b.onclick=async()=>{const id=b.dataset.order||b.dataset.unorder;const on=!!b.dataset.order;b.disabled=true;

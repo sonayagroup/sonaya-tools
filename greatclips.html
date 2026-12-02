@@ -6057,11 +6057,14 @@ async function trRead(x,names){const p=await trPrep(x);if(!p)return {ok:false,re
   const j=await r.json().catch(()=>({}));if(!r.ok||j.error)throw new Error(j.error||("HTTP "+r.status));return j;}
 
 // ---- new request ----
-async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.length){gmToast("Your login isn’t assigned to a salon yet.");return;}
+async function trForm(ex){const sal=ex?[ex.salon_id]:lvSalons().filter(s=>lvRole()!=="hr");if(!sal.length){gmToast("Your login isn’t assigned to a salon yet.");return;}
   await Promise.all([lvContacts(),trLoadBlackouts(),TR.loaded?null:trLoad().catch(()=>{}),LV.loaded?null:lvLoad().catch(()=>{})]);
   const today=localToday();
   const S={salon:sal.includes(current)?current:sal[0],name:"",formDate:today,start:"",ret:"",off:{},hours:{},pay:"unpaid",reason:"",notes:"",files:[],read:null,reading:false,info:null,hire:null,ack:false,busy:false,formHrs:null};
-  let h='<div class="lv-form tr-form"><h3>New time-off request</h3>'
+  let exFiles=0;if(ex){Object.assign(S,{salon:ex.salon_id,name:ex.stylist_name,formDate:ex.form_date||"",start:ex.start_date,ret:ex.return_date,pay:ex.pay_type,reason:ex.reason||"",notes:ex.notes||""});
+    for(let d=ex.start_date;d<ex.return_date;d=lvAdd(d,1))S.off[d]=false;(ex.days||[]).forEach(x=>{S.off[x.date]=true;if(ex.pay_type!=="unpaid")S.hours[x.date]=+x.hours;});
+    try{const {data}=await gcClient().from("gc_timeoff_files").select("id").eq("request_id",ex.id);exFiles=(data||[]).length;}catch(e){}}
+  let h='<div class="lv-form tr-form"><h3>'+(ex?'Edit TR-'+ex.ref:'New time-off request')+'</h3>'
     +'<div class="lv-step"><div class="lv-sn">1</div><div class="lv-sb"><div class="lv-sl">Signed Time Off Request Form</div>'
       +'<label class="lv-drop tr-drop"><input type="file" id="trFFile" accept="image/*,application/pdf" multiple><span>📸 Take a photo of the form or attach it<small>Tap to use the camera or pick a file<i class="lv-dd"> · or drag it here</i>. The form is read and the boxes below are filled in for you to check.</small></span></label>'
       +'<div class="lv-files" id="trFFiles"></div><div id="trFRead"></div></div></div>'
@@ -6078,7 +6081,7 @@ async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.
       +Object.keys(TR_PAY).map(k=>'<button type="button" class="lv-tbtn tr-p-'+k+'" data-k="'+k+'"><b>'+TR_PAY[k].lbl+'</b><span>'+TR_PAY[k].desc+'</span><em class="lv-tlock"></em></button>').join("")+'</div><div id="trFPayHint" class="hint" style="margin-top:6px"></div></div></div>'
     +'<div class="lv-step"><div class="lv-sn">6</div><div class="lv-sb"><div class="lv-sl">Notes for your Area Manager (optional)</div><textarea id="trFNotes" rows="2"></textarea></div></div>'
     +'<div class="lv-sum" id="trFSum"></div>'
-    +'<div class="gm-actions"><span class="gm-err" id="trFErr"></span><button class="gm-cancel" id="trFCancel">Cancel</button><button class="btn" id="trFSave">Send to Area Manager</button></div></div>';
+    +'<div class="gm-actions"><span class="gm-err" id="trFErr"></span><button class="gm-cancel" id="trFCancel">Cancel</button><button class="btn" id="trFSave">'+(ex?'Save changes':'Send to Area Manager')+'</button></div></div>';
   gmModal(h);$("#trFCancel").onclick=gmClose;
   const loadNames=async()=>{const n=await lvStylists(S.salon);S.names=n;if($("#trNames"))$("#trNames").innerHTML=n.map(x=>'<option value="'+esc(x)+'">').join("");};loadNames();
   if($("#trFSal"))$("#trFSal").onchange=e=>{S.salon=e.target.value;loadNames();paint();};
@@ -6096,7 +6099,7 @@ async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.
   const fileList=()=>{$("#trFFiles").innerHTML=S.files.map((f,i)=>'<span class="lv-file">'+esc(f.name)+' <button type="button" data-i="'+i+'" aria-label="Remove">×</button></span>').join("");
     $("#trFFiles").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.files.splice(+b.dataset.i,1);fileList();paint();});};
   const addFiles=async fs=>{const err=$("#trFErr");err.textContent="";const got=[];for(const f of fs){try{got.push(await lvReadFile(f));}catch(e){err.textContent=e.message;}}
-    if(!got.length)return;const firstNew=!S.files.length;S.files.push(...got);fileList();paint();if(firstNew)readForm(got[0]);};
+    if(!got.length)return;const firstNew=!S.files.length&&!ex;S.files.push(...got);fileList();paint();if(firstNew)readForm(got[0]);};
   $("#trFFile").onchange=e=>{addFiles([...e.target.files]);e.target.value="";};lvDropZone($("#trFFile").closest("label"),addFiles);
   const readForm=async x=>{const box=$("#trFRead");S.reading=true;box.innerHTML='<div class="tr-reading">⏳ Reading the form…</div>';
     try{if(!S.names)await loadNames();const j=await trRead(x,S.names||[]);if(!$("#trFRead"))return;
@@ -6124,7 +6127,7 @@ async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.
     el.querySelectorAll("input[data-h]").forEach(i=>i.oninput=()=>{const v=parseFloat(i.value);S.hours[i.dataset.h]=isNaN(v)?0:v;paint(true);});};
   const checks=()=>{const block=[],warn=[];const days=Object.keys(S.off).filter(d=>S.off[d]).sort();const first=S.name?lvName(S.name).split(" ")[0]:"The stylist";
     const hrs=d=>S.pay==="unpaid"?0:(S.hours[d]!=null?+S.hours[d]:8);const tot=days.reduce((a,d)=>a+hrs(d),0);
-    if(!S.files.length)block.push("Attach the signed Time Off Request Form (photo or PDF).");
+    if(!S.files.length&&!exFiles)block.push("Attach the signed Time Off Request Form (photo or PDF).");
     if(!S.name)block.push("Pick the stylist.");if(!S.start||!S.ret)block.push("Enter the start date and the return date.");else if(S.ret<=S.start)block.push("The return date must be after the start date.");
     else if(lvDiff(S.start,S.ret)>62)block.push("Time off longer than 2 months needs to go to HR as a leave of absence.");
     else if(!days.length)block.push("Leave at least one scheduled day off ticked.");
@@ -6137,7 +6140,7 @@ async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.
     if(S.start){const n=lvDiff(S.formDate||today,S.start);if(n<21)warn.push("Requests should be made 21 days ahead. This one is "+(n<0?"after the fact":n+" days’ notice")+".");}
     const bl=[...new Set(days.flatMap(d=>trBlackoutsOn(d,S.salon).map(b=>b.label+" ("+(b.start_date===b.end_date?lvMD(b.start_date):lvMD(b.start_date)+"–"+lvMD(b.end_date))+")")))];
     if(bl.length)warn.push("Blackout date"+(bl.length>1?"s":"")+": "+bl.join(", ")+". The Area Manager will need a reason to approve it.");
-    if(S.name&&days.length){const c=trConflicts(S.salon,days,S.name,null);
+    if(S.name&&days.length){const c=trConflicts(S.salon,days,S.name,ex?ex.id:null);
       Object.keys(c.same).sort().forEach(d=>block.push(first+" already has "+c.same[d].map(o=>o.what).join(", ")+" for "+lvMD(d)+"."));
       Object.keys(c.others).sort().forEach(d=>warn.push(lvMD(d)+": "+c.others[d].map(o=>lvName(o.who)+" ("+o.what+")").join(", ")+" also off."));}
     if(S.read&&S.read.employee_signed===false)warn.push("The form doesn’t look signed by the employee.");
@@ -6152,17 +6155,22 @@ async function trForm(){const sal=lvSalons().filter(s=>lvRole()!=="hr");if(!sal.
     if(c.block.length)s+='<ul class="lv-block">'+c.block.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul>';
     if(c.warn.length)s+='<div class="lv-warn"><b>Please review</b><ul>'+c.warn.map(x=>'<li>'+esc(x)+'</li>').join("")+'</ul><label class="lv-check"><input type="checkbox" id="trFAck"'+(S.ack?" checked":"")+'> I’ve checked these and want to send it to the Area Manager</label></div>';
     $("#trFSum").innerHTML=s;if($("#trFAck"))$("#trFAck").onchange=e=>{S.ack=e.target.checked;};};
+  if(ex){$("#trFName").value=S.name;$("#trFForm").value=S.formDate;$("#trFStart").value=S.start;$("#trFRet").value=S.ret;$("#trFReason").value=S.reason;$("#trFNotes").value=S.notes;
+    $("#trFFiles").insertAdjacentHTML("beforebegin",'<div class="hint" style="margin-top:6px">'+(exFiles?exFiles+' file'+(exFiles>1?'s':'')+' already attached. Add another only if needed.':'No form attached yet.')+'</div>');lookup();}
   paint();
   $("#trFSave").onclick=async()=>{const err=$("#trFErr");err.textContent="";if(S.reading){err.textContent="Still reading the form…";return;}const c=checks();
     if(c.block.length){err.textContent=c.block[0];$("#trFSum").scrollIntoView({behavior:"smooth",block:"nearest"});return;}
     if(c.warn.length&&!S.ack){err.textContent="Check the box to confirm you reviewed the warnings.";$("#trFSum").scrollIntoView({behavior:"smooth",block:"nearest"});return;}
     const btn=$("#trFSave");btn.disabled=true;btn.textContent="Saving…";
     try{let row=S.saved;
+      if(!row&&ex){const {data,error}=await gcClient().from("gc_timeoff_requests").update({stylist_name:S.name,form_date:S.formDate||null,start_date:S.start,return_date:S.ret,
+          days:c.days.map(d=>({date:d,hours:c.hrs(d)})),reason:S.reason.trim()||null,pay_type:S.pay,notes:S.notes.trim()||null,warnings:c.warn}).eq("id",ex.id).select().single();
+        if(error)throw error;row=data;S.saved=row;}
       if(!row){const {data,error}=await gcClient().from("gc_timeoff_requests").insert({salon_id:S.salon,stylist_name:S.name,form_date:S.formDate||null,start_date:S.start,return_date:S.ret,
           days:c.days.map(d=>({date:d,hours:c.hrs(d)})),reason:S.reason.trim()||null,pay_type:S.pay,notes:S.notes.trim()||null,warnings:c.warn,ai_read:S.read}).select().single();
         if(error)throw error;row=data;S.saved=row;}
       while(S.files.length){const f=S.files[0];btn.textContent="Uploading "+f.name+"…";await trUpload(row,f);S.files.shift();}
-      gmClose();gmToast("Sent to your Area Manager · TR-"+row.ref);await trLoad(true);trSwitch();trRender();}
+      gmClose();gmToast(ex?"Saved TR-"+row.ref:"Sent to your Area Manager · TR-"+row.ref);await trLoad(true);trSwitch();trRender();if(ex)trOpen(row.id);}
     catch(e){err.textContent=S.saved?"TR-"+S.saved.ref+" was saved, but a file didn’t upload ("+lvErr(e)+"). Tap Retry.":lvErr(e);fileList();btn.disabled=false;btn.textContent=S.saved?"Retry upload":"Send to Area Manager";}};}
 async function trUpload(row,x){const safe=x.name.replace(/[^\w.\-]+/g,"_").slice(-80);const path=row.salon_id+"/tr-"+row.id+"/"+Date.now()+"-"+safe;
   let r=await gcClient().storage.from(LV_BUCKET).upload(path,x.blob,{contentType:x.type,upsert:false});
@@ -6197,8 +6205,8 @@ async function trOpen(id){const r=TR.rows.find(x=>x.id===id);if(!r)return;const 
   if(dec)h+='<div class="lv-sec lv-proc"><div class="lv-sl">Your decision</div><textarea id="trDNote" rows="2" placeholder="'+(bl.length?'Reason for approving on a blackout date (required to approve)':'Note for the manager (required if not approved)')+'"></textarea>'
     +'<div class="gm-actions" style="margin-top:8px"><span class="gm-err" id="trDErr"></span><button class="gm-cancel" id="trDeny">Not approved</button><button class="btn" id="trApprove">✓ Approve'+(r.pay_type!=="unpaid"?' & send to HR':'')+'</button></div></div>';
   const canCancel=live&&(lvRole()!=="hr")&&(trIsLeader()||trCanDecide(r));
-  h+='<div class="gm-actions"><span class="gm-err" id="trCErr"></span>'+(canCancel?'<button class="gm-cancel" id="trCancel">Cancel request</button>':'')+'<button class="btn" id="trClose">Close</button></div></div>';
-  gmModal(h);$("#trClose").onclick=gmClose;
+  h+='<div class="gm-actions"><span class="gm-err" id="trCErr"></span>'+(canCancel?'<button class="gm-cancel" id="trCancel">Cancel request</button>':'')+(r.status==="pending"&&canCancel?'<button class="gm-btn2" id="trEdit">Edit</button>':'')+'<button class="btn" id="trClose">Close</button></div></div>';
+  gmModal(h);$("#trClose").onclick=gmClose;if($("#trEdit"))$("#trEdit").onclick=()=>trForm(r);
   document.querySelectorAll(".lv-fbtn").forEach(b=>b.onclick=async()=>{const w=window.open("","_blank");const {data,error}=await sb.storage.from(LV_BUCKET).createSignedUrl(b.dataset.path,600);
     if(error||!data){if(w)w.close();gmToast("Couldn’t open the file.");return;}if(w)w.location=data.signedUrl;else location.href=data.signedUrl;});
   document.querySelectorAll(".tr-lvlink").forEach(b=>b.onclick=()=>{gmClose();TR.view="payroll";trSwitch();lvInit().then(()=>lvOpen(b.dataset.lv));});

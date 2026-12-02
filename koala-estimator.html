@@ -601,7 +601,7 @@ body.kd-admin hr.total-job-cost-row, body.kd-admin #costBreakdown:hover hr.total
   transition: opacity .3s, transform .3s;
   max-width: 400px;
 }
-.toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+.toast.show { opacity: 1; transform: translateY(0); pointer-events: none; } /* click-through so it never blocks buttons underneath (Dec 2 2026) */
 .toast.error { background: var(--red); }
 .toast.success { background: #2e7d32; }
 
@@ -969,7 +969,7 @@ body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab
       <h3>Gross Margin</h3>
       <span class="mc-label">GM</span>
       <div class="margin-row">
-        <input type="number" id="marginInput" value="50" min="0" max="90" step="1" oninput="recalc()">
+        <input type="number" id="marginInput" value="50" placeholder="50" min="0" max="90" step="1" oninput="recalc()">
         <span class="unit">%</span>
       </div>
       <span class="mc-label" style="margin-left:4px">RF</span>
@@ -1143,6 +1143,8 @@ const KG = (() => {
     const h = n(line.height) || 8;
     const rng = v => { out.hrs = out.lo = v; out.hi = v * (1 + R.tableRangePct / 100); };
     const tbl = (t, label) => { const r = table(t, sf); rng(r.h * S); out.note = `${f1(r.h)} hrs/installer × ${S}`; if (r.beyond) out.warn.push(['warn', `${label}: ${sf.toLocaleString()} sf is beyond the guideline table — extrapolated, review.`]); };
+    // No area yet → no guideline hours (was showing the 8-hr table minimum for 0 sf) — Dec 2 2026
+    if (!(sf > 0) && !['dense_pack', 'spf', 'custom'].includes(line.method)) { out.note = 'enter the area (sf) to get guideline hours'; out.warn.push(['info', 'Enter the area (sf) for this line — hours stay at 0 until then.']); return out; }
     switch (line.method) {
       case 'open_attic': tbl(R.openAttic, 'Open attic'); break;
       case 'tight_attic': {
@@ -1228,7 +1230,7 @@ const KG = (() => {
     if (C < 2) warn.push(['error', 'Guidelines assume at least two experienced installers (a helper/new hire is not a second installer).']);
     if (C < 2 && lines.some(x => x.l.method === 'spf')) warn.push(['error', 'Spray foam always requires 2 installers.']);
     if (ot) warn.push(['info', `${f1(H)} on-site hrs → ${days} day(s) + ${f1(ot)} hrs OT (1–2 hrs OT beats a second trip).`]);
-    if (crewDay > R.ot.secondDayOver) warn.push(['error', `Crew day ≈ ${f1(crewDay)} hrs incl. drive — 12+ hrs requires overnight or multi-day.`]);
+    if (crewDay > R.ot.secondDayOver) warn.push(overnight ? ['warn', `Travel day ≈ ${f1(crewDay)} hrs incl. the drive — consider another schedule day.`] : ['error', `Crew day ≈ ${f1(crewDay)} hrs incl. drive — 12+ hrs requires overnight or multi-day.`]);
     else if (crewDay > R.ot.reviewOver) warn.push(['warn', `Crew day ≈ ${f1(crewDay)} hrs incl. drive — review OT vs. overnight / second day.`]);
     if (D > R.travel.overnightDriveHrs && H > R.travel.overnightLaborHrs && G.overnight === 'no') warn.push(['warn', 'More than 2 hrs away with 6+ hrs on site — guideline calls for an overnight stay or a review.']);
     if (ctx.jobType === 'mobilehome') warn.push(['error', 'Mobile home: do NOT service unless management approves — permanent foundation, 36″+ clearance, no rodents, safe access, good condition.']);
@@ -1940,13 +1942,15 @@ function createOption(name) {
 
 // Option names stay unique (the email / Final / Combined match options by name). 'Custom 2' taken → 'Custom 3', etc. (Dec 1 2026)
 function uniqueOptName(name, except) {
-  const taken = n => options.some(o => o !== except && o.name.toLowerCase() === n.toLowerCase());
+  const taken = n => (n.toLowerCase() === RESERVED_OPT.toLowerCase() && !(except && except.isFinal)) || options.some(o => o !== except && o.name.toLowerCase() === n.toLowerCase());
   if (!taken(name)) return name;
   const m = name.match(/^(.*?)(\s*)(\d+)$/);
   if (m) { let k = parseInt(m[3]) + 1; while (taken(m[1] + m[2] + k)) k++; return m[1] + m[2] + k; }
   let k = 2; while (taken(name + ' (' + k + ')')) k++; return name + ' (' + k + ')';
 }
-const isFinalOpt = o => !!o && (o.isFinal || o.name === 'Final / Combined');
+const isFinalOpt = o => !!o && (o.isFinal === true || (o.isFinal == null && o.name === 'Final / Combined'));   // name only for older saves
+const headlineOpt = () => options.find(o => isFinalOpt(o)) || getOpt();
+const RESERVED_OPT = 'Final / Combined';
 function removeOption(idx) {
   if (options.length <= 1 || (typeof quoteLocked === 'function' && quoteLocked())) return;
   const opt = options[idx];
@@ -1989,8 +1993,9 @@ function renderTabs() {
       const finish = () => {
         if (!editing) return;
         editing = false;
-        const newName = uniqueOptName(input.value.trim() || opt.name, opt);
+        const newName = uniqueOptName(input.value.trim() || opt.name, opt), oldName = opt.name;
         opt.name = newName;
+        if (oldName !== newName) options.forEach(f => { if (Array.isArray(f.sources)) f.sources = f.sources.map(n => n === oldName ? newName : n); });   // keep the Final's list of options in step
         renderTabs();
         recalc();                                       // customer view / email show the new name right away
         $('breakdownLabel').textContent = options[activeOptionIdx].name;
@@ -2435,6 +2440,7 @@ function buildOptionContainer(opt) {
           <input type="number" id="${p}tripDays" value="1" min="1" step="1" oninput="recalc()" style="text-align:right">
         </div>
       </div>
+      <div id="${p}tripWarn" style="display:none;margin-top:4px;font-size:.8rem;color:#b26a00;font-weight:600">&#9888; No trip charge on this option — pick the distance tier for the job address if one applies.</div>
       <div class="row" style="margin-top:4px">
         <div class="field" style="flex:1; max-width:160px">
           <label>Generator Hours</label>
@@ -3483,7 +3489,17 @@ function repriceQuote() {
   });
   activeOptionIdx = wasActive;
   updateTripDropdowns();                                // current trip tiers
-  options.forEach(o => { const p = optPrefixFor(o), t = $(p + 'tripTier'); if (t && t.value !== 'custom' && t.value !== '0') onTripTierChange(p); });
+  options.filter(o => !isFinalOpt(o)).forEach(o => { const p = optPrefixFor(o), t = $(p + 'tripTier'); if (t && t.value !== 'custom' && t.value !== '0') onTripTierChange(p); });
+  // A Final / Combined's trip is the average of its options' (charge × days) — rebuild it from the repriced options (Dec 2 2026)
+  options.filter(o => isFinalOpt(o) && Array.isArray(o.sources)).forEach(f => {
+    const fp = optPrefixFor(f), src = options.filter(o => !isFinalOpt(o) && f.sources.includes(o.name)); if (!src.length) return;
+    let tot = 0, days = 0;
+    src.forEach(o => { const p = optPrefixFor(o), d = parseInt($(p + 'tripDays')?.value) || 1, t = $(p + 'tripTier')?.value;
+      const amt = t === 'custom' ? (parseFloat($(p + 'tripMiles')?.value) || 0) * TRIP_TIERS.perMile : (parseFloat($(p + 'tripChargeAmt')?.value) || 0); tot += amt * d; days += d; });
+    const avg = days ? tot / days : 0;
+    if ($(fp + 'tripTier')?.value === 'custom') $(fp + 'tripMiles').value = TRIP_TIERS.perMile ? avg / TRIP_TIERS.perMile : 0;
+    else if ($(fp + 'tripChargeAmt')) $(fp + 'tripChargeAmt').value = avg.toFixed(2);
+  });
   autoSuppliesOn = true;
   pricingV = 4;                                         // current spreadsheet pricing
   quoteInfo.pricedAt = new Date().toISOString();
@@ -3547,6 +3563,8 @@ function recalc() {
   if (document.body.classList.contains('quote-locked')) { lockInputs(true); setTimeout(() => lockInputs(true), 0); }
   updateAutoFoam();
   updateAutoJobSupplies();
+  // Reminder only — never changes the price (Dec 2 2026)
+  options.forEach(o => { const q = optPrefixFor(o), w = $(q + 'tripWarn'); if (!w) return; const t = $(q + 'tripTier')?.value, amt = parseFloat($(q + 'tripChargeAmt')?.value) || 0, mi = parseFloat($(q + 'tripMiles')?.value) || 0; w.style.display = (t === 'custom' ? mi <= 0 : amt <= 0) ? '' : 'none'; });
   const opt = getOpt();
   const pr = optionPricing(opt), c = pr.c, margin = pr.margin, royalty = pr.royalty;
 
@@ -3577,7 +3595,7 @@ function recalc() {
   $('sumMisc').textContent = fmt(c.totalMisc);
   $('sumTrip').textContent = fmt(c.tripCharge);
   $('sumTotal').textContent = fmt(c.totalJobCost);
-  $('marginNote').textContent = margin + '%';
+  $('marginNote').textContent = fmtPct(margin) + '%';
   $('royaltyNote').textContent = royalty + '%';
   $('royaltyPctLabel').textContent = royalty;
 
@@ -3587,12 +3605,17 @@ function recalc() {
   $('grossProfit').textContent = fmt(grossProfit);
   $('sumRoyalty').textContent = fmt(royaltyAmt);
   $('sumGrossProfit').textContent = fmt(grossProfit);
-  $('sumGpPct').textContent = margin + '%';
+  $('sumGpPct').textContent = fmtPct(margin) + '%';
   $('sumRevBefore').textContent = fmt(pr.revBeforeFees);
   $('sumRevAfter').textContent = fmt(pr.revAfterFees);
-  $('sumBonus').textContent = fmt(c.crewBonus);
-  $('sumPerDiem').textContent = fmt(c.perDiem);
-  $('sumLodging').textContent = fmt(c.lodging);
+  // Additional-cost rows show what each adds to the price (royalty included), so they add up to Total Additional Cost (Dec 2 2026)
+  { const roy = numOr($('royaltyInput').value, 5), v4 = pricingV >= 4, f = v4 ? (roy < 100 ? 1 / (1 - roy / 100) : 0) : 1.05;
+    const tag = v4 ? `(incl. ${fmtPct(roy)}% royalty)` : '(+5%)';
+    $('sumBonus').textContent = fmt(c.crewBonus * 1.15);
+    $('sumTripAdd').textContent = fmt(c.tripCharge * f);
+    $('sumPerDiem').textContent = fmt(c.perDiem * f);
+    $('sumLodging').textContent = fmt(c.lodging * f);
+    ['sumTripAdd', 'sumPerDiem', 'sumLodging'].forEach(id => { const sm = $(id)?.parentNode.querySelector('.label small'); if (sm) sm.textContent = tag; }); }
   $('sumAdditional').textContent = fmt(c.additional);
   $('additionalBlock').style.display = pricingV >= 2 ? '' : 'none';
   { const tl = document.querySelector('.total-box .total-label'); if (tl && tl.firstChild) tl.firstChild.nodeValue = pricingV >= 2 ? 'Total Customer Pricing With Additional Cost — ' : 'Customer Price — '; }
@@ -3658,13 +3681,13 @@ async function doAutoSave() {
 
   try {
     const formData = formData0;
-    const pr = optionPricing(getOpt()), c = pr.c, margin = pr.margin, royalty = pr.royalty, customerPrice = pr.total;
+    const pr = optionPricing(headlineOpt()), c = pr.c, margin = pr.margin, royalty = pr.royalty, customerPrice = pr.total;   // the Final / Combined when there is one, not just the open tab
 
     const record = {
       customer_name: $('custName').value || 'Untitled',
       customer_address: $('address').value || '',
-      customer_phone: $('savePhone')?.value || '',
-      customer_email: $('saveEmail')?.value || '',
+      customer_phone: $('custPhone')?.value || $('savePhone')?.value || '',
+      customer_email: $('custEmail')?.value || $('saveEmail')?.value || '',
       estimator_name: $('estimator').value || '',
       status: currentEstimateId ? savedStatus : 'draft',
       notes: $('saveNotes')?.value || '',
@@ -3725,7 +3748,7 @@ function showToast(msg, type) {
   t.textContent = msg;
   t.className = 'toast ' + (type || '') + ' show';
   clearTimeout(t._timer);
-  t._timer = setTimeout(() => t.classList.remove('show'), 3500);
+  t._timer = setTimeout(() => t.classList.remove('show'), type === 'error' ? 4000 : 2200);
 }
 
 // ─── SERIALIZE / DESERIALIZE FORM ──────────────────────────────────────────
@@ -4050,6 +4073,8 @@ function openSaveModal() {
   $('saveCustomerName').value = $('custName').value;
   $('saveAddress').value = $('address').value;
   $('saveEstimator').value = $('estimator').value;
+  if ($('savePhone') && !$('savePhone').value) $('savePhone').value = $('custPhone')?.value || '';   // were left blank and saved blank
+  if ($('saveEmail') && !$('saveEmail').value) $('saveEmail').value = $('custEmail')?.value || '';
   $('saveModal').classList.add('active');
 }
 
@@ -4091,13 +4116,13 @@ async function saveEstimate() {
 
   try {
     const formData = serializeForm();
-    const pr = optionPricing(getOpt()), c = pr.c, margin = pr.margin, royalty = pr.royalty, customerPrice = pr.total;
+    const pr = optionPricing(headlineOpt()), c = pr.c, margin = pr.margin, royalty = pr.royalty, customerPrice = pr.total;   // the Final / Combined when there is one, not just the open tab
 
     const record = {
       customer_name: $('saveCustomerName').value || '',
       customer_address: $('saveAddress').value || '',
-      customer_phone: $('savePhone').value || '',
-      customer_email: $('saveEmail').value || '',
+      customer_phone: $('savePhone').value || $('custPhone')?.value || '',
+      customer_email: $('saveEmail').value || $('custEmail')?.value || '',
       estimator_name: $('saveEstimator').value || '',
       status: $('saveStatus').value || 'draft',
       notes: $('saveNotes').value || '',
@@ -4233,6 +4258,7 @@ function openEmailPanel() {
     cb.value = i;
     cb.onchange = () => {
       label.classList.toggle('checked', cb.checked);
+      autoJobScope();
       refreshEmailPreview();
     };
     label.appendChild(cb);
@@ -4241,6 +4267,8 @@ function openEmailPanel() {
   });
   // Pre-send checklist: the estimator ticks every item each time before the email can be copied (Nov 24 2026)
   emailChecks = EMAIL_CHECKLIST.map(() => false);
+  // Job Scope starts from the accepted options' job types when blank — estimator edits as needed (Dec 2 2026)
+  autoJobScope();
   $('epGateItems').innerHTML = EMAIL_CHECKLIST.map((c, i) => `<label><input type="checkbox" data-epchk="${i}" onchange="emailChecks[${i}]=this.checked;refreshEmailPreview()"> <span>${escHtml(c)}</span></label>`).join('');
   refreshEmailPreview();
   $('emailOverlay').classList.add('active');
@@ -4252,6 +4280,19 @@ function updateEmailGate() {
   document.querySelectorAll('#emailOverlay .ep-gated').forEach(b => { b.disabled = left > 0; b.title = left ? 'Check every item in the pre-send checklist first' : ''; });
   $('epGate').classList.toggle('ok', !left);
   $('epGateWhy').textContent = left ? `Check ${left === EMAIL_CHECKLIST.length ? 'all ' + left + ' items' : left + ' more item' + (left > 1 ? 's' : '')} to generate the email.` : '✓ All confirmed — you can copy the email.';
+}
+
+function autoJobScope() {   // fills Job Scope only while it's blank or still the untouched suggestion
+  const el = $('epJobScope'); if (!el) return;
+  if (el.value.trim() && el.value !== el.dataset.auto) return;
+  try { const v = suggestJobScope(); el.value = v; el.dataset.auto = v; } catch (e) {}
+}
+function suggestJobScope() {
+  const label = o => { const sel = $(optPrefixFor(o) + 'jobType'); if (!sel || !sel.value) return ''; if (sel.value === 'other') return ($(optPrefixFor(o) + 'jobTypeOther')?.value || '').trim(); return sel.options[sel.selectedIndex]?.text?.trim() || ''; };
+  const idxs = emailAcceptedIdxs(getSelectedEmailOptions());
+  const opts = [];
+  idxs.forEach(i => { const o = options[i]; if (!o) return; if (isFinalOpt(o) && Array.isArray(o.sources)) { const src = options.filter(x => !isFinalOpt(x) && o.sources.includes(x.name)); (src.length ? src : [o]).forEach(x => opts.push(x)); } else opts.push(o); });
+  return [...new Set(opts.map(label).filter(Boolean))].join(' + ');
 }
 
 function closeEmailPanel() {
@@ -4299,7 +4340,7 @@ function getEmailMaterialsForOption(opt) {
     const qty = document.querySelector(`.${CSS.escape(p)}ms-qty[data-id="${id}"]`);
     if (nameInput && nameInput.value.trim() !== '' && qty) {
       const count = parseFloat(qty.value) || 0;
-      if (count > 0) materials.push(count + ' ' + nameInput.value.trim());
+      if (count > 0 && !/per[\s-]*diem|lodging|hotel/i.test(nameInput.value)) materials.push(count + ' ' + nameInput.value.trim());   // crew costs aren't materials
     }
   });
 
@@ -4691,7 +4732,8 @@ function createFinalCombined() {
   // Create new Final / Combined option
   const combined = createOption('Final / Combined');
   combined.sources = selectedOpts.map(o => o.name);
-  combined.isFinal = true;     // which options it was built from (shown as 'Included in Final' in the email)
+  combined.isFinal = true;
+  combined.name = RESERVED_OPT;     // which options it was built from (shown as 'Included in Final' in the email)
   const cp = optPrefixFor(combined);
   combined.guide.auto = false;                         // labor is copied from the accepted options, not recalculated
   _restoring = true;                                   // no auto rows while copying
@@ -4790,6 +4832,8 @@ function createFinalCombined() {
       tripTotal += amt * (parseInt(t.days) || 1);
     });
     if (totalDays) maxCharge = tripTotal / totalDays;
+    { const gh = combinedData.trips.reduce((a, t) => a + (parseFloat(t.genHours) || 0), 0);   // fuel: hours × each option's own rate
+      if (gh > 0) bestFuelRate = String(combinedData.trips.reduce((a, t) => a + (parseFloat(t.genHours) || 0) * (parseFloat(t.fuelRate) || GENERATOR_FUEL_RATE), 0) / gh); }
     setTripTierValue($(cp + 'tripTier'), bestTier);
     onTripTierChange(cp);
     $(cp + 'tripMiles').value = bestTier === 'custom' && TRIP_TIERS.perMile ? Math.round(maxCharge / TRIP_TIERS.perMile * 1e6) / 1e6 : bestMiles;   // custom: miles × rate = the average

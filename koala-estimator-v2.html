@@ -125,6 +125,7 @@ table.mats input.ovr { background: var(--amber-light); border-color: #f0c070; }
 .mini-in .field input { padding: 5px 7px; }
 .sb-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
 .sb-actions .btn { justify-content: center; }
+@media (min-width: 1101px) { .sidebar .sb-actions { position: sticky; bottom: -1px; z-index: 3; background: var(--card, #fff); padding: 8px 0 6px; margin-bottom: -6px; box-shadow: 0 -8px 10px -8px rgba(0,0,0,.18); } }   /* Save / Email / Proposal always in reach (Dec 2 2026) */
 .warn-count { display: flex; gap: 6px; margin-bottom: 6px; }
 /* Builder panel */
 .builder-panel { background: var(--green-light); border: 1px solid #cfe5a8; border-radius: 8px; padding: 10px 12px; margin-top: 12px; font-size: .86rem; }
@@ -152,9 +153,11 @@ table.mats input.ovr { background: var(--amber-light); border-color: #f0c070; }
 .toast.undo { display: flex; align-items: center; }
 .mob-bar { display: none; }
 body.est-view .mob-bar:not(:empty) { }
+@media (max-width: 480px) { body.est-view .mob-bar .mb-margin { display: none; } }
 @media (max-width: 1100px) {
-  body.est-view .mob-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: var(--navy); color: #fff; padding: 8px 14px; gap: 14px; align-items: center; box-shadow: 0 -3px 10px rgba(0,0,0,.2); }
-  body.est-view .mob-bar .btn { margin-left: auto; }
+  body.est-view .mob-bar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: var(--navy); color: #fff; padding: 8px 10px; gap: 10px; align-items: center; box-sizing: border-box; max-width: 100vw; overflow: hidden; box-shadow: 0 -3px 10px rgba(0,0,0,.2); }
+  body.est-view .mob-bar .btn { margin-left: auto; flex: 0 0 auto; }
+  body.est-view .mob-bar > div { min-width: 0; white-space: nowrap; }
   body.est-view .toast { bottom: 76px; }
   .mb-k { font-size: .62rem; text-transform: uppercase; color: #b9cadb; letter-spacing: .04em; } .mb-v { font-size: 1.15rem; font-weight: 800; color: var(--green); } .mb-s { font-size: .85rem; font-weight: 700; }
 }
@@ -679,6 +682,12 @@ function battMatches(scope) {
   const out = up.filter(b => b.rNum === nextR); out.upsized = nextR; return out;
 }
 
+// R-value actually installed: an auto-upsized batt (e.g. R-21 → R-23 Rockwool at 24″ o.c.) shows its real R (Dec 2 2026)
+function scopeRValue(scope) {
+  const R = num(scope.rValue);
+  if (!['batt_wall', 'batt_ceiling', 'crawl_batt'].includes(scope.method)) return R;
+  const b = pickBatt(scope); return b && b.r !== 'S&S' && b.rNum > R ? b.rNum : R;
+}
 function pickBatt(scope) {
   if (scope.product) {
     const b = BATTS.find(x => x.name === scope.product);
@@ -1014,6 +1023,7 @@ function computeOption(opt, est, rules) {
   const ao = opt.autoQty || {};
   autoMats.forEach(m => { if (ao[m.name] !== undefined && ao[m.name] !== '') { m.autoQty = m.qty; m.qty = num(ao[m.name]); m.overridden = true; } m.cost = m.qty * m.price; m.auto = true; });
   const misc = (opt.misc || []).filter(m => m.name).map(m => ({ name: m.name, qty: num(m.qty), price: num(m.price), unit: m.unit || 'each', cost: num(m.qty) * num(m.price), kind: 'misc' }));
+  misc.filter(m => m.qty > 0 && !(m.price > 0)).forEach(m => warnings.push({ level: 'warn', msg: `${m.name}: quantity ${r1(m.qty)} but no price — enter its cost so it's in the price.` }));   // e.g. Scissor Lift (Dec 2 2026)
   const matCost = scopeMats.reduce((a, m) => a + m.cost, 0);
   const autoCost = autoMats.reduce((a, m) => a + m.cost, 0);
   const miscCost = misc.reduce((a, m) => a + m.cost, 0) + autoCost;
@@ -1032,7 +1042,7 @@ function computeOption(opt, est, rules) {
   // last; Schedule days set = hours spread evenly) + that day's mobilization; the hours over 8 are OT. On-site OT is already
   // in `ot`; the mobilization hours that land over 8 are paid at the mobilization rate × 1.5.
   let mobOtPer = 0;
-  if (mobHrs && otOn) {
+  if (mobHrs && otOn && !(otManual != null && num(otManual) === 0)) {   // OT typed as 0 = no overtime at all, mobilization included (Dec 2 2026)
     const mobPer = mobDaysPer * mobPerDay, nd = Math.max(1, days);
     const site = [];
     if (manualDays > 0) for (let i = 0; i < nd; i++) site.push(H / nd);
@@ -1049,7 +1059,7 @@ function computeOption(opt, est, rules) {
     mobOtPer = ceilH(mobOtPer);
   }
   const mobOtHrs = Math.min(mobHrs, mobOtPer * countedInstallers);
-  if (mobOtHrs > 0) warnings.push({ level: 'info', msg: `Mobilization pushes each installer past 8 hrs/day: ${r1(mobOtPer)} mobilization hr(s) per installer paid at 1.5× (${money(mobRate * 1.5)}/h).` });
+  if (mobOtHrs > 0) warnings.push({ level: 'info', msg: `Mobilization (${r1(mobPerDay)} hr/installer/day) is paid as overtime when the day goes past 8 hrs: ${r1(mobOtHrs)} hrs at ${money(mobRate * 1.5)}/h (${r1(mobOtPer)} per installer).` });
   const mobWages = (mobHrs - mobOtHrs) * mobRate + mobOtHrs * mobRate * 1.5;
   const driveWages = 0;                                   // crew travel time is recovered by the trip charge (Trip Charge Data)
   // Crew bonuses (Pass-through before Nov 2026; LABOR since — pricingStructure 3: payroll tax + margin, listed after Mobilization)
@@ -1143,7 +1153,9 @@ function priceFromCost(cost, margin, royalty, est, rules, additional) {
   // structure 4: GP % is measured on revenue net of the royalty (what we keep ÷ price before fees), so an undiscounted
   // job shows exactly its GP %; before, GP % was a share of the full price
   const effMargin = !base ? 0 : ps4 ? gp / (base * (1 - royalty / 100)) * 100 : gp / base * 100;
-  return { div, revBeforeFees, listPrice, disc, base, price: base + (additional || 0), royaltyAmt, gp, effMargin, minApplied };
+  // Revenue before fees on the price actually quoted (discount / minimum scale it) — Dec 2 2026; no discount → = revBeforeFees
+  const rbfNet = revBeforeFees * (listPrice > 0 && base > 0 ? base / listPrice : 1);
+  return { div, revBeforeFees, rbfNet, listPrice, disc, base, price: base + (additional || 0), royaltyAmt, gp, effMargin, minApplied };
 }
 
 // "Combined (Final)": only options marked Include. Cost is recomputed as ONE job (shared crew days,
@@ -1336,8 +1348,9 @@ function effRules(est) {
 function evalArea(raw) {
   const s = String(raw ?? '').trim();
   if (!s) return '';
-  if (!/^[\d\s.+\-*x×()/]+$/i.test(s)) return num(s);
-  try { const v = Function('"use strict";return (' + s.replace(/[x×]/gi, '*') + ')')(); return isFinite(v) ? Math.round(v * 100) / 100 : 0; } catch { return num(s); }
+  const t = s.replace(/(\d),(?=\d{3}(?!\d))/g, '$1');   // "1,200" = 1200 (thousands commas) — Dec 2 2026
+  if (!/^[\d\s.+\-*x×()/]+$/i.test(t)) return Math.max(0, num(t));
+  try { const v = Function('"use strict";return (' + t.replace(/[x×]/gi, '*') + ')')(); return isFinite(v) ? Math.max(0, Math.round(v * 100) / 100) : 0; } catch { return Math.max(0, num(t)); }
 }
 
 // ─── MODEL FACTORIES ─────────────────────────────────────────────────────────
@@ -1395,7 +1408,7 @@ document.querySelectorAll('nav [data-nav]').forEach(b => b.onclick = () => go(b.
 function render() {
   document.querySelectorAll('nav [data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === S.view || ((S.view === 'estimate' || S.view === 'duct') && b.dataset.nav === 'home')));
   $('hdrFranchise').textContent = RULES.franchiseName || 'Koala Insulation';
-  document.body.classList.toggle('est-view', S.view === 'estimate');
+  document.body.classList.toggle('est-view', S.view === 'estimate' && S.estTab !== 'actuals');   // no price bar on Actuals (Dec 2 2026)
   if (S.view === 'home') renderHome();
   else if (S.view === 'estimate') renderEstimate();
   else if (S.view === 'builders') renderBuilders();
@@ -1796,7 +1809,7 @@ function refreshCalc() {
     <div class="price-box">
       <div class="lbl">Price — ${esc(curOpt().name)} · ${fmtN(c.margin, 1)}% GP</div>
       <div class="big">${money(c.price)}</div>
-      <div class="gp"><span>Revenue before fees ${money0(c.revBeforeFees)}</span><span>${fmtN(c.effMargin, 1)}% eff.</span></div>
+      <div class="gp"><span>Revenue before fees ${money0(c.rbfNet ?? c.revBeforeFees)}</span><span>${fmtN(c.effMargin, 1)}% eff.</span></div>
       <div class="gp"><span>Gross profit ${money0(c.gp)} · royalty ${money0(c.royaltyAmt)}</span><span>${c.sqft ? `$${(c.base / c.sqft).toFixed(2)}/sf` : ''}</span></div>
       ${c.additional ? addOnsBox(c) : ''}
     </div>
@@ -1807,7 +1820,7 @@ function refreshCalc() {
       <div class="lbl">Final (Combined) — ${fin.count} of ${e.options.length} option${e.options.length > 1 ? 's' : ''} included</div>
       <div class="big" style="color:#fff">${money(fin.price)}</div>
       <div class="gp"><span>Blended GP ${fmtN(fin.margin, 1)}% · cost ${money0(fin.cost)}</span><span>${fmtN(fin.L, 1)} h · ${fin.days} day${fin.days > 1 ? 's' : ''}</span></div>
-      <div class="gp"><span>Revenue before fees ${money0(fin.revBeforeFees)}</span><span>${fmtN(fin.effMargin, 1)}% eff.</span></div>
+      <div class="gp"><span>Revenue before fees ${money0(fin.rbfNet ?? fin.revBeforeFees)}</span><span>${fmtN(fin.effMargin, 1)}% eff.</span></div>
       <div class="gp"><span>Gross profit ${money0(fin.gp)} · royalty ${money0(fin.royaltyAmt)}</span><span>${fin.sqft ? `$${(fin.base / fin.sqft).toFixed(2)}/sf` : ''}</span></div>
       ${fin.additional ? addOnsBox(fin) : ''}
       <div class="gp"><span>${esc(fin.names.join(' + '))}</span></div>
@@ -1820,7 +1833,7 @@ function refreshCalc() {
   if (mb) mb.innerHTML = `<div><div class="mb-k">${esc(curOpt().name)}</div><div class="mb-v">${money0(c.price)}</div></div>
     ${fin ? `<div><div class="mb-k">Final</div><div class="mb-s">${money0(fin.price)}</div></div>` : ''}
     <div><div class="mb-k">Labor</div><div class="mb-s">${fmtN(c.L, 1)} h · ${c.days}d${(c.otTotal ?? c.ot) ? ' +OT' : ''}</div></div>
-    <div><div class="mb-k">Margin</div><div class="mb-s">${fmtN(c.effMargin, 1)}%</div></div>
+    <div class="mb-margin"><div class="mb-k">Margin</div><div class="mb-s">${fmtN(c.effMargin, 1)}%</div></div>
     ${cnt('error') ? `<span class="pill Lost">⛔ ${cnt('error')}</span>` : ''}
     <button class="btn primary sm" onclick="saveEstimate()">Save</button>`;
   const sc = $('sumC'); if (sc) sc.innerHTML = e.crmDealId ? '<div class="small muted" style="margin-top:6px">✓ Linked to a CRM deal</div>' : '';
@@ -1990,7 +2003,9 @@ function setInclude(v) { if (lockedGuard()) return; S.est.options.forEach((o, i)
 function addOption(dup) {
   if (lockedGuard()) return;
   const o = dup ? clone(curOpt()) : newOption('', []);
-  o.id = uid(); o.name = dup ? curOpt().name + ' (copy)' : 'Option ' + (S.est.options.length + 1);
+  // Duplicates are named "Option N" like new options (was "Option 1 (copy)", which read oddly in the email) — Dec 2 2026
+  const taken = new Set(S.est.options.map(x => String(x.name || '').toLowerCase())); let k = S.est.options.length + 1; while (taken.has(('option ' + k))) k++;
+  o.id = uid(); o.name = 'Option ' + k;
   S.est.options.forEach((x, i) => { if (x.includeInFinal === undefined) x.includeInFinal = i === 0; });
   o.includeInFinal = false;
   if (dup) o.scopes.forEach(s => s.id = uid());
@@ -2289,7 +2304,7 @@ function summaryCols(est) {
     customer_address: est.address || null, customer_phone: est.phone || null, customer_email: est.email || null,
     estimator_name: est.estimator || null, estimate_date: est.date || null,
     total_cost: r2(best.cost || 0), customer_price: r2(best.price || 0), margin_percent: best.margin ?? null, royalty_percent: best.royalty ?? null,
-    labor_hours: r2(best.L || 0), crew_days: best.days || null, crm_deal_id: est.crmDealId || null, revenue_before_fees: r2(best.revBeforeFees || 0),
+    labor_hours: r2(best.L || 0), crew_days: best.days || null, crm_deal_id: est.crmDealId || null, revenue_before_fees: r2(best.rbfNet ?? best.revBeforeFees ?? 0),
     ...actualsCols(est, rules),
     data: est, updated_at: new Date().toISOString(),
   };
@@ -2450,8 +2465,8 @@ async function loadPricing() {
         // Residential $/bd ft comes from the price list unless Settings pins it. Commercial $/bd ft (0.49 / 0.11) is set in Settings —
         // the sheet's commercial $/bd ft is typed, not $/gal ÷ bd ft per gal, so it can't be derived from the gallon price.
         const pinned = (_storedSettings.materialPricing || {}).spf || {};
-        if (pp && !(pinned.res && pinned.res[k] != null)) RULES.materialPricing.spf.res[k] = pp;
-        if (com && !((_storedSettings.spfGallon || {})[k] || {}).price) RULES.spfGallon[k].price = com;   // actual $/gal (Actuals)
+        if (pp && !(pinned.res && pinned.res[k] != null)) { RULES.materialPricing.spf.res[k] = pp; _fromPriceList['materialPricing.spf.res.' + k] = pp; }
+        if (com && !((_storedSettings.spfGallon || {})[k] || {}).price) { RULES.spfGallon[k].price = com; _fromPriceList['spfGallon.' + k + '.price'] = com; }   // actual $/gal (Actuals)
         return;
       }
       if (ci.category === 'Insulation') {
@@ -2663,7 +2678,7 @@ function renderSettings() {
         <tr><td>Fiberglass Jet Stream Ultra $/bag — Res · Commercial</td><td>${n('materialPricing.blow.res.jetstream', R.materialPricing.blow.res.jetstream, '0.01')} ${n('materialPricing.blow.commercial.jetstream', R.materialPricing.blow.commercial.jetstream, '0.01')}</td></tr>
         <tr><td>Closed cell $/bd ft — Res · Commercial</td><td>${n('materialPricing.spf.res.cc', R.materialPricing.spf.res.cc, '0.01')} ${n('materialPricing.spf.commercial.cc', R.materialPricing.spf.commercial.cc, '0.01')}</td></tr>
         <tr><td>Open cell $/bd ft — Res · Commercial</td><td>${n('materialPricing.spf.res.oc', R.materialPricing.spf.res.oc, '0.01')} ${n('materialPricing.spf.commercial.oc', R.materialPricing.spf.commercial.oc, '0.01')}</td></tr>
-        <tr><td>Royalty added to trip, fuel, per diem &amp; lodging % <span class="muted small">(after the margin)</span></td><td>${n('additionalMarkup.travelPct', R.additionalMarkup.travelPct)}</td></tr>
+        <tr><td>Older quotes only: % added to trip, fuel, per diem &amp; lodging <span class="muted small">(current quotes add the royalty % above instead)</span></td><td>${n('additionalMarkup.travelPct', R.additionalMarkup.travelPct)}</td></tr>
         <tr><td>Mobilization hrs per installer per day (commercial only) · flat $/hr</td><td>${n('mobilization.hrsPerInstallerPerDay', R.mobilization.hrsPerInstallerPerDay, '0.25')} ${n('rates.mobilization', R.rates.mobilization, '0.25')}</td></tr>
         <tr><td>Equipment fuel $/hr of job time</td><td>${n('rates.generatorFuel', R.rates.generatorFuel, '0.05')}</td></tr>
       </table></div>
@@ -2705,7 +2720,18 @@ function diffObj(base, cur) {
   if (typeof cur !== 'object' || cur === null || Array.isArray(cur)) return cur;
   const out = {}; for (const k of Object.keys(cur)) { const d = diffObj(base ? base[k] : undefined, cur[k]); if (d !== undefined) out[k] = d; } return out;
 }
-let _loadedRates = {}, _storedSettings = {};
+let _loadedRates = {}, _storedSettings = {}, _fromPriceList = {};   // _fromPriceList: values filled from the price list (never pinned by a Settings save)
+function dropPriceListPins(over) {   // Dec 2 2026: saving Settings no longer freezes price-list prices (SPF $/bd ft, $/gal) unless they were edited here
+  Object.entries(_fromPriceList).forEach(([path, v]) => {
+    const p = path.split('.'), get = o => p.reduce((a, k) => a == null ? a : a[k], o);
+    if (get(RULES) !== v || get(_storedSettings) != null) return;
+    const stack = [over]; let o = over;
+    for (let i = 0; i < p.length - 1; i++) { if (!o || typeof o !== 'object') return; o = o[p[i]]; stack.push(o); }
+    if (!o || typeof o !== 'object') return; delete o[p[p.length - 1]];
+    for (let i = p.length - 2; i >= 0; i--) { if (stack[i + 1] && typeof stack[i + 1] === 'object' && !Object.keys(stack[i + 1]).length) delete stack[i][p[i]]; else break; }
+  });
+  return over;
+}
 function snapshotRates() { ['rates', 'trip', 'margin', 'royalty'].forEach(k => _loadedRates[k] = JSON.stringify(RULES[k])); }
 async function saveSettings() {
   document.querySelectorAll('[data-set]').forEach(el => {
@@ -2713,7 +2739,7 @@ async function saveSettings() {
     let v = el.dataset.emp ? el.value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(p => p[0]).map(p => ({ name: p[0], role: p[1] || 'Installer', rate: num(p[2]) })) : el.dataset.list ? el.value.split(',').map(x => x.trim()).filter(Boolean) : el.dataset.str ? el.value : num(el.value);
     setDeep(RULES, el.dataset.set, v);
   });
-  const over = diffObj(DEFAULT_RULES, RULES) || {};
+  const over = dropPriceListPins(diffObj(DEFAULT_RULES, RULES) || {});
   // Pay rates / trip / margin normally come from the GM settings (app_settings);
   // only pin them here if they were edited on this screen.
   // Pin only the individual fields that changed (e.g. editing fuel $/hr must not freeze every pay rate).
@@ -2868,7 +2894,7 @@ function scopeName(s) { return s.location === 'Other' ? (s.locLabel || 'Other') 
 function scopeDescription(s, r) {
   let d = METHOD_PLAIN[s.method] || '';
   if (s.method === 'spf' || s.method === 'crawl_joist_spf') d = `${(s.spfType === 'oc' ? 'Open-cell' : 'Closed-cell')} ${d.toLowerCase()}`;
-  if (['batt_wall', 'batt_ceiling', 'crawl_batt'].includes(s.method)) { const m = r.materials.find(x => x.kind === 'batt'); if (m) d += ` — ${m.name.replace(/\s+\d+(\.\d+)?"$/, '')}`; }
+  if (['batt_wall', 'batt_ceiling', 'crawl_batt'].includes(s.method)) { const m = r.materials.find(x => x.kind === 'batt'); if (m) { if (/Rockwool/.test(m.name)) d = d.replace('Fiberglass batt', 'Mineral wool (Rockwool) batt'); d += ` — ${m.name.replace(/\s+\d+(\.\d+)?"$/, '')}`; } }
   if (['open_attic', 'tight_attic', 'net_blow'].includes(s.method)) { const m = r.materials.find(x => x.kind === 'blow'); if (m) d += ` — ${m.name}`; }
   if (s.method === 'open_attic' && r.ceilingNetSqft && r.materials.some(m => /Netting/.test(m.name) && m.qty > 0)) d += ' — with ceiling netting';
   if (r.bdft) d += ` — approx. ${fmtN(spfThickness({ ...s, spfType: s.method === 'crawl_found_spf' ? 'cc' : s.spfType }, RULES), 1)}″ thick`;
@@ -2933,7 +2959,7 @@ function openProposal(mode) {
     ${res.map((r, k) => { const i = idx[k]; return `<h2>${res.length > 1 ? esc(e.options[i].name) : 'Scope of work'}</h2>
       <table><thead><tr><th>Area</th><th>Insulation</th><th>R-value</th><th style="text-align:right">Sq ft</th>${itemized ? '<th style="text-align:right">Price</th>' : ''}</tr></thead><tbody>
       ${r.scopes.map((x, j) => `<tr><td><b>${esc(scopeName(x.scope))}</b>${x.scope.comment ? `<div style="font-size:.8rem;color:#5d6b7a">${esc(x.scope.comment)}</div>` : ''}</td>
-        <td>${esc(scopeDescription(x.scope, x.r) || x.scope.comment || '')}</td><td>${x.scope.rValue && !['foam_pack', 'attic_removal', 'crawl_removal', 'encapsulation', 'coating'].includes(x.scope.method) ? 'R-' + esc(x.scope.rValue) : '—'}</td>
+        <td>${esc(scopeDescription(x.scope, x.r) || x.scope.comment || '')}</td><td>${x.scope.rValue && !['foam_pack', 'attic_removal', 'crawl_removal', 'encapsulation', 'coating'].includes(x.scope.method) ? 'R-' + esc(scopeRValue(x.scope)) : '—'}</td>
         <td style="text-align:right">${fmtN(x.r.sqft)}</td>${priceTd(lines[k][j])}</tr>`).join('')}
       ${r.misc.length ? r.misc.map((m, j) => `<tr><td colspan="3">${esc(m.name)}</td><td style="text-align:right">${fmtN(m.qty)}</td>${priceTd(lines[k][r.scopes.length + j])}</tr>`).join('') : ''}
       ${itemized && useFinal && res.length > 1 ? `<tr class="p-sub"><td colspan="4" style="text-align:right">${esc(e.options[i].name)} subtotal</td><td style="text-align:right;white-space:nowrap">${money(lines[k].reduce((a, v) => a + v, 0))}</td></tr>` : ''}
@@ -2987,7 +3013,7 @@ function estTabsHtml() {
 }
 function setEstTab(t) {
   if (t === 'actuals' && !S.est.id) return toast('Save the estimate first, then enter actuals once the job is finished.', 'error');
-  S.estTab = t; renderEstimate(); window.scrollTo(0, 0);
+  S.estTab = t; document.body.classList.toggle('est-view', S.view === 'estimate' && t !== 'actuals'); renderEstimate(); window.scrollTo(0, 0);
 }
 function ensureActuals() {
   const e = S.est;
@@ -3920,7 +3946,7 @@ let _email = null;                                   // { cfg, draft }
 const emFmtDate = v => { if (!v) return '—'; const d = new Date(v + 'T00:00:00'); return isNaN(d) ? '—' : `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}/${d.getFullYear()}`; };
 const emFmtTime = v => { if (!v) return '—'; const [h, m] = v.split(':'); const hr = parseInt(h); return `${hr > 12 ? hr - 12 : hr || 12}:${m} ${hr >= 12 ? 'PM' : 'AM'}`; };
 const emQty = q => (Math.round(num(q) * 100) / 100).toLocaleString('en-US');
-const emUnit = (u, q) => { u = u || 'each'; if (u === 'each') return ''; return num(q) === 1 || /s$|ft|sf|sq ft/.test(u) ? u : u + 's'; };
+const emUnit = (u, q) => { u = u || 'each'; if (u === 'each') return ''; return num(q) === 1 || /s$|ft|sf|sq ft/.test(u) ? u : /(x|ch|sh)$/.test(u) ? u + 'es' : u + 's'; };   // box → boxes
 function emMaterials(r) {
   const lines = [...(r.scopeMats || []), ...(r.autoMats || []), ...(r.misc || [])].filter(m => m && m.name && num(m.qty) > 0);
   return lines.map(m => `${emQty(m.qty)} ${emUnit(m.unit, m.qty)} ${m.name}`.replace(/\s+/g, ' ').trim()).join('\n') || 'None listed';   // one per line
@@ -3936,7 +3962,7 @@ function emailCfgForEstimate(e) {
     const lines = (o.scopes || []).filter(s => num(s.sqft) > 0 || s.method === 'foam_pack').map(s => {
       const m = METHODS[s.method] || {}, loc = s.location === 'Other' ? (s.locLabel || 'Other') : s.location;
       const lab = m.label || s.method, same = loc && lab.toLowerCase().startsWith(loc.toLowerCase());
-      return `${same ? '' : (loc || 'Scope') + ' — '}${lab}${num(s.rValue) ? ' R-' + num(s.rValue) : ''}${num(s.sqft) ? ' · ' + fmtN(num(s.sqft)) + ' sf' : ''}`;
+      return `${same ? '' : (loc || 'Scope') + ' — '}${lab}${num(s.rValue) ? ' R-' + scopeRValue(s) : ''}${num(s.sqft) ? ' · ' + fmtN(num(s.sqft)) + ' sf' : ''}`;
     });
     return (named ? o.name + ':\n' : '') + (lines.join('\n') || '(no scopes yet)');
   }).join('\n\n');
@@ -3951,7 +3977,7 @@ function emailCfgForEstimate(e) {
     key: e, kind: 'estimate',
     subjectName: name,
     estimator: e.estimator, address: e.address, leadSource: '',
-    projectType: e.projectType === 'commercial' ? 'Commercial (New Construction)' : 'Residential (New Construction)',
+    projectType: e.projectType === 'commercial' ? (e.construction === 'retrofit' ? 'Commercial (Retrofit)' : 'Commercial (New Construction)') : 'Residential (New Construction)',
     scope: scopeTxt, height: heights.length ? heights.map(h => h + ' ft').join(', ') : '', hours: hrs, bonus, notes: '',
     hoursFor: hrsFor, bonusFor, scopeFor,
     priceLabel: 'Total Amount', showMargin: true,

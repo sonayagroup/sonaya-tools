@@ -396,6 +396,14 @@ body {
 .su-status.carried { background: var(--status-warn-bg); color: var(--status-warn); }
 .su-status.open { background: var(--surface-page); color: var(--text-muted); }
 .su-target { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-chart); margin-bottom: 10px; }
+.ui-dlg-back { position: fixed; inset: 0; background: rgba(0,0,0,.45); z-index: 5000; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ui-dlg { background: var(--surface-card); color: var(--text-primary); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,.3); width: 100%; max-width: 420px; padding: 18px; }
+.ui-dlg-t { font-weight: 800; font-size: 15px; margin-bottom: 8px; }
+.ui-dlg-b { font-size: 14px; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-dlg-a { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.ui-dlg-a button { border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 8px; padding: 7px 14px; font: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.ui-dlg-a button.o { background: var(--brand-teal); border-color: var(--brand-teal); color: var(--surface-card); }
+.ui-dlg-a button.o.danger { background: var(--status-critical); border-color: var(--status-critical); color: #fff; }
 .su-pd-day { display: inline-block; font-size: 11.5px; font-weight: 700; border-radius: 6px; padding: 1px 6px; background: var(--surface-page); margin: 1px 2px 1px 0; }
 .su-pd-day.good { background: var(--status-good-bg); color: var(--status-good); }
 .su-pd-day.bad { background: var(--status-critical-bg); color: var(--status-critical); }
@@ -1747,25 +1755,44 @@ async function renderAdminUsersTab() {
   }
 }
 
+/* In-page alert / confirm (bug test 12/2/2026): native alert()/confirm() block the whole page — never used. */
+function uiDialog({ title, body, ok = 'OK', cancel = null, danger = false }) {
+  return new Promise(resolve => {
+    const w = document.createElement('div');
+    w.className = 'ui-dlg-back'; w.setAttribute('role', 'dialog'); w.setAttribute('aria-modal', 'true');
+    w.innerHTML = `<div class="ui-dlg"><div class="ui-dlg-t">${crmEsc(title || '')}</div><div class="ui-dlg-b"></div><div class="ui-dlg-a">${cancel ? `<button type="button" class="c">${crmEsc(cancel)}</button>` : ''}<button type="button" class="o${danger ? ' danger' : ''}">${crmEsc(ok)}</button></div></div>`;
+    const b = w.querySelector('.ui-dlg-b'); if (body instanceof Node) b.appendChild(body); else b.textContent = body || '';
+    const done = (v) => { w.remove(); document.removeEventListener('keydown', key, true); resolve(v); };
+    const key = (e) => { if (e.key === 'Escape') { e.stopPropagation(); done(false); } };
+    w.querySelector('.o').onclick = () => done(true);
+    const c = w.querySelector('.c'); if (c) c.onclick = () => done(false);
+    w.addEventListener('click', e => { if (e.target === w) done(false); });
+    document.addEventListener('keydown', key, true);
+    document.body.appendChild(w); w.querySelector('.o').focus();
+  });
+}
+function uiAlert(msg, title) { return uiDialog({ title: title || 'Something went wrong', body: msg }); }
+function uiConfirm(msg, ok, danger) { return uiDialog({ title: 'Please confirm', body: msg, ok: ok || 'Yes', cancel: 'Cancel', danger }); }
 async function handleAdminToggleRole(userId, newRole) {
   try { await callAdminUsersEdge('update', { body: { user_id: userId, role: newRole } }); await renderAdminUsersTab(); }
-  catch (err) { alert('Could not update role: ' + err.message); }
+  catch (err) { uiAlert('Could not update role: ' + err.message); }
 }
 async function handleAdminToggleActive(userId, isActive) {
   try { await callAdminUsersEdge('update', { body: { user_id: userId, is_active: !isActive } }); await renderAdminUsersTab(); }
-  catch (err) { alert('Could not update status: ' + err.message); }
+  catch (err) { uiAlert('Could not update status: ' + err.message); }
 }
 async function handleAdminToggleNotify(userId, current) {
   try { await callAdminUsersEdge('update', { body: { user_id: userId, notify_crm_followups: !current } }); await renderAdminUsersTab(); }
-  catch (err) { alert('Could not update notification setting: ' + err.message); }
+  catch (err) { uiAlert('Could not update notification setting: ' + err.message); }
 }
 async function handleAdminResetPassword(userId, email) {
-  if (!confirm(`Reset the password for ${email}? They'll be emailed a new temporary password.`)) return;
+  if (!(await uiConfirm(`Reset the password for ${email}? They'll be emailed a new temporary password.`, 'Reset password'))) return;
   try {
     const { temp_password, emailed, email_error } = await callAdminUsersEdge('reset_password', { body: { user_id: userId, send_email: true } });
     const emailNote = emailed ? `Emailed to ${email}.` : `Could NOT email them (${email_error || 'unknown error'}) — share this password directly.`;
-    alert(`New temporary password for ${email}:\n\n${temp_password}\n\n${emailNote}`);
-  } catch (err) { alert('Could not reset password: ' + err.message); }
+    const box = document.createElement('div'); box.innerHTML = `<div>New temporary password for ${crmEsc(email)}:</div><div style="font:700 16px/1.4 ui-monospace,monospace;margin:8px 0;user-select:all;">${crmEsc(temp_password)}</div><div>${crmEsc(emailNote)}</div>`;
+    await uiDialog({ title: 'Password reset', body: box });
+  } catch (err) { uiAlert('Could not reset password: ' + err.message); }
 }
 
 function openAdminInviteModal() {
@@ -3884,7 +3911,7 @@ document.getElementById('salesApplyBtn').addEventListener('click', () => {
   const from = document.getElementById('salesFromInput').value;
   const through = document.getElementById('salesThroughInput').value;
   if (!from || !through) return;
-  if (from > through) { alert('The start date must be on or before the end date.'); return; }
+  if (from > through) { uiAlert('The start date must be on or before the end date.', 'Check the dates'); return; }
   loadSalesRange('custom', from, through, `${from} – ${through}`);
 });
 
@@ -4213,9 +4240,10 @@ async function crmAddActivityNote() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     textEl.value = '';
     ehMarkDirty();
+    if (typeof t221Refresh === 'function') t221Refresh(true).catch(() => {});
     await crmRenderActivityPanel(crmEditingId);
   } catch (err) {
-    alert('Could not add the note: ' + err.message);
+    uiAlert('Could not add the note: ' + err.message);
   } finally {
     textEl.disabled = false; actorEl.disabled = false; if (addBtn) addBtn.disabled = false;
   }
@@ -4238,7 +4266,7 @@ async function crmSaveActivityEdit(activityId) {
     crmActivityEditingId = null;
     await crmRenderActivityPanel(crmEditingId);
   } catch (err) {
-    alert('Could not save the edit: ' + err.message);
+    uiAlert('Could not save the edit: ' + err.message);
   }
 }
 function crmDeleteActivityNote(activityId) {
@@ -4258,7 +4286,7 @@ async function crmConfirmDeleteActivity(activityId) {
     crmActivityDeletingId = null;
     await crmRenderActivityPanel(crmEditingId);
   } catch (err) {
-    alert('Could not delete this entry: ' + err.message);
+    uiAlert('Could not delete this entry: ' + err.message);
   }
 }
 
@@ -4611,7 +4639,7 @@ async function crmQuickTouch(id, kind, btn, note, temp) {
   const d = d0, nx = d && crmTempNext(d.stage, temp);
   if (!d || !nx) return;
   document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = true; });
-  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, temperature: crmTempOf(d) };
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, temperature: crmTempOf(d), last_activity_at: d.last_activity_at || null };
   const inStage = crmDeals.filter(x => x.stage === nx.stage && x.id !== id), nowIso = new Date().toISOString();
   const actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
   const q = CRM_QUICK[kind];
@@ -4646,7 +4674,7 @@ async function crmEstQuick(id, action, btn, note, days) {
   const d = crmDeals.find(x => x.id === id);
   if (!d || !CRM_ESTIMATE_ACTIVE.includes(d.stage)) return;
   document.querySelectorAll(`[onclick^="crmEstQuick('${id}'"]`).forEach(b => { b.disabled = true; });
-  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, due_complete: !!d.due_complete };
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, due_complete: !!d.due_complete, last_activity_at: d.last_activity_at || null };
   const nowIso = new Date().toISOString(), actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
   let patch, detail, msg;
   if (action === 'won' || action === 'lost') {
@@ -4700,7 +4728,7 @@ async function crmQuickUndo() {
   const q = crmQuick; crmQuick = null;
   if (!q) return;
   try {
-    await crmUpdateDeal(q.id, Object.assign({ stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() }, 'due_complete' in q.prev ? { due_complete: q.prev.due_complete } : {}, 'temperature' in q.prev ? { temperature: q.prev.temperature } : {}));
+    await crmUpdateDeal(q.id, Object.assign({ stage: q.prev.stage, position: q.prev.position, next_followup_date: q.prev.next_followup_date, updated_at: new Date().toISOString() }, 'due_complete' in q.prev ? { due_complete: q.prev.due_complete } : {}, 'temperature' in q.prev ? { temperature: q.prev.temperature } : {}, 'last_activity_at' in q.prev ? { last_activity_at: q.prev.last_activity_at } : {}));
     if (q.actId) await fetch(`${CRM_ACTIVITY_REST}?id=eq.${q.actId}`, { method: 'DELETE', headers: CRM_HEADERS });
     ehMarkDirty();
     crmQuickToast('<span class="msg">Undone</span>', 2500);
@@ -4840,7 +4868,7 @@ async function crmHandleDrop(e, columnEl, stageName) {
     if (fromStage !== stageName) await crmLogActivity(id, 'stage_change', `Moved from ${fromStage} to ${stageName}`);
     await renderCrmTab();
   } catch (err) {
-    alert('Could not move the deal: ' + err.message);
+    uiAlert('Could not move the deal: ' + err.message);
   }
 }
 
@@ -4861,7 +4889,7 @@ function openCrmDealModal(id, presetStage) {
   document.getElementById('crmStageModalBody').innerHTML = `
     <div class="crm-form-row"><label>Deal / Company Name</label><input class="crm-form-input" id="crmFName" value="${crmEsc(deal ? deal.name : '')}" placeholder="e.g. Smith Residence"></div>
     <div class="crm-form-grid" style="grid-template-columns:1fr 1fr 1fr;">
-      <div class="crm-form-row"><label>Stage</label><select class="crm-form-select" id="crmFStage">${stageOptions}</select></div>
+      <div class="crm-form-row"><label>Stage</label><select class="crm-form-select" id="crmFStage" onchange="const r=document.getElementById('crmFTempRow');if(r)r.style.display=(CRM_PROSPECT_ACTIVE.includes(this.value)||this.value==='Prospecting On Hold')?'':'none'">${stageOptions}</select></div>
       <div class="crm-form-row"><label>Market</label><select class="crm-form-select" id="crmFMarket">${marketOptions}</select></div>
       <div class="crm-form-row"><label>Estimate Value ($)</label><input class="crm-form-input" id="crmFValue" type="number" min="0" step="1" value="${deal && deal.value != null ? deal.value : ''}" placeholder="Optional"></div>
     </div>
@@ -4881,7 +4909,7 @@ function openCrmDealModal(id, presetStage) {
         <button type="button" class="crm-btn crm-btn-secondary" style="padding:7px 10px;font-size:12px;white-space:nowrap;" onclick="document.getElementById('crmFFollowup').value=''">Clear</button>
       </div>
     </div>
-    <div class="crm-form-row" id="crmFTempRow"><label>How receptive? <span style="font-weight:400;color:var(--text-muted);">(prospects — Hot: follow up every 5 days and shows first; Cold: every 30 days; Warm: normal 7 / 14 / 30)</span></label>
+    <div class="crm-form-row" id="crmFTempRow" style="${deal && !(CRM_PROSPECT_ACTIVE.includes(deal.stage) || deal.stage === 'Prospecting On Hold') ? 'display:none' : ''}"><label>How receptive? <span style="font-weight:400;color:var(--text-muted);">(prospects — Hot: follow up every 5 days and shows first; Cold: every 30 days; Warm: normal 7 / 14 / 30)</span></label>
       <div class="crm-temp-pick" role="group" aria-label="How receptive?" style="margin:0;">${CRM_TEMP_ORDER.map(t => `<button type="button" data-t="${t}" aria-pressed="${!!deal && crmTempOf(deal) === t}" onclick="crmFTempPick('${t}')">${CRM_TEMPS[t].icon ? CRM_TEMPS[t].icon + ' ' : ''}${CRM_TEMPS[t].label}</button>`).join('')}<input type="hidden" id="crmFTemp" value="${deal ? crmTempOf(deal) || '' : ''}"></div>
     </div>
     <div class="crm-form-grid" style="grid-template-columns:1fr 1fr 1fr;">
@@ -4946,7 +4974,9 @@ async function crmSaveCurrentDeal() {
   const contact_name = document.getElementById('crmFContact').value.trim() || null;
   const contact_phone = crmFmtPhone(document.getElementById('crmFPhone').value) || null;
   const contact_email = document.getElementById('crmFEmail').value.trim() || null;
-  const temperature = (document.getElementById('crmFTemp') || {}).value || null;
+  // Receptiveness only applies to prospects; any other stage keeps whatever was there (bug test 12/2/2026).
+  const tempPicked = (document.getElementById('crmFTemp') || {}).value || null;
+  const temperature = (CRM_PROSPECT_ACTIVE.includes(stage) || stage === 'Prospecting On Hold') ? tempPicked : (crmEditingId ? crmTempOf(crmDeals.find(d => d.id === crmEditingId)) : null);
   const nowIso = new Date().toISOString();
   const saveBtn = document.querySelector('#crmStageModalFooter .crm-btn-primary');
   if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026'; }
@@ -4998,14 +5028,14 @@ async function crmSaveCurrentDeal() {
 }
 async function crmDeleteCurrentDeal() {
   if (!crmEditingId) return;
-  if (!confirm('Archive this deal? It will be removed from the board (not permanently deleted).')) return;
+  if (!(await uiConfirm('Archive this deal? It will be removed from the board (not permanently deleted).', 'Archive', true))) return;
   try {
     await crmArchiveDeal(crmEditingId);
     await crmLogActivity(crmEditingId, 'archived', null);
     closeCrmStageModal();
     await renderCrmTab();
   } catch (err) {
-    alert('Could not archive: ' + err.message);
+    uiAlert('Could not archive: ' + err.message);
   }
 }
 
@@ -5152,7 +5182,7 @@ async function crmHandleRestoreClick(id, btnEl) {
     crmArchivedDeals = await crmFetchArchivedDeals();
     crmRenderArchivedResults();
   } catch (err) {
-    alert('Could not restore: ' + err.message);
+    uiAlert('Could not restore: ' + err.message);
     btnEl.disabled = false;
     btnEl.textContent = 'Restore';
   }
@@ -5881,9 +5911,8 @@ function suRepHtml(cfg) {
   const pros = suProspecting(cfg.name);
   const sinceISO = standup.lastMeeting ? standup.lastMeeting.held_on : yday;
   const wins = suWinsSince(cfg.name, sinceISO);
-  const touchesY = suProspectTouches(cfg.name, yday, yday);
-  const touchesToday = suProspectTouches(cfg.name, today, today);
-  const touchesWeek = suProspectTouches(cfg.name, week, today);
+  // Daily prospecting (12/2/2026 rule) instead of the old raw touch count.
+  const pdY = suPd(cfg.name, yday), pdT = suPd(cfg.name, today), pdW = suPdWeek(cfg.name, today);
   const ft = suFollowThrough(standup.commitments.filter(c => suSameRep(c.rep, cfg.name) && standup.lastMeeting && c.meeting_id === standup.lastMeeting.id));
 
   let goalChip;
@@ -5900,7 +5929,7 @@ function suRepHtml(cfg) {
   }
   const chips = goalChip + suHealthChipHtml(cfg.name)
     + `<div class="su-chip"><div class="l">Open estimates</div><div class="v">${fmtMoneyCompact(est.openValue)}</div><div class="s">${est.open.length} in last ${cfg.windowDays}d</div></div>`
-    + `<div class="su-chip ${touchesY > 0 ? '' : 'bad'}"><div class="l">Prospect touches</div><div class="v">${touchesY}</div><div class="s">${suDayName(yday).split(',')[0]} · ${touchesWeek} this week</div></div>`
+    + `<div class="su-chip ${!pdY ? '' : pdY.full ? 'good' : pdY.required ? 'bad' : ''}"><div class="l">Prospecting ${suDayName(yday).split(',')[0]}</div><div class="v">${pdY ? pdY.total + '/8' : '—'}</div><div class="s">${pdY ? `2-2-1 ${pdY.credit221}/5 · f/u ${pdY.fu}/3${pdY.required ? '' : ' · bonus day'}` : t221.loaded ? 'new rule starts ' + suShort(PD_START) : 'loading…'}</div></div>`
     + `<div class="su-chip ${ft.pct == null ? '' : ft.pct >= 0.8 ? 'good' : ft.pct >= 0.5 ? 'warn' : 'bad'}"><div class="l">Follow-through</div><div class="v">${ft.pct == null ? '—' : Math.round(ft.pct * 100) + '%'}</div><div class="s">${ft.reviewed ? `${ft.done}/${ft.reviewed} from last stand-up` : 'nothing reviewed yet'}</div></div>`;
 
   const winsHtml = wins.length
@@ -5945,7 +5974,7 @@ function suRepHtml(cfg) {
       <div class="su-panel">
         <h3>3 · Prospecting <span class="su-h-sub">${pros.wonCount} prospect${pros.wonCount === 1 ? '' : 's'} won in 30d</span></h3>
         ${suPdHtml(cfg.name)}
-        <div class="su-sub">Pipeline <span>${touchesY} touches ${suDayName(yday).split(',')[0]} · ${touchesWeek} this week</span></div>
+        <div class="su-sub">Pipeline <span>${pdW && pdW.req ? `${pdW.full} of ${pdW.req} required day${pdW.req === 1 ? '' : 's'} done this week · ` : ''}${pdT ? `today ${pdT.total}/8` : ''}</span></div>
         <div class="su-stage-strip">${strip}</div>
         <div class="su-sub">Follow-ups due <span>${dueItems.length}</span></div>
         ${suList(dueItems, 'No prospect follow-ups due.', 4)}
@@ -5970,6 +5999,16 @@ function suPdHtml(rep) {
     <div class="su-item-meta" style="margin-top:4px;">${days || '—'}${days.includes('*') ? ' <span style="opacity:.7">(* bonus day)</span>' : ''}</div>
   </div>`;
 }
+function suPd(rep, day) {
+  if (typeof pdDay !== 'function' || !t221.loaded || day < PD_START) return null;
+  if (!suPd._src || suPd._at !== t221.at) { suPd._src = { t221rows: t221.rows, acts: t221.acts || [], dealById: suDealsById() }; suPd._at = t221.at; }
+  return pdDay(rep, day, suPd._src);
+}
+function suPdWeek(rep, today) {
+  if (typeof pdDay !== 'function' || !t221.loaded) return null;
+  const days = t221WeekDays(today).filter(d => d >= PD_START && pdIsRequired(d) && (d < today || suPd(rep, d).full));
+  return { req: days.length, full: days.filter(d => suPd(rep, d).full).length };
+}
 function suScoreboardHtml() {
   const today = suTodayISO();
   const yday = suPrevBizDay(today);
@@ -5980,9 +6019,9 @@ function suScoreboardHtml() {
     const y = suBooked(cfg.name, yday, yday), w = suBooked(cfg.name, week, today), m = suBooked(cfg.name, monthStart, today);
     const est = suEstimates(cfg);
     const sentY = suSent(cfg.name, yday, yday), sentW = suSent(cfg.name, week, today);
-    const touchY = suProspectTouches(cfg.name, yday, yday), touchW = suProspectTouches(cfg.name, week, today);
+    const pdY = suPd(cfg.name, yday), pdW = suPdWeek(cfg.name, today);
     const ft = suFollowThrough(standup.commitments.filter(c => suSameRep(c.rep, cfg.name) && standup.lastMeeting && c.meeting_id === standup.lastMeeting.id));
-    tY += y.sum; tW += w.sum; tM += m.sum; tOpen += est.openValue; tSentW += sentW; tTouch += touchY;
+    tY += y.sum; tW += w.sum; tM += m.sum; tOpen += est.openValue; tSentW += sentW; tTouch += pdY ? pdY.total : 0;
     const goal = cfg.goal === 'daily' ? `${fmtMoneyCompact(standup.goals.daily[cfg.name] || 6500)}/day` : `${fmtMoneyCompact(standup.goals.monthly[cfg.name] || 125000)}/mo`;
     return `<tr>
       <td>${crmEsc(cfg.name)}<div class="su-score-sub">goal ${goal}</div></td>
@@ -5991,13 +6030,13 @@ function suScoreboardHtml() {
       <td>${fmtMoney(m.sum)}</td>
       <td>${sentY}<div class="su-score-sub">${sentW} this week</div></td>
       <td>${fmtMoney(est.openValue)}<div class="su-score-sub">${est.open.length} open</div></td>
-      <td>${touchY}<div class="su-score-sub">${touchW} this week</div></td>
+      <td>${pdY ? pdY.total + '/8' : '—'}<div class="su-score-sub">${pdW && pdW.req ? `${pdW.full} of ${pdW.req} required days this week` : ''}</div></td>
       <td>${ft.pct == null ? '&mdash;' : Math.round(ft.pct * 100) + '%'}<div class="su-score-sub">${ft.reviewed ? ft.done + '/' + ft.reviewed : 'not reviewed'}</div></td>
     </tr>`;
   }).join('');
-  return `<div class="section-title" style="margin-top:0;">Scoreboard <span class="section-title-sub">— booked = accepted in ServiceMinder; prospect touches = notes / stage moves logged on prospecting deals in the CRM</span></div>
+  return `<div class="section-title" style="margin-top:0;">Scoreboard <span class="section-title-sub">— booked = accepted in ServiceMinder; prospecting = 2-2-1 (5) + 3 follow-ups a day, required Tue / Wed / Thu</span></div>
     <div class="store-table-wrap"><table class="store-table su-score-table">
-      <thead><tr><th>Rep</th><th>Booked ${suDayName(yday).split(',')[0]}</th><th>Booked this week</th><th>Booked MTD</th><th>Estimates sent ${suDayName(yday).split(',')[0]}</th><th>Open estimates</th><th>Prospect touches ${suDayName(yday).split(',')[0]}</th><th>Follow-through</th></tr></thead>
+      <thead><tr><th>Rep</th><th>Booked ${suDayName(yday).split(',')[0]}</th><th>Booked this week</th><th>Booked MTD</th><th>Estimates sent ${suDayName(yday).split(',')[0]}</th><th>Open estimates</th><th>Prospecting ${suDayName(yday).split(',')[0]}</th><th>Follow-through</th></tr></thead>
       <tbody>${rows}<tr><td>Team</td><td>${fmtMoney(tY)}</td><td>${fmtMoney(tW)}</td><td>${fmtMoney(tM)}</td><td>&mdash;<div class="su-score-sub">${tSentW} this week</div></td><td>${fmtMoney(tOpen)}</td><td>${tTouch}</td><td></td></tr></tbody>
     </table></div>
     ${suHealthTableHtml()}
@@ -6046,7 +6085,7 @@ function suHomeHtml() {
   const m = standup.meeting;
   const planned = STANDUP_STEP_SECONDS.scoreboard + STANDUP_STEP_SECONDS.rep * STANDUP_REPS.length + STANDUP_STEP_SECONDS.wrap;
   const agenda = [
-    ['Scoreboard', 'Booked yesterday / this week vs goal, estimates sent, prospect touches', STANDUP_STEP_SECONDS.scoreboard],
+    ['Scoreboard', 'Booked yesterday / this week vs goal, estimates sent, daily prospecting', STANDUP_STEP_SECONDS.scoreboard],
     ...STANDUP_REPS.map(r => [r.name, 'Follow-through on last commitments → estimates → prospecting → new commitments', STANDUP_STEP_SECONDS.rep]),
     ['Wrap-up', 'Read back commitments, notes', STANDUP_STEP_SECONDS.wrap],
   ].map(([t, d, s]) => `<li><div><b>${crmEsc(t)}</b><div class="su-item-meta">${d}</div></div><span class="t">${suClock(s)}</span></li>`).join('');
@@ -6441,7 +6480,7 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
       if (d2.length) {
         const info = d2.map(d => pdDay(cfg.name, d, pdS));
         const sum = info.reduce((a, x) => a + x.fu, 0), full = info.filter(x => x.fu >= PD_FU);
-        const names = (x) => x.ex.slice(x.exUsed).map(e => e.d.name).slice(0, 4).join(', ');
+        const names = (x) => x.fuItems.map(e => e.d.name).slice(0, 4).join(', ');
         parts.prospecting = { value: 100 * sum / (PD_FU * info.length), ok: full.length, n: info.length,
           detail: `${full.length} of ${info.length} required day${info.length === 1 ? '' : 's'} with 3 follow-ups · ${sum} of ${PD_FU * info.length} counted`,
           items: info.filter(x => x.fu < PD_FU).map(x => ({ name: dlbl(x.day), note: `${x.fu} of 3 follow-ups`, bad: true })),
@@ -6636,7 +6675,9 @@ async function ehDecide(pid, decision, btn) {
       body: JSON.stringify({ proposal_id: pid, decision, rep: info.rep || null, name: info.name || null, deal_id: deal ? deal.id : null, prev_stage: deal ? deal.stage : null }) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     if (deal) await ehMoveCard(deal, decision === 'won' ? 'Estimate Won' : 'Estimate Lost', `marked ${decision} in Estimator Health`);
+    if (typeof rf !== 'undefined') rf.at = 0;
     await ehRefreshViews(true);
+    if (typeof rfRender === 'function') rfRender();
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = 'Couldn’t save — retry'; }
   }
@@ -6658,7 +6699,9 @@ async function ehUndecide(pid, btn) {
     // Put the card back where it was, if the tap moved it and nobody has moved it since.
     const deal = dec && dec.deal_id && dec.prev_stage ? crmDeals.find(x => x.id === dec.deal_id) : null;
     if (deal && deal.stage === (dec.decision === 'won' ? 'Estimate Won' : 'Estimate Lost')) await ehMoveCard(deal, dec.prev_stage, 'undone in Estimator Health');
+    if (typeof rf !== 'undefined') rf.at = 0;
     await ehRefreshViews(true);
+    if (typeof rfRender === 'function') rfRender();
   } catch (e) {
     if (btn) { btn.disabled = false; btn.textContent = 'Couldn’t undo — retry'; }
   }
@@ -7326,6 +7369,12 @@ function officeChecklistHtml(d) {
    "Assigned tasks done on time" part of the Front Office Health score (scored by the koala-office function). */
 const OF_WEEKDAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 function officeIsAdmin() { return !!(currentUser && currentUser.role === 'admin'); }
+/* Front Office: the office manager can add her own tasks (2026-12-02, per Pranav). They're "Added by" her, can be
+   edited / removed only by her or an admin, send no assignment email, and don't count toward her health score. */
+function officeIsTaskOwner() { const d = office.data; return !!(currentUser && d && d.taskAssignee && d.taskAssignee.id === currentUser.id); }
+function officeCanAddTask() { return officeIsAdmin() || officeIsTaskOwner(); }
+function officeTaskSelf(t) { return !!t && (t.selfAdded != null ? t.selfAdded : (!!t.assignedById && t.assignedById === t.assigneeId)); }
+function officeCanEditTask(t) { return !!t && (officeIsAdmin() || (officeIsTaskOwner() && officeTaskSelf(t) && (t.createdById ? t.createdById === currentUser.id : t.assignedById === currentUser.id))); }
 function officeTask(id) { return ((office.data && office.data.tasks) || []).find(t => t.id === id); }
 function officeTaskWhen(t) {
   if (t.recur === 'daily') return 'Every business day';
@@ -7341,7 +7390,7 @@ function officeTaskChip(t) {
   return '';
 }
 function officeTaskForm(mode, id) {
-  if (!officeIsAdmin()) return;
+  if (mode === 'edit' ? !officeCanEditTask(officeTask(id)) : !officeCanAddTask()) return;
   officeRevokePics(office.taskForm);
   office.taskForm = { mode, id: id || null, confirmDelete: false, pics: [], saving: false };
   renderOffice();
@@ -7363,8 +7412,9 @@ function officeTaskSave() {
   const d = office.data || {};
   const assignee = (d.taskAssignee && d.taskAssignee.id) || v('ofTaskAssignee');
   if (!assignee) { office.error = 'No one is set up to receive tasks yet.'; renderOffice(); return; }
-  const row = { title, notes: v('ofTaskNotes') || null, assignee_id: assignee, assigned_by_id: v('ofTaskAssignedBy') || null, recur,
+  const row = { title, notes: v('ofTaskNotes') || null, assignee_id: assignee, assigned_by_id: officeIsAdmin() ? (v('ofTaskAssignedBy') || null) : undefined, recur,
     due_date: recur === 'none' ? (v('ofTaskDue') || null) : null, weekday: recur === 'weekly' ? Number(v('ofTaskWd') || 5) : null };
+  if (row.assigned_by_id === undefined) delete row.assigned_by_id;
   if (f.saving) return;
   officeTaskCaptureDraft();
   f.saving = true;
@@ -7443,8 +7493,8 @@ function officeTaskFormHtml(d) {
     </div>
     ${existing.length || f.pics.length ? `<div class="of-pics">${existing.map((x, i) => officePicHtml(t.id, x, i)).join('')}${f.pics.map(x => `<span class="of-pic pending" title="${officeEsc(x.file.name)} (not saved yet)"><img src="${x.url}" alt="${officeEsc(x.file.name)}" onerror="this.parentNode.classList.add('noprev')"><span class="of-pic-ph">${officeEsc(officePicExt(x.file.name))}</span><button type="button" class="of-pic-x" aria-label="Remove ${officeEsc(x.file.name)}" onclick="officeFormRemovePic('${x.key}')">&times;</button></span>`).join('')}</div>` : ''}
     <div class="of-task-row">
-      <label>Assigned by <select id="ofTaskAssignedBy" class="of-input">${t && t.assignedById && !assigners.some(u => u.id === t.assignedById) ? `<option value="${officeEsc(t.assignedById)}" selected>${officeEsc(t.assignedByName || 'Unknown')}</option>` : ''}${assigners.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultBy ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>
-      ${fixed ? `<span class="of-task-for">For <b>${officeEsc(fixed.name)}</b></span>` : `<label>Assign to <select id="ofTaskAssignee" class="of-input">${people.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultAssignee ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
+      ${!officeIsAdmin() ? `<span class="of-task-for">Added by <b>you</b></span>` : `<label>Assigned by <select id="ofTaskAssignedBy" class="of-input">${t && t.assignedById && !assigners.some(u => u.id === t.assignedById) ? `<option value="${officeEsc(t.assignedById)}" selected>${officeEsc(t.assignedByName || 'Unknown')}</option>` : ''}${assigners.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultBy ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
+      ${fixed && !officeIsAdmin() ? '' : fixed ? `<span class="of-task-for">For <b>${officeEsc(fixed.name)}</b></span>` : `<label>Assign to <select id="ofTaskAssignee" class="of-input">${people.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultAssignee ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
       <label>Repeat <select id="ofTaskRecur" class="of-input" onchange="officeTaskRecurChanged()">
         <option value="none" ${recur === 'none' ? 'selected' : ''}>One time</option>
         <option value="daily" ${recur === 'daily' ? 'selected' : ''}>Every business day</option>
@@ -7459,7 +7509,7 @@ function officeTaskFormHtml(d) {
         ? `<span class="of-del-confirm">Remove this task? <button class="of-btn bad-btn" onclick="officeTaskDelete()">Yes, remove</button><button class="of-btn ghost" onclick="office.taskForm.confirmDelete=false;renderOffice()">Keep</button></span>`
         : `<button class="of-btn ghost of-del" onclick="officeTaskAskDelete()">Remove task</button>`) : ''}
     </div>
-    <div class="of-meta">${t ? '' : `${fixed ? officeEsc(fixed.name.split(' ')[0]) : 'The assignee'} gets it in Front Office right away${fixed ? ' (and an email)' : ''}. Tasks with a due date count toward the Front Office Health score.`}</div>
+    <div class="of-meta">${t ? '' : !officeIsAdmin() ? `It goes on your list right away, marked “Added by you”. Ones with a due date count toward your Front Office Health score, the same as assigned tasks.` : `${fixed ? officeEsc(fixed.name.split(' ')[0]) : 'The assignee'} gets it in Front Office right away${fixed ? ' (and an email)' : ''}. Tasks with a due date count toward the Front Office Health score.`}</div>
   </div>`;
 }
 function officeTaskRowHtml(t) {
@@ -7477,11 +7527,11 @@ function officeTaskRowHtml(t) {
       ${(t.files || []).length ? `<div class="of-pics">${t.files.map((x, i) => officePicHtml(t.id, x, i)).join('')}</div>` : ''}
       ${picBusy ? `<div class="of-meta"><span class="of-spin sm"></span>Uploading pictures…</div>` : ''}
       <div class="of-meta">${officeTaskWhen(t)}${t.recur !== 'none' ? ` · ${officeDay(t.dueOn)}` : ''}${d.taskAssignee && d.taskAssignee.id === t.assigneeId ? '' : ` · for ${officeEsc(t.assigneeName || '')}`}</div>
-      <div class="of-meta of-assigned-by">${OF_ICON.user}<span>Assigned by <b>${officeEsc(t.assignedByName || t.createdByName || 'a manager')}</b>${t.createdOn ? ` · ${officeDay(t.createdOn)}` : ''}${t.createdByName && t.assignedByName && t.createdByName !== t.assignedByName ? ` · entered by ${officeEsc(t.createdByName.split(' ')[0])}` : ''}</span>${canPic && !picBusy ? `<label class="of-pic-add" for="ofPicIn-${officeDomId(t.id)}" title="Add pictures (you can also drag them onto this task)">${OF_ICON.image}Add picture</label><input type="file" id="ofPicIn-${officeDomId(t.id)}" accept="image/*,.heic,.heif" multiple hidden onchange="officeAddPicsToTask('${id}',this.files);this.value=''">` : ''}</div>
+      <div class="of-meta of-assigned-by">${OF_ICON.user}<span>${officeTaskSelf(t) ? `Added by <b>${currentUser && t.assigneeId === currentUser.id ? 'you' : officeEsc(t.assigneeName || t.createdByName || '')}</b>` : `Assigned by <b>${officeEsc(t.assignedByName || t.createdByName || 'a manager')}</b>`}${t.createdOn ? ` · ${officeDay(t.createdOn)}` : ''}${!officeTaskSelf(t) && t.createdByName && t.assignedByName && t.createdByName !== t.assignedByName ? ` · entered by ${officeEsc(t.createdByName.split(' ')[0])}` : ''}</span>${canPic && !picBusy ? `<label class="of-pic-add" for="ofPicIn-${officeDomId(t.id)}" title="Add pictures (you can also drag them onto this task)">${OF_ICON.image}Add picture</label><input type="file" id="ofPicIn-${officeDomId(t.id)}" accept="image/*,.heic,.heif" multiple hidden onchange="officeAddPicsToTask('${id}',this.files);this.value=''">` : ''}</div>
       ${t.done ? `<div class="of-meta of-task-done">${OF_ICON.check} Done ${t.done.on === d.today ? 'today' : officeDay(t.done.on)} ${officeTime(t.done.at)} by ${officeEsc(t.done.by || '')}${t.done.note ? ` — “${officeEsc(t.done.note)}”` : ''}${office.taskNote === t.id ? '' : ` · <a href="#" onclick="officeTaskNoteOpen('${id}');return false;">${t.done.note ? 'edit note' : 'add note'}</a>`}</div>` : ''}
       ${office.taskNote === t.id ? `<div class="of-inline"><input id="ofTaskNote" class="of-input" maxlength="1000" placeholder="How did it go?" value="${officeEsc(t.done && t.done.note ? t.done.note : '')}" onkeydown="if(event.key==='Enter')officeTaskNoteSave('${id}');if(event.key==='Escape'){office.taskNote=null;renderOffice();}"><button class="of-btn primary" onclick="officeTaskNoteSave('${id}')">Save</button></div>` : ''}
     </div>
-    <div class="of-task-side">${officeTaskChip(t)}${admin ? `<button class="of-btn ghost of-task-edit" onclick="officeTaskForm('edit','${id}')" aria-label="Edit task">Edit</button>` : ''}</div>
+    <div class="of-task-side">${officeTaskChip(t)}${officeCanEditTask(t) ? `<button class="of-btn ghost of-task-edit" onclick="officeTaskForm('edit','${id}')" aria-label="Edit task">Edit</button>` : ''}</div>
   </div>`;
 }
 function officeTasksHtml(d) {
@@ -7491,7 +7541,7 @@ function officeTasksHtml(d) {
   const older = tasks.filter(t => t.done && !recentDone(t));
   const adding = office.taskForm && office.taskForm.mode === 'add';
   return `${adding ? officeTaskFormHtml(d) : ''}
-    <div class="of-tasks-list">${open.length ? open.map(officeTaskRowHtml).join('') : `<div class="of-empty">${officeIsAdmin() ? 'No tasks yet — use “Add task” to give one.' : 'No tasks assigned right now.'}</div>`}
+    <div class="of-tasks-list">${open.length ? open.map(officeTaskRowHtml).join('') : `<div class="of-empty">${officeIsAdmin() ? 'No tasks yet — use “Add task” to give one.' : officeIsTaskOwner() ? 'No tasks right now — use “Add task” to add your own.' : 'No tasks assigned right now.'}</div>`}
       ${older.length ? `<button type="button" class="of-more-done" onclick="office.showDoneTasks=!office.showDoneTasks;renderOffice()">${office.showDoneTasks ? 'Hide' : 'Show'} ${older.length} completed task${older.length === 1 ? '' : 's'}</button>${office.showDoneTasks ? older.map(officeTaskRowHtml).join('') : ''}` : ''}
     </div>`;
 }
@@ -7793,7 +7843,7 @@ function renderOffice() {
           ${officeChecklistHtml(d)}
         </section>
         <section id="ofTasks">
-          <div class="of-sec-h"><h3>Assigned tasks</h3>${(() => { const act = (d.tasks || []).filter(t => t.status !== 'upcoming' && (!t.done || t.recur !== 'none' || t.done.on === d.today)); const dn = act.filter(t => t.done).length; return act.length ? `<span class="of-count ${dn === act.length ? 'good' : ''}">${dn}/${act.length}</span>` : ''; })()}${officeIsAdmin() && !(office.taskForm && office.taskForm.mode === 'add') ? `<button class="of-btn primary of-add-task" onclick="officeTaskForm('add')">+ Add task</button>` : ''}${officeHowHtml('Tasks a manager has given you. Check each one off when it’s done — you can add a note. Click a picture to see it full size; drag a picture onto a task (or use “Add picture”) to attach one. One-time tasks can have a due date; others repeat every business day or on one day each week. Tasks with a due date count toward the Front Office Health score: done by the due date counts for you, overdue counts against.')}</div>
+          <div class="of-sec-h"><h3>Assigned tasks</h3>${(() => { const act = (d.tasks || []).filter(t => t.status !== 'upcoming' && (!t.done || t.recur !== 'none' || t.done.on === d.today)); const dn = act.filter(t => t.done).length; return act.length ? `<span class="of-count ${dn === act.length ? 'good' : ''}">${dn}/${act.length}</span>` : ''; })()}${officeCanAddTask() && !(office.taskForm && office.taskForm.mode === 'add') ? `<button class="of-btn primary of-add-task" onclick="officeTaskForm('add')">+ Add task</button>` : ''}${officeHowHtml('Tasks a manager has given you. Check each one off when it’s done — you can add a note. Click a picture to see it full size; drag a picture onto a task (or use “Add picture”) to attach one. One-time tasks can have a due date; others repeat every business day or on one day each week. Tasks with a due date count toward the Front Office Health score: done by the due date counts for you, overdue counts against. You can also add your own tasks with “+ Add task” — they show “Added by you” and you can edit or remove them.')}</div>
           ${officeTasksHtml(d)}
         </section>
       </aside>
@@ -8917,7 +8967,15 @@ function pdActKind(detail) {
   if (s.startsWith('📞')) return 'call';
   if (s.startsWith('✉')) return 'email';
   if (s.startsWith('🚶')) return 'visit';
-  return 'other';
+  if (/^(Stage:|Moved from|Deal created|Name:|Market:|Value:|Rep\(s\):|Due |Follow up on:|Contact info|Notes updated|Receptiveness)/i.test(s)) return 'other';
+  // Hand-typed notes (bug test 12/2/2026 — "Sent a follow up email to…", "Called Dan, left a voicemail", "Stopped by the
+  // office"): the earliest kind word wins, so they can fill a 2-2-1 slot like the call / email / visit buttons.
+  const hits = [
+    ['email', /\b(e-?mail(ed|s|ing)?)\b/i],
+    ['call', /\b(call(ed|ing)?|phoned?|voice ?mail|left (a )?(message|vm)|spoke (with|to)|talked (with|to))\b/i],
+    ['visit', /\b(visit(ed)?|stopped (by|in)|dropped (off|by)|in[- ]person|met (with|at)|walk-?in|site visit|drove by)\b/i],
+  ].map(([k, re]) => { const m = re.exec(s); return m ? [k, m.index] : null; }).filter(Boolean).sort((a, b) => a[1] - b[1]);
+  return hits.length ? hits[0][0] : 'other';
 }
 const PD_TOUCH_ACTIONS = new Set(['note', 'stage_change', 'trello_comment']);
 const PD_PROSPECT_STAGES = new Set(['Prospecting List', 'Prospecting 1st Contact', 'Prospecting 2nd Contact', 'Prospecting 3rd Contact', 'Prospecting On Hold', 'Dead Prospecting List', 'Prospect Won']);
@@ -8929,8 +8987,10 @@ function pdExisting(rep, day, src) {
     if (pdLocalDay(a.created_at) !== day) continue;
     const d = src.dealById.get(a.deal_id);
     if (!d || !(d.reps || []).some(r => suSameRep(r, rep))) continue;
-    if (!(PD_PROSPECT_STAGES.has(d.stage) || /prospect|contact\b/i.test(a.detail || ''))) continue;
+    // Prospect = the card is in a prospecting stage now, or the entry itself shows it was one (quick-touch / stage-move text).
+    if (!(PD_PROSPECT_STAGES.has(d.stage) || /Prospect|(?:List|1st Contact|2nd Contact|3rd Contact|On Hold) →|still (?:1st|2nd|3rd) Contact/.test(a.detail || ''))) continue;
     if (d.created_at && pdLocalDay(d.created_at) === day) continue;   // a new contact's card, not an existing prospect
+    if (/^2-2-1\b/.test(String(a.detail || '').trim())) continue;     // old "2-2-1 call: …" notes mirror a 2-2-1 entry — counting both doubled it
     const kind = pdActKind(a.detail), prev = seen.get(d.id);
     if (!prev || (prev.kind === 'other' && kind !== 'other')) seen.set(d.id, { d, kind, at: a.created_at, detail: a.detail });
   }
@@ -8946,15 +9006,19 @@ function pdDay(rep, day, src) {
   const ex = pdExisting(rep, day, src);
   const ec = { email: 0, call: 0, visit: 0, other: 0 };
   ex.forEach(x => ec[x.kind]++);
-  const newUsed = {}, exUsed = {};
+  const newUsed = {}, exUsed = { email: 0, call: 0, visit: 0 }, room = {};
   let cap = PD_EXIST_MAX;
-  for (const k of ['email', 'call', 'visit']) newUsed[k] = Math.min(nc[k], PD_SLOTS[k]);
-  for (const k of ['call', 'email', 'visit']) { exUsed[k] = Math.min(ec[k], PD_SLOTS[k] - newUsed[k], cap); cap -= exUsed[k]; }
+  for (const k of ['email', 'call', 'visit']) { newUsed[k] = Math.min(nc[k], PD_SLOTS[k]); room[k] = PD_SLOTS[k] - newUsed[k]; }
+  // Existing touches, earliest first: an open 2-2-1 slot of the same kind (max 3), otherwise a follow-up.
+  const in221 = [], fuItems = [];
+  for (const e of ex.slice().sort((a, b) => String(a.at).localeCompare(String(b.at)))) {
+    if (e.kind !== 'other' && room[e.kind] > 0 && cap > 0) { room[e.kind]--; cap--; exUsed[e.kind]++; in221.push(e); } else fuItems.push(e);
+  }
   const nUsed = newUsed.email + newUsed.call + newUsed.visit, eUsed = exUsed.email + exUsed.call + exUsed.visit;
-  const credit221 = nUsed + eUsed, exLeft = ex.length - eUsed, fu = Math.min(PD_FU, exLeft);
+  const credit221 = nUsed + eUsed, exLeft = fuItems.length, fu = Math.min(PD_FU, exLeft);
   const extra = 2 * (nrows.length - nUsed) + Math.max(0, exLeft - PD_FU);
   const slots = {}; for (const k of ['email', 'call', 'visit']) slots[k] = newUsed[k] + exUsed[k];
-  const out = { day, required: pdIsRequired(day), nrows, ex, nc, ec, newCount: nrows.length, exCount: ex.length, newUsed: nUsed, exUsed: eUsed,
+  const out = { day, required: pdIsRequired(day), nrows, ex, in221, fuItems, nc, ec, newCount: nrows.length, exCount: ex.length, newUsed: nUsed, exUsed: eUsed,
     slots, credit221, fu, total: credit221 + fu, extra, full: credit221 >= 5 && fu >= PD_FU };
   src._c.set(key, out);
   return out;
@@ -9187,7 +9251,8 @@ async function t221Save() {
     const dup = keys.length ? crmDeals.find(d => !CRM_TERMINAL_STAGES.has(d.stage) && keys.includes(d._nk || (d._nk = ehNormName(d.name)))) : null;
     if (dup) {
       const pros = CRM_PROSPECT_ACTIVE.includes(dup.stage) || dup.stage === 'Prospecting On Hold';
-      err.innerHTML = `${t221Esc(dup.name)} is already ${pros ? 'a prospect' : 'in the pipeline'} (${t221Esc(dup.stage)}) — that’s an existing contact, not a new one. ${pros ? `<button type="button" class="t221-btn" style="padding:4px 10px;font-size:12.5px" onclick="t221LogOnCard('${dup.id}')">Log it on that card</button> ` : ''}<button type="button" class="t221-btn ghost" style="padding:4px 10px;font-size:12.5px" onclick="t221.form.forceNew=true;t221Save()">It’s a different contact</button>`;
+      const mineDup = (dup.reps || []).some(r => suSameRep(r, t221DefaultRep())), owner = (dup.reps || []).join(', ') || 'no one';
+      err.innerHTML = `${t221Esc(dup.name)} is already ${pros ? (mineDup ? 'your prospect' : t221Esc(owner) + '’s prospect') : 'in the pipeline'} (${t221Esc(dup.stage)}) — that’s an existing contact, not a new one. ${pros && mineDup ? `<button type="button" class="t221-btn" style="padding:4px 10px;font-size:12.5px" onclick="t221LogOnCard('${dup.id}')">Log it on that card</button> ` : ''}<button type="button" class="t221-btn ghost" style="padding:4px 10px;font-size:12.5px" onclick="t221.form.forceNew=true;t221Save()">It’s a different contact</button>`;
       return;
     }
   }
@@ -9230,6 +9295,8 @@ async function t221Save() {
 async function t221LogOnCard(dealId) {
   const d = crmDeals.find(x => x.id === dealId);
   if (!d || !t221.form) return;
+  const dayEl = document.getElementById('t221Day');
+  if (dayEl && dayEl.value && dayEl.value !== suTodayISO()) { document.getElementById('t221Err').textContent = 'A touch on an existing prospect logs for today — change the date to today, or log it on the day you contact them.'; return; }
   const kind = t221.form.kind, notes = (document.getElementById('t221Notes') || {}).value || '';
   const note = [notes.trim(), '(2-2-1)'].filter(Boolean).join(' ');
   if (crmCadenceNext(d.stage)) await crmQuickTouch(d.id, kind, null, note);
@@ -9332,10 +9399,11 @@ function rfLoad(force) {
   const since = (days) => encodeURIComponent(new Date(Date.now() - days * 86400000).toISOString());
   rf.inflight = (async () => {
     try {
-      const [cache, touches, evals] = await Promise.all([
+      const [cache, touches, evals, decisions] = await Promise.all([
         rfFetch(`${CRM_SUPABASE_URL}/rest/v1/sm_retrofit_cache?select=id,payload,fetched_at`),
         rfFetch(`${CRM_SUPABASE_URL}/rest/v1/crm_retrofit_touches?created_at=gte.${since(400)}&select=id,proposal_id,customer,rep,kind,note,temperature,actor,created_by,created_at&order=created_at.asc&limit=20000`),
         rfFetch(`${CRM_SUPABASE_URL}/rest/v1/sm_evaluations_seen?scheduled_date=gte.${suAddDays(localTodayISO(), -400)}&select=name,scheduled_date,service_agent,phone&limit=20000`).catch(() => []),
+        rfFetch(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?select=proposal_id,decision,decided_at,decided_by_name&limit=10000`).catch(() => []),
       ]);
       const by = Object.fromEntries((cache || []).map(r => [r.id, r]));
       rf.data = {
@@ -9344,7 +9412,7 @@ function rfLoad(force) {
         evaluations: (by.appointments && by.appointments.payload && by.appointments.payload.evaluations) || [],
         installs: (by.appointments && by.appointments.payload && by.appointments.payload.installs) || [],
         appointmentsAt: by.appointments ? by.appointments.fetched_at : null,
-        touches: touches || [], evalSeen: evals || [],
+        touches: touches || [], evalSeen: evals || [], decisions: decisions || [],
       };
       rf.status = 'ready'; rf.error = null; rf.at = Date.now();
     } catch (e) {
@@ -9366,12 +9434,15 @@ function rfFollow(p, ts, today) {
   const temp = tempT ? tempT.temperature : null;
   const tempDay = tempT ? rfLocalDay(tempT.created_at) : null;
   const last = days[days.length - 1] || null;
+  // Each follow-up is due on its 2 / 5 / 10-day date, or — if the one before it was logged late — the same gap after
+  // that contact, so the next reminder never lands in the past (bug test 12/2/2026). Scoring uses the same dates.
+  const due = steps.map((st, k) => { if (!k || !creditDay[k - 1]) return st; const m = crmBizDate(suAddDays(creditDay[k - 1], RF_STEPS[k] - RF_STEPS[k - 1])); return m > st ? m : st; });
   let next = null, step = null;
   if (temp === 'hot') next = crmBizDate(suAddDays(last || sent, RF_HOT_DAYS));
   else if (temp === 'cold') next = crmBizDate(suAddDays(last || sent, RF_COLD_DAYS));
-  else if (creditDay.length < 3) { next = steps[creditDay.length]; step = creditDay.length + 1; }
+  else if (creditDay.length < 3) { next = due[creditDay.length]; step = creditDay.length + 1; }
   const lastT = ts.filter(t => t.kind !== 'lost').pop() || null;
-  return { steps, creditDay, temp, tempDay, next, step, last, lastT, contacts: contacts.length };
+  return { steps, due, creditDay, temp, tempDay, next, step, last, lastT, contacts: contacts.length };
 }
 function rfBadge(f, today) {
   if (!f.next) return `<span class="rf-badge done" title="All 3 follow-ups logged — waiting on the customer / ServiceMinder">3 follow-ups done</span>`;
@@ -9389,11 +9460,14 @@ function rfModel(data, today) {
   for (const a of data.installs) { const k = rfNk(a.name); if (!k || !a.date) continue; if (!installsBy.has(k)) installsBy.set(k, []); installsBy.get(k).push(a.date); }
   const phoneBy = new Map();
   for (const a of data.evaluations.concat(data.evalSeen.map(e => ({ name: e.name, phone: e.phone })))) { const k = rfNk(a.name); if (k && a.phone && !phoneBy.has(k)) phoneBy.set(k, a.phone); }
+  const decBy = new Map((data.decisions || []).map(x => [String(x.proposal_id), x]));
   const props = data.proposals.map(p0 => {
     const p = Object.assign({}, p0);
     p.sentISO = rfIso(p.sent); p.accISO = rfIso(p.accepted); p.nk = rfNk(p.name); p.pid = String(p.id);
     p.ts = tBy.get(p.pid) || [];
-    const lostT = p.ts.filter(t => t.kind === 'lost').pop();
+    // Lost here = the Lost button on this board, or Lost tapped in Estimator Health → Estimates decided (same proposal).
+    const dec = decBy.get(p.pid);
+    const lostT = p.ts.filter(t => t.kind === 'lost').pop() || (dec && dec.decision === 'lost' ? { kind: 'lost', created_at: dec.decided_at || new Date().toISOString(), note: 'marked lost in Estimator Health', actor: dec.decided_by_name, fromDecision: true } : null);
     p.lostHere = p.status === 'Open' && lostT ? lostT : null;
     const ex = p.extra || {};
     const exKey = (re) => Object.keys(ex).find(k => re.test(k) && ex[k]);
@@ -9642,7 +9716,9 @@ async function rfLog(p, kind, note, temp) {
     if (!res.ok) { const t = await res.text(); let msg = t; try { msg = JSON.parse(t).message || t; } catch (e) {} throw new Error(msg); }
     const row = (await res.json())[0];
     if (row) rf.data.touches.push(row);
-    rfLast = row ? { id: row.id, name: p.name } : null;
+    rfLast = row ? { id: row.id, name: p.name, pid: p.pid, lost: kind === 'lost' } : null;
+    // Lost here also closes it out in Estimator Health → Estimates decided (one decision per proposal).
+    if (kind === 'lost') await rfSetDecision(p, 'lost');
     rfRender();
     if (typeof ehMarkDirty === 'function') ehMarkDirty();
     const np = rfFindProp(p.pid), k = RF_KINDS[kind];
@@ -9652,6 +9728,21 @@ async function rfLog(p, kind, note, temp) {
   } catch (e) {
     crmQuickToast(`<span class="msg">Couldn’t log it: ${rfEsc(e.message)}</span>`, 6000);
   }
+}
+async function rfSetDecision(p, decision) {
+  try {
+    const r = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?on_conflict=proposal_id`, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'resolution=merge-duplicates,return=minimal' },
+      body: JSON.stringify({ proposal_id: p.pid, decision, rep: p.owner || null, name: p.name }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    rf.data.decisions = (rf.data.decisions || []).filter(x => String(x.proposal_id) !== p.pid).concat([{ proposal_id: p.pid, decision, decided_at: new Date().toISOString() }]);
+  } catch (e) { console.warn('retrofit decision save failed', e); }
+}
+async function rfClearDecision(pid) {
+  try {
+    const r = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?proposal_id=eq.${encodeURIComponent(pid)}&decision=eq.lost`, { method: 'DELETE', headers: CRM_HEADERS });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    rf.data.decisions = (rf.data.decisions || []).filter(x => !(String(x.proposal_id) === String(pid) && x.decision === 'lost'));
+  } catch (e) { console.warn('retrofit decision undo failed', e); }
 }
 async function rfDeleteTouch(id) {
   const res = await fetch(`${CRM_SUPABASE_URL}/rest/v1/crm_retrofit_touches?id=eq.${encodeURIComponent(id)}`, { method: 'DELETE', headers: { ...CRM_HEADERS, Prefer: 'return=representation' } });
@@ -9663,14 +9754,15 @@ async function rfDeleteTouch(id) {
 async function rfUndo() {
   const u = rfLast; rfLast = null;
   if (!u) return;
-  try { await rfDeleteTouch(u.id); rfRender(); if (typeof ehMarkDirty === 'function') ehMarkDirty(); crmQuickToast('<span class="msg">Undone</span>', 2500); }
+  try { await rfDeleteTouch(u.id); if (u.lost) await rfClearDecision(u.pid); rfRender(); if (typeof ehMarkDirty === 'function') ehMarkDirty(); crmQuickToast('<span class="msg">Undone</span>', 2500); }
   catch (e) { crmQuickToast(`<span class="msg">Couldn’t undo: ${rfEsc(e.message)}</span>`, 5000); }
 }
 async function rfUndoLost(pid, btn) {
   const t = rf.data && rf.data.touches.filter(x => String(x.proposal_id) === String(pid) && x.kind === 'lost').pop();
-  if (!t) return;
+  const dec = rf.data && (rf.data.decisions || []).find(x => String(x.proposal_id) === String(pid) && x.decision === 'lost');
+  if (!t && !dec) return;
   if (btn) btn.disabled = true;
-  try { await rfDeleteTouch(t.id); rfRender(); if (typeof ehMarkDirty === 'function') ehMarkDirty(); crmQuickToast('<span class="msg">Back in Proposal sent</span>', 2500); }
+  try { if (t) await rfDeleteTouch(t.id); if (dec) await rfClearDecision(pid); rfRender(); if (typeof ehMarkDirty === 'function') ehMarkDirty(); crmQuickToast('<span class="msg">Back in Proposal sent</span>', 2500); }
   catch (e) { if (btn) btn.disabled = false; crmQuickToast(`<span class="msg">Couldn’t undo: ${rfEsc(e.message)}</span>`, 5000); }
 }
 
@@ -9687,7 +9779,7 @@ function rfHealthParts(rep, data, today) {
   for (const p of mineP) {
     if (!p.sentISO || p.sentISO < suAddDays(RF_START, -16)) continue;
     const f = p.fu || rfFollow(p, p.ts, today);
-    f.steps.forEach((d, i) => {
+    f.due.forEach((d, i) => {
       if (d < RF_START || d >= today) return;
       if (p.decidedISO && p.decidedISO <= d) return;
       if (!p.decidedISO && p.status !== 'Open') return;   // decided on an unknown date

@@ -1115,7 +1115,7 @@ function computeOption(opt, est, rules) {
   if (overnight) warnings.push({ level: 'info', msg: `Overnight: ${nights} night(s) — lodging ${rooms} room(s) + per diem ${money(perDiemRate)}/installer/day × ${perDiemDays} day(s) added after pricing (${ps4 ? `÷ (1 − ${r2(royaltyPct)}% royalty)` : `+${AM.travelPct}%`}).` });
   if (tripInfo.raised) warnings.push({ level: 'warn', msg: `Trip charge ${tripInfo.adjusted ? 'adjusted to' : 'of'} ${money(tripInfo.chosen)} is below the Total Cost Floor (${money(tripInfo.floor)} for ${tripInfo.fl.crew} workers, ${tripInfo.fl.vehicles} truck${tripInfo.fl.vehicles > 1 ? 's' : ''}) — raised to the floor. Going lower requires management approval.` });
   if (tripInfo.custom && !num(est.tripMiles)) warnings.push({ level: 'warn', msg: '101+ mi trip: enter the round-trip miles — the trip charge is $0 until you do.' });
-  if (blank(est.margin) && blank(opt.marginOverride)) warnings.push({ level: 'warn', msg: `Margin % is blank — using the default ${r1(margin)}%.`, pricing: true });
+  if (blank(est.margin) && blank(opt.marginOverride)) warnings.push({ level: 'warn', msg: `Gross Margin % is blank — using the default ${r1(margin)}%.`, pricing: true });
   if (blank(est.royalty)) warnings.push({ level: 'warn', msg: `Royalty % is blank — using the default ${r1(royalty)}%.`, pricing: true });
   warnings.push(...pricingWarnings(pr, margin, rules));
   if (!otOn && longHrs > 0) warnings.push({ level: 'warn', msg: `Overtime is turned off but each installer works ${r1(longHrs)} hrs over 8 hrs/day — guideline: OT must be accounted for, or plan another day.` });
@@ -1130,9 +1130,9 @@ function computeOption(opt, est, rules) {
 
 function pricingWarnings(pr, margin, rules) {
   const w = [];
-  if (pr.div <= 0) w.push({ level: 'error', msg: 'Margin + royalty ≥ 100% — price cannot be calculated.', pricing: true });
+  if (pr.div <= 0) w.push({ level: 'error', msg: 'Gross Margin + royalty ≥ 100% — price cannot be calculated.', pricing: true });
   if (pr.minApplied) w.push({ level: 'info', msg: `Minimum job price of ${money(num(rules.minJobPrice))} applied.`, pricing: true });
-  if (pr.effMargin < margin - 0.5 && pr.disc) w.push({ level: 'warn', msg: `Builder discount lowers effective margin to ${r1(pr.effMargin)}%.`, pricing: true });
+  if (pr.effMargin < margin - 0.5 && pr.disc) w.push({ level: 'warn', msg: `Builder discount lowers the effective Gross Margin to ${r1(pr.effMargin)}%.`, pricing: true });
   return w;
 }
 // cost → prices (shared by options and the combined Final)
@@ -1184,7 +1184,7 @@ function computeFinal(est, rules, results) {
   // pricing warnings must come from the Final's own (blended) pricing, not the merged option's default margin
   const warnings = j.warnings.filter(w => !w.pricing).concat(pricingWarnings(pr, blended, rules));
   if (pd === null || oh === null) warnings.push({ level: 'warn', msg: `Final (Combined): the included options have different ${[pd === null && 'Schedule days', oh === null && 'OT hrs / installer'].filter(Boolean).join(' and ')} — the Final uses the automatic schedule. Set them the same on each included option to control it.` });
-  if (bad.length) warnings.unshift({ level: 'error', msg: `Final (Combined) can't be priced: ${bad.map(x => x.o.name).join(', ')} has margin + royalty ≥ 100%.` });
+  if (bad.length) warnings.unshift({ level: 'error', msg: `Final (Combined) can't be priced: ${bad.map(x => x.o.name).join(', ')} has Gross Margin + royalty ≥ 100%.` });
   return { ...j, ...pr, margin: bad.length ? 0 : blended, warnings, invalid: !!bad.length, names: inc.map(o => o.name), count: inc.length };
 }
 
@@ -1478,7 +1478,7 @@ function addOnsBox(c) {
     ? `<div class="ao-row"><div><span>${label}</span><small>${math} = ${money(base)} ÷ (1 − ${fmtN(c.royaltyPct, 2)}%)</small></div><b>${money(base / (1 - c.royaltyPct / 100))}</b></div>`
     : `<div class="ao-row"><div><span>${label}</span><small>${math} = ${money0(base)} + ${fmtN(pct)}%</small></div><b>${money(base * (1 + pct / 100))}</b></div>`;
   const pl = (n, w) => `${fmtN(n)} ${w}${n === 1 ? '' : 's'}`;
-  return `<div class="ao"><div class="ao-hd"><span>${c.ps >= 4 ? `Total additional cost (no margin, +${fmtN(c.royaltyPct, 2)}% royalty)` : c.ps >= 3 ? 'Total additional cost (after margin, +5% royalty)' : 'Add-ons (after pricing)'}</span><b>+${money(c.additional)}</b></div>
+  return `<div class="ao"><div class="ao-hd"><span>${c.ps >= 4 ? `Total additional cost (no Gross Margin, +${fmtN(c.royaltyPct, 2)}% royalty)` : c.ps >= 3 ? 'Total additional cost (after Gross Margin, +5% royalty)' : 'Add-ons (after pricing)'}</span><b>+${money(c.additional)}</b></div>
     ${c.ps >= 3 ? row(`Trip${c.trips > 1 || c.vehicles > 1 ? ` (${c.trips} trip${c.trips > 1 ? 's' : ''}${c.vehicles > 1 ? ` × ${c.vehicles} trucks` : ''})` : ''}`, `${money(c.tripInfo ? c.tripInfo.amount : 0)} per trip`, c.trip, c.travelPct) : ''}
     ${c.ps >= 3 ? row('Equipment fuel', `${fmtN(c.genHours, 1)} h × ${money(c.generator && c.genHours ? c.generator / c.genHours : 0)}`, c.generator, c.travelPct) : ''}
     ${c.ps >= 3 ? '' : row(`${c.bonusKind} crew bonus`, `${pl(c.C, 'installer')} × ${money(c.bonusPer)}`, c.crewBonus, c.bonusesPct)}
@@ -1583,7 +1583,7 @@ function renderEstimate() {
           ${e.options.length > 1 ? `<label class="chk" style="margin-top:16px" title="Only options marked Include are added into the Final (Combined) price"><input type="checkbox" ${(curOpt().includeInFinal ?? S.activeOpt === 0) ? 'checked' : ''} onchange="setInclude(this.checked)"> Include in Final</label>` : ''}
           <div class="field" style="width:130px"><label>Schedule days</label><input type="number" data-b="opt.planDays" data-t="str" value="${esc(curOpt().planDays ?? '')}" placeholder="Auto" title="Blank = auto (≤2 hrs over 8 → long day with OT, else another day). More days = more trips, no OT."></div>
           ${S.est.otEnabled !== false ? `<div class="field" style="width:150px"><label>OT hrs / installer</label><input type="number" data-b="opt.otHours" data-t="str" value="${esc(curOpt().otHours ?? '')}" placeholder="Auto" title="Blank = hours over 8 per day"></div>` : ''}
-          <div class="field" style="width:150px"><label>GP % for this option</label><input type="number" data-b="opt.marginOverride" data-t="str" value="${esc(curOpt().marginOverride)}" placeholder="${esc(blank(e.margin) ? defMargin(e, RULES) : e.margin)} (default)"></div>
+          ${e.options.length > 1 ? `<div class="field" style="width:190px"><label title="Same box as Gross Margin % in the summary panel">Gross Margin % for this option</label><input type="number" data-b="gm" data-t="str" value="${esc(gmValue(e))}" placeholder="${esc(defMargin(e, RULES))} (default)"></div>` : ''}
           ${e.options.length > 1 ? `<button class="btn sm danger" style="margin-top:16px" onclick="removeOption()">Remove option</button>` : ''}
         </div>
         ${curOpt().scopes.length > 2 ? `<div class="row small" style="justify-content:flex-end;margin:-6px 0 6px"><button class="btn sm ghost" onclick="setAllCollapsed(true)">Collapse all</button><button class="btn sm ghost" onclick="setAllCollapsed(false)">Expand all</button></div>` : ''}
@@ -1627,7 +1627,7 @@ function renderEstimate() {
     </div>
     <aside class="sidebar"><div class="card" id="summary"><div id="sumA"></div>
     <div class="mini-in">
-      <div class="field"><label title="Used by every option unless the option has its own GP %">Margin % (job default)</label><input type="number" data-b="est.margin" data-t="num" value="${esc(e.margin)}"></div>
+      <div class="field"><label title="${e.options.length > 1 ? 'Gross Margin % of the option you are viewing' : 'Gross Margin % for this estimate'}">Gross Margin %${e.options.length > 1 ? ` <span style="font-weight:400;text-transform:none">(${esc(curOpt().name)})</span>` : ''}</label><input type="number" data-b="gm" data-t="str" value="${esc(gmValue(e))}" placeholder="${esc(defMargin(e, RULES))}"></div>
       <div class="field"><label>Royalty %</label><input type="number" data-b="est.royalty" data-t="num" value="${esc(e.royalty)}"></div>
       <div class="field"><label>Discount %</label><input type="number" data-b="est.discountPct" data-t="num" value="${esc(e.discountPct)}"></div>
     </div>
@@ -1805,14 +1805,12 @@ function refreshCalc() {
   if (ti) setStart('est.tripAdjust', ti.standard);
   (c.scopes || []).forEach(x => x.scope && x.r && setStart('scope.' + x.scope.id + '.laborOverride', x.r.overridden ? x.r.guideHrs : x.r.hrs));
   setHTML('sumA', jobSummaryHtml(c, `${curOpt().name} summary`, e));
-  const ovr = !blank(curOpt().marginOverride);
   setHTML('sumB', `
-    ${ovr ? `<div class="small" style="background:var(--amber-light);color:#7a4b00;border-radius:6px;padding:6px 8px;margin:-4px 0 8px">${esc(curOpt().name)} is priced at its own <b>${fmtN(num(curOpt().marginOverride), 1)}% GP</b> (set under the option), not the ${fmtN(estMargin(e, effRules(e)), 1)}% job default. Clear its GP % to use the default.</div>` : ''}
     <div class="price-box">
-      <div class="lbl">Price — ${esc(curOpt().name)} · ${fmtN(c.margin, 1)}% GP</div>
+      <div class="lbl">Price — ${esc(curOpt().name)} · ${fmtN(c.margin, 1)}% Gross Margin</div>
       <div class="big">${money(c.price)}</div>
-      <div class="gp"><span>Revenue before fees ${money0(c.rbfNet ?? c.revBeforeFees)}</span><span>${fmtN(c.effMargin, 1)}% eff.</span></div>
-      <div class="gp"><span>Gross profit ${money0(c.gp)} · royalty ${money0(c.royaltyAmt)}</span><span>${c.sqft ? `$${(c.base / c.sqft).toFixed(2)}/sf` : ''}</span></div>
+      <div class="gp"><span>Revenue before fees ${money0(c.rbfNet ?? c.revBeforeFees)}</span><span title="Effective Gross Margin after any discount">${fmtN(c.effMargin, 1)}% effective</span></div>
+      <div class="gp"><span>Gross Margin $ ${money0(c.gp)} · royalty ${money0(c.royaltyAmt)}</span><span>${c.sqft ? `$${(c.base / c.sqft).toFixed(2)}/sf` : ''}</span></div>
       ${c.additional ? addOnsBox(c) : ''}
     </div>
     ${e.options.length > 1 && !includedOptions(e).length ? `<div class="w warn"><span class="ic">⚠</span><span>No option is marked “Include in Final”, so there is no Final (Combined) price. Tick Include on at least one option.</span></div>` : ''}
@@ -1821,9 +1819,9 @@ function refreshCalc() {
     <div class="price-box" style="background:#0a5a2e">
       <div class="lbl">Final (Combined) — ${fin.count} of ${e.options.length} option${e.options.length > 1 ? 's' : ''} included</div>
       <div class="big" style="color:#fff">${money(fin.price)}</div>
-      <div class="gp"><span>Blended GP ${fmtN(fin.margin, 1)}% · cost ${money0(fin.cost)}</span><span>${fmtN(fin.L, 1)} h · ${fin.days} day${fin.days > 1 ? 's' : ''}</span></div>
-      <div class="gp"><span>Revenue before fees ${money0(fin.rbfNet ?? fin.revBeforeFees)}</span><span>${fmtN(fin.effMargin, 1)}% eff.</span></div>
-      <div class="gp"><span>Gross profit ${money0(fin.gp)} · royalty ${money0(fin.royaltyAmt)}</span><span>${fin.sqft ? `$${(fin.base / fin.sqft).toFixed(2)}/sf` : ''}</span></div>
+      <div class="gp"><span>Blended Gross Margin ${fmtN(fin.margin, 1)}% · cost ${money0(fin.cost)}</span><span>${fmtN(fin.L, 1)} h · ${fin.days} day${fin.days > 1 ? 's' : ''}</span></div>
+      <div class="gp"><span>Revenue before fees ${money0(fin.rbfNet ?? fin.revBeforeFees)}</span><span title="Effective Gross Margin after any discount">${fmtN(fin.effMargin, 1)}% effective</span></div>
+      <div class="gp"><span>Gross Margin $ ${money0(fin.gp)} · royalty ${money0(fin.royaltyAmt)}</span><span>${fin.sqft ? `$${(fin.base / fin.sqft).toFixed(2)}/sf` : ''}</span></div>
       ${fin.additional ? addOnsBox(fin) : ''}
       <div class="gp"><span>${esc(fin.names.join(' + '))}</span></div>
     </div>` : ''}
@@ -1835,7 +1833,7 @@ function refreshCalc() {
   if (mb) mb.innerHTML = `<div><div class="mb-k">${esc(curOpt().name)}</div><div class="mb-v">${money0(c.price)}</div></div>
     ${fin ? `<div><div class="mb-k">Final</div><div class="mb-s">${money0(fin.price)}</div></div>` : ''}
     <div><div class="mb-k">Labor</div><div class="mb-s">${fmtN(c.L, 1)} h · ${c.days}d${(c.otTotal ?? c.ot) ? ' +OT' : ''}</div></div>
-    <div class="mb-margin"><div class="mb-k">Margin</div><div class="mb-s">${fmtN(c.effMargin, 1)}%</div></div>
+    <div class="mb-margin"><div class="mb-k">Gross Margin</div><div class="mb-s">${fmtN(c.effMargin, 1)}%</div></div>
     ${cnt('error') ? `<span class="pill Lost">⛔ ${cnt('error')}</span>` : ''}
     <button class="btn primary sm" onclick="saveEstimate()">Save</button>`;
   const sc = $('sumC'); if (sc) sc.innerHTML = e.crmDealId ? '<div class="small muted" style="margin-top:6px">✓ Linked to a CRM deal</div>' : '';
@@ -1878,7 +1876,17 @@ function customerRange(c) {
 }
 
 // ─── BINDING ─────────────────────────────────────────────────────────────────
+// One Gross Margin box (Dec 4 2026, Pranav): the summary-panel box always shows — and edits — the Gross Margin % the open option
+// is actually priced at. One option: it is the estimate's Gross Margin (a leftover per-option value moves into it). Several
+// options: it is the open option's own Gross Margin (blank = the estimate default), the same value as the box under the option.
+function gmValue(e) { const o = curOpt(); return !blank(o.marginOverride) ? o.marginOverride : (blank(e.margin) ? '' : e.margin); }
+function setGm(val) {
+  const v = String(val ?? '').trim();
+  if (S.est.options.length > 1) { curOpt().marginOverride = v; return; }
+  S.est.margin = v === '' ? '' : num(v); curOpt().marginOverride = '';
+}
 function setPath(path, val) {
+  if (path === 'gm') return setGm(val);
   const parts = path.split('.');
   let obj;
   if (parts[0] === 'est') obj = S.est, parts.shift();
@@ -1904,6 +1912,7 @@ function onBind(ev) {
   if (estLocked(S.est) && S.estTab !== 'actuals' && !/^est\.(status|notes)$/.test(path) && !path.startsWith('est.actuals.')) { renderEstimate(); return; }   // locked quote: nothing else changes
   const prevBuilder = path === 'est.builderId' ? S.est.builderId : null;
   setPath(path, readInput(el));
+  if (path === 'gm') document.querySelectorAll('[data-b="gm"]').forEach(x => { if (x !== el) x.value = el.value; });   // option box + summary box stay identical
   if (path.startsWith('est.actuals.')) { markDirty(); if (ev.type === 'change' && onActualsBind(el, path)) return; if (/\.rate$/.test(path) && ev.type === 'input') { const i = +path.split('.')[3]; if (S.est.actuals.labor[i]) S.est.actuals.labor[i].rateAuto = false; } return refreshActuals(); }
   if (el.dataset.r === 'tabs' && ev.type === 'input') { const t = document.querySelector('.opt-tab.active'); if (t) { const dot = t.querySelector('span'); t.textContent = el.value; if (dot) t.prepend(dot, ' '); } }
   if (path.endsWith('.sqftRaw')) { const sc = findScope(path.split('.')[1]); sc.sqft = evalArea(sc.sqftRaw); }
@@ -2098,8 +2107,8 @@ function renderBuilderPanel() {
     <div class="stats">
       <span><b>${h.length}</b> past estimate${h.length === 1 ? '' : 's'}</span>
       <span>Win rate <b>${decided ? Math.round(won / decided * 100) + '%' : '—'}</b>${decided ? ` (${won}/${decided})` : ''}</span>
-      <span>Avg margin <b>${h.length ? fmtN(avgM, 1) + '%' : '—'}</b></span>
-      ${b.default_margin != null ? `<span>Default margin <b>${b.default_margin}%</b></span>` : ''}
+      <span>Avg Gross Margin <b>${h.length ? fmtN(avgM, 1) + '%' : '—'}</b></span>
+      ${b.default_margin != null ? `<span>Default Gross Margin <b>${b.default_margin}%</b></span>` : ''}
       ${num(b.volume_discount_pct) ? `<span>Volume discount <b>${b.volume_discount_pct}%</b></span>` : ''}
       ${b.payment_terms ? `<span>Terms <b>${esc(b.payment_terms)}</b></span>` : ''}
     </div>
@@ -2518,14 +2527,14 @@ function renderBuilders() {
     <h2>Builders, GCs &amp; clients <span class="sub">${S.builders.length} profiles — defaults auto-fill new estimates</span>
       <button class="btn primary sm" style="margin-left:auto" onclick="openBuilderModal(null)">+ New profile</button></h2>
     <input id="bq" placeholder="Search…" value="${esc(S.bq || '')}" style="width:100%;max-width:360px;padding:7px 10px;border:1px solid var(--border);border-radius:6px;margin-bottom:10px">
-    ${list.length ? `<div style="overflow-x:auto"><table class="list"><thead><tr><th>Name</th><th>Type</th><th>Contact</th><th>Default margin</th><th>Discount</th><th>Terms</th><th>Estimates</th><th>Win rate</th><th>Won $</th><th>Plans</th></tr></thead><tbody>
+    ${list.length ? `<div style="overflow-x:auto"><table class="list"><thead><tr><th>Name</th><th>Type</th><th>Contact</th><th>Default Gross Margin</th><th>Discount</th><th>Terms</th><th>Estimates</th><th>Win rate</th><th>Won $</th><th>Plans</th></tr></thead><tbody>
       ${list.map(b => { const s = stats[b.id] || { n: 0, won: 0, lost: 0, val: 0 }; const d = s.won + s.lost; return `<tr class="click" onclick="openBuilderModal('${b.id}')">
         <td><b>${esc(b.name)}</b>${b.is_active === false ? ' <span class="pill">inactive</span>' : ''}</td><td class="small">${esc(b.client_type || '')}</td>
         <td class="small">${esc(b.contact_name || '')}${b.phone ? '<br>' + esc(b.phone) : ''}</td>
         <td>${b.default_margin != null ? b.default_margin + '%' : '—'}</td><td>${num(b.volume_discount_pct) ? b.volume_discount_pct + '%' : '—'}</td>
         <td class="small">${esc(b.payment_terms || '')}</td><td>${s.n}</td><td>${d ? Math.round(s.won / d * 100) + '%' : '—'}</td><td>${s.val ? money0(s.val) : '—'}</td>
         <td>${((b.preferences || {}).templates || []).length || ''}</td></tr>`; }).join('')}</tbody></table></div>`
-      : `<div class="empty">No profiles yet. Add your builders and GCs — their margin, discount and terms will pre-fill every estimate, and their history builds automatically.</div>`}
+      : `<div class="empty">No profiles yet. Add your builders and GCs — their Gross Margin, discount and terms will pre-fill every estimate, and their history builds automatically.</div>`}
   </div>`;
   $('bq').oninput = e => { S.bq = e.target.value; const p = e.target.selectionStart; renderBuilders(); $('bq').focus(); $('bq').setSelectionRange(p, p); };
 }
@@ -2539,7 +2548,7 @@ function openBuilderModal(id, fromEstimate) {
       ${f('Company / name *', 'name', 'text', 'span2')}
       <div class="field"><label>Type</label><select id="bf_client_type">${['Builder', 'General Contractor', 'Homeowner', 'Property Manager', 'Other'].map(t => `<option ${b.client_type === t ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       ${f('Contact', 'contact_name')}${f('Phone', 'phone', 'tel')}${f('Email', 'email', 'email')}${f('Address', 'address', 'text', 'span2')}
-      ${f('Default margin %', 'default_margin', 'number')}${f('Volume discount %', 'volume_discount_pct', 'number')}${f('Payment terms', 'payment_terms')}
+      ${f('Default Gross Margin %', 'default_margin', 'number')}${f('Volume discount %', 'volume_discount_pct', 'number')}${f('Payment terms', 'payment_terms')}
       ${f('Scheduling preferences', 'scheduling_notes', 'textarea', 'full')}${f('Notes (specs, preferred products, quirks)', 'notes', 'textarea', 'full')}
       <label class="chk"><input type="checkbox" id="bf_is_active" ${b.is_active !== false ? 'checked' : ''}> Active</label>
     </div>
@@ -2661,19 +2670,19 @@ function renderSettings() {
       </table>
       ${(() => { const c = fleetCostPerMile(R); const est0 = { crew: 2, vehicles: 1, tripMiles: 1 };
         return `<div class="small" style="margin-top:6px">Blended vehicle cost <b>$${c.total.toFixed(3)}/mile</b> (fuel ${c.fuel.toFixed(3)} + insurance ${c.ins.toFixed(3)} + maintenance ${c.maint.toFixed(3)} + depreciation ${c.dep.toFixed(3)})</div>
-        <table class="list" style="font-size:.8rem;margin-top:6px"><thead><tr><th>Bracket</th><th style="text-align:right">Floor (2 workers, 1 truck)</th><th style="text-align:right">Current rate</th><th style="text-align:right">Margin</th></tr></thead><tbody>
+        <table class="list" style="font-size:.8rem;margin-top:6px"><thead><tr><th>Bracket</th><th style="text-align:right">Floor (2 workers, 1 truck)</th><th style="text-align:right">Current rate</th><th style="text-align:right">Gross Margin</th></tr></thead><tbody>
         ${['t50', 't75', 't100'].map(b => { const f = tripFloor(b, est0, R); return `<tr><td>${esc(R.tripLabels[b])}</td><td style="text-align:right">${money(f.floor)}</td><td style="text-align:right">${money0(R.trip[b])}</td><td style="text-align:right;color:${R.trip[b] >= f.floor ? 'var(--green-dark)' : 'var(--red)'}">${money0(R.trip[b] - f.floor)}</td></tr>`; }).join('')}
         <tr><td>101+ mi (per mile)</td><td style="text-align:right">${money(tripFloor('custom', est0, R).floor)}</td><td style="text-align:right">${money(R.trip.perMile)}</td><td style="text-align:right">${money(R.trip.perMile - tripFloor('custom', est0, R).floor)}</td></tr>
         </tbody></table><div class="small muted">Estimators can adjust a trip charge on the estimate, but never below the floor for that job's crew size and trucks.</div>`; })()}</div>
       <div class="settings-sec"><h4>Actuals / job costing</h4>
         <div class="field"><label>Employees (one per line: Name | Role | $/hr)</label><textarea data-set="employees" data-emp="1" rows="6">${esc((R.employees || []).map(x => `${x.name} | ${x.role} | ${x.rate}`).join('\n'))}</textarea></div>
         <div class="field" style="margin-top:6px"><label>Crew leads (comma separated)</label><input data-set="crewLeads" data-list="1" value="${esc((R.crewLeads || []).join(', '))}"></div>
-        <table class="tbl-edit" style="margin-top:6px"><tr><td>Bonus when actual margin beats quoted by ≥ pts</td><td>${n('crewLeadBonus.minMarginBeatPct', R.crewLeadBonus.minMarginBeatPct)}</td></tr>
+        <table class="tbl-edit" style="margin-top:6px"><tr><td>Bonus when actual Gross Margin beats quoted by ≥ pts</td><td>${n('crewLeadBonus.minMarginBeatPct', R.crewLeadBonus.minMarginBeatPct)}</td></tr>
         <tr><td>Bonus = % of total savings</td><td>${n('crewLeadBonus.sharePct', R.crewLeadBonus.sharePct)}</td></tr>
         <tr><td>SPF actual $/gal — CC · OC</td><td>${n('spfGallon.cc.price', R.spfGallon.cc.price, '0.01')} ${n('spfGallon.oc.price', R.spfGallon.oc.price, '0.01')}</td></tr>
         <tr><td>Bd ft per gallon — CC · OC</td><td>${n('spfGallon.cc.bdFtPerGal', R.spfGallon.cc.bdFtPerGal)} ${n('spfGallon.oc.bdFtPerGal', R.spfGallon.oc.bdFtPerGal)}</td></tr></table></div>
       <div class="settings-sec"><h4>Pricing &amp; price books <span class="muted small">(Sales Estimate Spreadsheet)</span></h4><table class="tbl-edit">
-        <tr><td>Default GP % — Residential NC · Commercial</td><td>${n('marginByType.res_nc', R.marginByType.res_nc)} ${n('marginByType.commercial', R.marginByType.commercial)}</td></tr>
+        <tr><td>Default Gross Margin % — Residential NC · Commercial</td><td>${n('marginByType.res_nc', R.marginByType.res_nc)} ${n('marginByType.commercial', R.marginByType.commercial)}</td></tr>
         <tr><td colspan="2" class="small muted">Batts &amp; Rockwool carry both price books (residential = "Common Items Used", commercial = true cost from "Common Items (Commercial Use)") — edit them in the Pricing tool. Blow-in: residential = true cost + a flat $/bag (cellulose +$${fmtN(R.materialPricing.blow.res.cellulose - R.materialPricing.blow.commercial.cellulose, 2)}, Jet Stream +$${fmtN(R.materialPricing.blow.res.jetstream - R.materialPricing.blow.commercial.jetstream, 2)}).</td></tr>
         <tr><td>Batt markup fallback (only if a batt has no commercial price)</td><td>${n('materialPricing.battMarkup', R.materialPricing.battMarkup, '0.01')}</td></tr>
         <tr><td>Cellulose $/bag — Res · Commercial</td><td>${n('materialPricing.blow.res.cellulose', R.materialPricing.blow.res.cellulose, '0.01')} ${n('materialPricing.blow.commercial.cellulose', R.materialPricing.blow.commercial.cellulose, '0.01')}</td></tr>
@@ -2712,7 +2721,7 @@ function renderSettings() {
         <tr><td>Installer $/hr · OT</td><td>${n('rates.installer', R.rates.installer, '0.5')} ${n('rates.installerOt', R.rates.installerOt, '0.5')}</td></tr>
         <tr><td>Payroll tax %</td><td>${n('rates.payrollTaxPct', R.rates.payrollTaxPct, '0.5')}</td></tr>
         <tr><td>Trip tiers $ (50/75/100 mi) · $/mi</td><td>${n('trip.t50', R.trip.t50)} ${n('trip.t75', R.trip.t75)} ${n('trip.t100', R.trip.t100)} ${n('trip.perMile', R.trip.perMile, '0.1')}</td></tr>
-        <tr><td>Default margin % · royalty %</td><td>${n('margin', R.margin)} ${n('royalty', R.royalty, '0.5')}</td></tr>
+        <tr><td>Default Gross Margin % · royalty %</td><td>${n('margin', R.margin)} ${n('royalty', R.royalty, '0.5')}</td></tr>
       </table></div>
     </div></div></div>`;
 }
@@ -2837,7 +2846,7 @@ function estimateSummaryText(e, res) {
   if (b) lines.push(`${PROJECT_TYPES[e.projectType].clientLabel}: ${b.name}`);
   if (e.address) lines.push('Address: ' + e.address);
   res.forEach((r, i) => {
-    lines.push(`${e.options[i].name}: ${money0(r.price)} · ${fmtN(r.sqft)} sf · ${fmtN(r.L, 1)} labor hrs (${r.days} day${r.days > 1 ? 's' : ''}) · margin ${fmtN(r.effMargin, 1)}%`);
+    lines.push(`${e.options[i].name}: ${money0(r.price)} · ${fmtN(r.sqft)} sf · ${fmtN(r.L, 1)} labor hrs (${r.days} day${r.days > 1 ? 's' : ''}) · Gross Margin ${fmtN(r.effMargin, 1)}%`);
     r.scopes.forEach(x => lines.push(`   • ${scopeName(x.scope)}: ${METHODS[x.scope.method].label}${x.scope.rValue ? ' R-' + x.scope.rValue : ''}, ${fmtN(x.r.sqft)} sf`));
   });
   if (e.id) lines.push('Estimate: ' + location.origin + location.pathname + '?id=' + e.id);
@@ -3102,7 +3111,7 @@ function refreshActuals() {
   (A.labor || []).forEach((l, i) => { const el = $('al-' + i); if (el) el.textContent = money((num(l.hrs) * num(l.rate) + num(l.ot) * num(l.rate) * 1.5)); });
   (A.materials || []).forEach((m, i) => { const el = $('am-' + i); if (el) el.textContent = money(num(m.qty) * num(m.price)); });
   const tn = $('actTripNote');
-  if (tn && r.tripOut) tn.innerHTML = `Trip &amp; fuel (${money(r.q.trip + r.q.generator)}) are billed after the margin with only the royalty added (no margin on them), so they are not part of revenue before fees — they are left out of estimate vs. actual.`;
+  if (tn && r.tripOut) tn.innerHTML = `Trip &amp; fuel (${money(r.q.trip + r.q.generator)}) are billed after the Gross Margin with only the royalty added (no Gross Margin on them), so they are not part of revenue before fees — they are left out of estimate vs. actual.`;
   else if (tn) tn.innerHTML = `Trip &amp; fuel cost: ${money(r.q.trip + r.q.generator)} estimated − ${money(r.travelOut)} crew travel labor (already inside the Paychex hours) = <b>${money(r.actTrip)}</b>`;
   const row = (k, est, act, invert) => { const d = est - act; return `<tr><td>${k}</td><td style="text-align:right">${money0(est)}</td><td style="text-align:right">${money0(act)}</td><td style="text-align:right;color:${d >= 0 ? 'var(--green-dark)' : 'var(--red)'}">${d >= 0 ? '+' : '−'}${money0(Math.abs(d))}</td></tr>`; };
   const beatTxt = `${r.actual >= r.quoted ? '+' : ''}${fmtN(r.actual - r.quoted, 1)} pts`;
@@ -3111,13 +3120,13 @@ function refreshActuals() {
     : r.callback ? 'No bonus — there was a call back.'
     : A.callback !== 'No' ? 'Select Call back = No / Yes.'
     : !A.crewLead || A.crewLead === 'No Crew Lead' ? 'No crew lead selected.'
-    : !r.marginDiff ? `Actual margin must beat the quoted margin by ${RULES.crewLeadBonus.minMarginBeatPct}+ points (now ${beatTxt}).`
+    : !r.marginDiff ? `Actual Gross Margin must beat the quoted Gross Margin by ${RULES.crewLeadBonus.minMarginBeatPct}+ points (now ${beatTxt}).`
     : `${RULES.crewLeadBonus.sharePct}% of ${money0(r.overShort)} total savings.`;
   $('actSummary').innerHTML = `
     <h2>Estimate vs. actual</h2>
     <div class="stat-grid">
-      <div class="stat"><div class="k">Quoted margin</div><div class="v">${fmtN(r.quoted, 1)}%</div><div class="s">GP on the estimate</div></div>
-      <div class="stat"><div class="k">Actual margin</div><div class="v" style="color:${r.actual >= r.quoted ? 'var(--green-dark)' : 'var(--red)'}">${r.hasData ? fmtN(r.actual, 1) + '%' : '—'}</div><div class="s">on revenue before fees · ${beatTxt}</div></div>
+      <div class="stat"><div class="k">Quoted Gross Margin</div><div class="v">${fmtN(r.quoted, 1)}%</div><div class="s">on the estimate</div></div>
+      <div class="stat"><div class="k">Actual Gross Margin</div><div class="v" style="color:${r.actual >= r.quoted ? 'var(--green-dark)' : 'var(--red)'}">${r.hasData ? fmtN(r.actual, 1) + '%' : '—'}</div><div class="s">on revenue before fees · ${beatTxt}</div></div>
       <div class="stat"><div class="k">Labor hours</div><div class="v">${fmtN(r.actHours, 1)}</div><div class="s">estimated ${fmtN(r.estHours, 1)}</div></div>
       <div class="stat"><div class="k">Income on job</div><div class="v">${money0(r.income)}</div><div class="s">RBF ${money0(r.rbf)}</div></div>
     </div>
@@ -3130,7 +3139,7 @@ function refreshActuals() {
       <div class="big" style="color:${r.bonus ? '#fff' : 'var(--green)'}">${money(r.bonus)}</div>
       <div class="gp"><span>${esc(bonusWhy)}</span></div>
     </div>
-    <div class="small muted">Quoted margin = the estimate's Gross Profit %. Actual margin = (Revenue Before Fees − actual cost) ÷ Revenue Before Fees, the estimator-comp basis.</div>`;
+    <div class="small muted">Quoted Gross Margin = the estimate's Gross Margin %. Actual Gross Margin = (Revenue Before Fees − actual cost) ÷ Revenue Before Fees, the estimator-comp basis.</div>`;
   renderSaveStatus();
 }
 
@@ -3165,11 +3174,11 @@ function renderJobCosting() {
   rows.forEach(r => { if (r.crew_lead && num(r.crew_lead_bonus)) leads[r.crew_lead] = (leads[r.crew_lead] || 0) + num(r.crew_lead_bonus); });
   const avg = k => rows.length ? rows.reduce((a, r) => a + num(r[k]), 0) / rows.length : 0;
   $('app').innerHTML = `<div class="card">
-    <h2>Job costing <span class="sub">finished jobs with actuals entered — quoted vs. actual margin and crew lead bonuses</span></h2>
+    <h2>Job costing <span class="sub">finished jobs with actuals entered — quoted vs. actual Gross Margin and crew lead bonuses</span></h2>
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-bottom:14px">
       <div class="stat"><div class="k">Jobs costed</div><div class="v">${rows.length}</div></div>
-      <div class="stat"><div class="k">Avg quoted margin</div><div class="v">${fmtN(avg('quoted_margin'), 1)}%</div></div>
-      <div class="stat"><div class="k">Avg actual margin</div><div class="v">${fmtN(avg('actual_margin'), 1)}%</div></div>
+      <div class="stat"><div class="k">Avg quoted Gross Margin</div><div class="v">${fmtN(avg('quoted_margin'), 1)}%</div></div>
+      <div class="stat"><div class="k">Avg actual Gross Margin</div><div class="v">${fmtN(avg('actual_margin'), 1)}%</div></div>
       <div class="stat"><div class="k">Crew lead bonuses</div><div class="v">${money0(rows.reduce((a, r) => a + num(r.crew_lead_bonus), 0))}</div><div class="s">${Object.entries(leads).map(([k, v]) => esc(k) + ' ' + money0(v)).join(' · ') || '—'}</div></div>
     </div>
     ${rows.length ? `<div style="overflow-x:auto"><table class="list"><thead><tr><th>Finished</th><th>Project</th><th>Type</th><th>Estimator</th><th>Crew lead</th><th>Call back</th><th style="text-align:right">Revenue (RBF)</th><th style="text-align:right">Quoted</th><th style="text-align:right">Actual</th><th style="text-align:right">Diff</th><th style="text-align:right">Bonus</th></tr></thead><tbody>
@@ -3310,7 +3319,7 @@ async function renderCommissions(msg) {
   const avg = k => done.length ? done.reduce((a, c) => a + (c[k] || 0), 0) / done.length : null;
   $('app').innerHTML = `
   <div class="card">
-    <h2>🔒 Sales commissions <span class="sub">post-job actual margin · GM only</span>
+    <h2>🔒 Sales commissions <span class="sub">post-job actual Gross Margin · GM only</span>
       <span style="margin-left:auto" class="row">
         <select id="commMonth" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-weight:700">${months.map(m => `<option value="${m}" ${m === C.month ? 'selected' : ''}>${ymLabel(m)}</option>`).join('')}<option value="__other">Other month…</option></select>
         <button class="btn sm ghost" onclick="commLock()">Lock</button>
@@ -3340,10 +3349,10 @@ async function renderCommissions(msg) {
     <div class="card"><h2>Crew lead efficiency bonus <span class="sub">before job bonuses (removals, crawlspaces…)</span></h2>
       ${Object.keys(rep.leads).length ? `<table class="list"><thead><tr><th>Crew lead</th><th style="text-align:right">Jobs</th><th style="text-align:right">Bonus</th></tr></thead><tbody>
         ${Object.entries(rep.leads).sort((a, b) => b[1].total - a[1].total).map(([p, v]) => `<tr><td><b>${esc(p)}</b></td><td style="text-align:right">${v.jobs}</td><td style="text-align:right;font-weight:800">${money(v.total)}</td></tr>`).join('')}</tbody></table>
-        <div class="small muted" style="margin-top:6px">${plan.crewLead.sharePct}% of total over/short when actual margin beats quoted by ≥ ${plan.crewLead.minBeatPts} pts and no call back.${plan.crewLead.pairEachFull !== false ? ' Paired crew leads (e.g. “Jorge &amp; Ricardo”) each receive the full job bonus, as in the tracker.' : ' Paired crew leads split the job bonus.'}</div>` : '<div class="empty small">No crew lead bonuses this month.</div>'}
+        <div class="small muted" style="margin-top:6px">${plan.crewLead.sharePct}% of total over/short when actual Gross Margin beats quoted by ≥ ${plan.crewLead.minBeatPts} pts and no call back.${plan.crewLead.pairEachFull !== false ? ' Paired crew leads (e.g. “Jorge &amp; Ricardo”) each receive the full job bonus, as in the tracker.' : ' Paired crew leads split the job bonus.'}</div>` : '<div class="empty small">No crew lead bonuses this month.</div>'}
     </div>
   </div>
-  <div class="card"><h2>How it was calculated <span class="sub">average actual margin per estimator × project type sets the rate; rate × revenue before fees</span></h2>
+  <div class="card"><h2>How it was calculated <span class="sub">average actual Gross Margin per estimator × project type sets the rate; rate × revenue before fees</span></h2>
     <div style="overflow-x:auto"><table class="list"><thead><tr><th>Estimator(s)</th><th>Project type</th><th style="text-align:right">Jobs</th><th style="text-align:right">Avg quoted</th><th style="text-align:right">Avg actual</th><th style="text-align:right">RBF</th><th style="text-align:right">Rate</th><th style="text-align:right">Commission</th><th>Split</th></tr></thead><tbody>
       ${rep.rows.map(g => `<tr><td><b>${esc(groupName(g.people))}</b></td><td class="small">${esc(g.type)}</td><td style="text-align:right">${g.jobs.length}</td><td style="text-align:right">${pct1(g.avgQuoted)}</td>
         <td style="text-align:right;font-weight:700;color:${g.avgQuoted == null || g.avgActual >= g.avgQuoted ? 'var(--green-dark)' : 'var(--red)'}">${pct1(g.avgActual)}</td><td style="text-align:right">${money(g.rbf)}</td>
@@ -3394,7 +3403,7 @@ function commEditRender() {
     </div>
     ${j.source === 'manual' || !j.id ? `<div class="row small" style="margin:10px 0 0;gap:6px"><span class="muted">Prefill the estimate side from:</span><button class="btn sm ghost" onclick="commPickEstimate('v1')">In-Home Estimator (V1)</button><button class="btn sm ghost" onclick="commPickEstimate('v2')">Estimator App (V2)</button></div><div id="cjPick"></div>` : ''}
     <h4 style="margin:14px 0 6px;color:var(--navy)">Estimate (from the Sales Estimate Spreadsheet / estimator)</h4>
-    <div class="grid">${f('Revenue before fees $', 'rbf', 'number')}${f('Quoted margin %', 'quoted_margin', 'number')}${f('Est. labor $', 'est_labor', 'number')}${f('Est. material $ (incl. trip)', 'est_material', 'number')}${f('Est. labor hours', 'est_hours', 'number')}</div>
+    <div class="grid">${f('Revenue before fees $', 'rbf', 'number')}${f('Quoted Gross Margin %', 'quoted_margin', 'number')}${f('Est. labor $', 'est_labor', 'number')}${f('Est. material $ (incl. trip)', 'est_material', 'number')}${f('Est. labor hours', 'est_hours', 'number')}</div>
     <h4 style="margin:14px 0 6px;color:var(--navy)">Actuals — Paychex hours &amp; materials used
       <label class="chk" style="display:inline-flex;margin-left:10px;font-size:.8rem"><input type="checkbox" id="cjItem" ${d.itemized ? 'checked' : ''}> itemize</label></h4>
     ${d.itemized ? `
@@ -3462,9 +3471,9 @@ function commApplyItemized(j) {
 function commEditCalc() {
   const j = clone(_cj); commApplyItemized(j);
   const c = commJobCalc(j, C.plan), el = $('cjCalc'); if (!el) return;
-  el.innerHTML = c.complete ? `<div class="price-box" style="background:${c.bonus ? '#0a5a2e' : 'var(--navy)'}"><div class="gp"><span>Actual margin <b>${pct1(c.actual)}</b> vs quoted ${pct1(c.quoted)} (${c.beat >= 0 ? '+' : ''}${fmtN(c.beat, 1)} pts)</span><span>Over/short ${c.overShort >= 0 ? '+' : '−'}${money0(Math.abs(c.overShort))}</span></div>
+  el.innerHTML = c.complete ? `<div class="price-box" style="background:${c.bonus ? '#0a5a2e' : 'var(--navy)'}"><div class="gp"><span>Actual Gross Margin <b>${pct1(c.actual)}</b> vs quoted ${pct1(c.quoted)} (${c.beat >= 0 ? '+' : ''}${fmtN(c.beat, 1)} pts)</span><span>Over/short ${c.overShort >= 0 ? '+' : '−'}${money0(Math.abs(c.overShort))}</span></div>
     <div class="gp"><span>Crew lead bonus ${money(c.bonus)}${j.callback ? ' — none (call back)' : ''}</span><span>Labor ${c.laborDiff >= 0 ? '+' : '−'}${money0(Math.abs(c.laborDiff))} · Material ${c.matDiff >= 0 ? '+' : '−'}${money0(Math.abs(c.matDiff))}</span></div></div>`
-    : '<div class="small muted">Enter revenue before fees and the actual labor &amp; material to see the actual margin.</div>';
+    : '<div class="small muted">Enter revenue before fees and the actual labor &amp; material to see the actual Gross Margin.</div>';
 }
 async function commSave() {
   const j = clone(_cj); commApplyItemized(j); delete j._pmAuto;
@@ -3497,7 +3506,7 @@ async function commPickEstimate(kind) {
       if (kind === 'v1') {
         const m = num(r.margin_percent);
         Object.assign(j, { customer: j.customer || r.customer_name, estimators: j.estimators.length ? j.estimators : [commCanonName(r.estimator_name)], quoted_margin: m, rbf: m < 100 ? r2(num(r.total_cost) / (1 - m / 100)) : '', source_id: 'v1:' + r.id });
-        toast('Filled revenue before fees & quoted margin from the V1 estimate — enter est. labor and material from its breakdown.', 'ok');
+        toast('Filled revenue before fees & quoted Gross Margin from the In-Home estimate — enter est. labor and material from its breakdown.', 'ok');
       } else await commFromV2(r.id, j);
       commEditRender();
     };
@@ -3620,7 +3629,7 @@ function commExport() {
   lines.push([], ['Crew lead', 'Efficiency bonus']); Object.entries(rep.leads).forEach(([p, v]) => lines.push([p, r2(v.total)]));
   lines.push([], ['Estimator(s)', 'Project type', 'Jobs', 'Avg quoted %', 'Avg actual %', 'RBF', 'Rate %', 'Commission']);
   rep.rows.forEach(g => lines.push([groupName(g.people), g.type, g.jobs.length, g.avgQuoted == null ? '' : r2(g.avgQuoted), r2(g.avgActual), r2(g.rbf), g.shares.map(s => s.rate).join('/'), r2(g.commission)]));
-  lines.push([], ['Date finished', 'Customer/Project', 'Job description', 'Project type', 'Quoted margin %', 'Actual margin %', 'Margin difference', 'Call back', 'Crew lead bonus', 'Crew lead', 'Sales estimator', 'Revenue before fees', 'Est labor', 'Actual labor', 'Difference in labor', 'Est material', 'Actual material', 'Difference in material', 'Total over/short', 'Reason for variance', 'Product variance', 'Product brand used', 'Labor hours estimated', 'Actual labor hours']);
+  lines.push([], ['Date finished', 'Customer/Project', 'Job description', 'Project type', 'Quoted Gross Margin %', 'Actual Gross Margin %', 'Gross Margin difference', 'Call back', 'Crew lead bonus', 'Crew lead', 'Sales estimator', 'Revenue before fees', 'Est labor', 'Actual labor', 'Difference in labor', 'Est material', 'Actual material', 'Difference in material', 'Total over/short', 'Reason for variance', 'Product variance', 'Product brand used', 'Labor hours estimated', 'Actual labor hours']);
   jobs.forEach(j => { const c = commJobCalc(j, C.plan); lines.push([j.finished_date, j.customer, j.job_description, j.project_type, c.quoted, c.actual == null ? '' : r2(c.actual), r2(c.marginDiff), j.callback ? 'Yes' : 'No', r2(c.bonus), j.crew_lead, groupName(j.estimators), j.rbf, j.est_labor, j.actual_labor, r2(c.laborDiff), j.est_material, j.actual_material, r2(c.matDiff), r2(c.overShort), j.reason, j.product_variance, j.brand_used, j.est_hours, j.actual_hours]); });
   const blob = new Blob([lines.map(r => r.map(q).join(',')).join('\n')], { type: 'text/csv' });
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Commissions ${C.month}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
@@ -3631,7 +3640,7 @@ function commPlanModal() {
   const p = C.plan, tierTxt = t => (t || []).map(x => `${x.min}:${x.rate}`).join(', ');
   modal(`<div class="modal-hd"><h3>Commission plan</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
     <div class="modal-bd">
-      <p class="small muted" style="margin-bottom:10px">Tiers are written <b>avg actual margin % : commission %</b>, e.g. <code>20:1, 30:2, 40:3</code> = 1% from 20%, 2% from 30%, 3% from 40% (below the first tier = 0%). The average is the simple average of each job's actual margin for that estimator and project type in the pay month; the rate is paid on the group's total revenue before fees. These defaults were read from the 2026 trackers (they reproduce every March–August payout except Brian's separate plan).</p>
+      <p class="small muted" style="margin-bottom:10px">Tiers are written <b>avg actual Gross Margin % : commission %</b>, e.g. <code>20:1, 30:2, 40:3</code> = 1% from 20%, 2% from 30%, 3% from 40% (below the first tier = 0%). The average is the simple average of each job's actual Gross Margin for that estimator and project type in the pay month; the rate is paid on the group's total revenue before fees. These defaults were read from the 2026 trackers (they reproduce every March–August payout except Brian's separate plan).</p>
       <table class="tbl-edit">${COMM_TYPES.map(t => `<tr><td>${esc(t)}</td><td><input data-tier="${esc(t)}" value="${esc(tierTxt(p.tiers[t]))}" style="width:220px"></td></tr>`).join('')}</table>
       <h4 style="margin:14px 0 4px">Individual plans <span class="small muted">(one per line: Name | Project type | tiers)</span></h4>
       <textarea id="planOv" rows="3" style="width:100%">${esc(Object.entries(p.overrides || {}).flatMap(([n, o]) => Object.entries(o).map(([t, tiers]) => `${n} | ${t} | ${tierTxt(tiers)}`)).join('\n'))}</textarea>
@@ -4112,7 +4121,7 @@ function refreshJobEmail() {
     sel.forEach(i => { const o = cfg.options[i]; h += `<div class="em-row"><b>${esc(o.name)}</b><span class="em-amt">${money(o.price)}</span></div>`; });
     h += `<div class="em-row" style="border-top:2px solid var(--navy);border-bottom:0"><b>Accepted Total${sel.length > 1 ? ' (combined)' : ''}</b><span class="em-amt">${money(total)}</span></div>`;
   }
-  h += row('Installer / Estimated Hours', draft.hours) + (cfg.showMargin ? row('Projected Margin', margin) : '') + row('Lead Source', draft.lead) + row('Bonus', draft.bonus);
+  h += row('Installer / Estimated Hours', draft.hours) + (cfg.showMargin ? row('Projected Gross Margin', margin) : '') + row('Lead Source', draft.lead) + row('Bonus', draft.bonus);
   h += `<div class="em-check"><h4>Pre-Send Checklist</h4>${JOB_EMAIL_CHECKLIST.map((c, i) => `<div class="em-ci ${draft.checks[i] ? 'done' : ''}"><i>${draft.checks[i] ? '✓' : ''}</i>${esc(c)}</div>`).join('')}</div>`;
   $('emBody').innerHTML = h;
   const left = JOB_EMAIL_CHECKLIST.length - draft.checks.filter(Boolean).length, btn = $('emCopyBtn');
@@ -4133,7 +4142,7 @@ function jobEmailText() {
   t += `${L}\n\n` + (cfg.kind === 'duct' ? `Job: ${cfg.subjectName}\n` : `Estimator: ${cfg.estimator || ''}\nService Address: ${cfg.address || ''}\n`);
   if (!many) t += `${cfg.priceLabel}: ${money(sel.length ? total : 0)}\n`;
   else { sel.forEach(i => { t += `${cfg.options[i].name}: ${money(cfg.options[i].price)}\n`; }); t += `Accepted Total${sel.length > 1 ? ' (combined)' : ''}: ${money(total)}\n`; }
-  t += `Installer / Estimated Hours: ${draft.hours || ''}\n` + (cfg.showMargin ? `Projected Margin: ${margin}\n` : '') + `Lead Source: ${draft.lead || ''}\nBonus: ${draft.bonus || ''}\n\n\nPre-Send Checklist (confirmed by ${cfg.estimator || 'the estimator'})\n` + JOB_EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
+  t += `Installer / Estimated Hours: ${draft.hours || ''}\n` + (cfg.showMargin ? `Projected Gross Margin: ${margin}\n` : '') + `Lead Source: ${draft.lead || ''}\nBonus: ${draft.bonus || ''}\n\n\nPre-Send Checklist (confirmed by ${cfg.estimator || 'the estimator'})\n` + JOB_EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
   return t;
 }
 function copyJobEmail() {

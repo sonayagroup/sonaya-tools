@@ -6751,6 +6751,19 @@ function mkRankMap(wk){const m={};(MK.byWk[wk]||[]).forEach(r=>{if(r.rank)m[r.sa
 //  • HC < 12 → rushing: slow down (standard 12–17); new-customer return < 20% → QCs / observation checklists
 const MK_T={cph:2.2,waitHi:17,wkndHi:20,waitPeak:25,hcHi:18,hcLo:12,ncrLo:20,ncrHi:27,pay:40};
 const MK_DAY=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+// Floor hours are only added for a weekday that has run over 15% waits 4+ weeks in a row (counting back from this week).
+const MK_HRS_WEEKS=4;
+function mkWaitStreak(hist,iso){if(!hist)return null;const m={};hist.forEach(d=>m[d.date]=d);let n=0,d=iso;
+  for(let i=0;i<8;i++,d=mkAddDays(d,-7)){const x=m[d];if(!x||x.wait_over15_pct==null)continue; // closed day (holiday) doesn't break the run
+    if(Number(x.wait_over15_pct)>15)n++;else break;}return n;}
+function mkHoursTodo(hist,dayRows){ // dayRows: this week's days with waits over 15%, worst first
+  const s=dayRows.map(d=>({d,n:mkWaitStreak(hist,d.date)}));
+  if(s.some(x=>x.n==null))return "Add floor hours on "+dayRows.map(d=>mkDayName(d.date)).join(", ");
+  const yes=s.filter(x=>x.n>=MK_HRS_WEEKS),no=s.filter(x=>x.n<MK_HRS_WEEKS);
+  const wks=n=>n+" wk"+(n===1?"":"s");const top=no.slice(0,2);
+  if(yes.length)return "Add floor hours on "+yes.map(x=>mkDayName(x.d.date)+" (over 15% waits "+wks(x.n)+" running)").join(", ")+
+    (top.length?"; "+top.map(x=>mkDayName(x.d.date)).join(", ")+" not yet ("+top.map(x=>wks(x.n)).join(", ")+"), shift hours in from slower days":"");
+  return "Don't add hours yet: shift hours into "+top.map(x=>mkDayName(x.d.date)+" ("+wks(x.n)+" over 15%)").join(", ")+" from slower days; add floor hours once a day runs "+MK_HRS_WEEKS+" weeks over 15%";}
 function mkDayName(iso){return MK_DAY[new Date(iso+"T12:00:00").getDay()];}
 function mkShortName(n){const p=String(n||"").split(",");if(p.length<2)return n;const first=p[1].trim().split(/\s+/)[0];return first+" "+p[0].trim().charAt(0)+".";}
 function mkP(v){return v==null||isNaN(v)?"—":(Math.round(v*10)/10).toFixed(1).replace(/\.0$/,"")+"%";}
@@ -6767,7 +6780,7 @@ function mkOverdue(coach,today){const latest={};(coach||[]).forEach(l=>{const k=
   return Object.values(latest).filter(l=>l.follow_up&&l.follow_up<today);}
 // Note layout (one item per line so it scans):  👍 win · 🔎 what the numbers show · 📋 coaching on file · 👉 to-dos
 function mkSalonNote(r,ctx){
-  if(!r)return "";const {prevRank,days,epp}=ctx||{};
+  if(!r)return "";const {prevRank,days,epp}=ctx||{};const hist=(ctx&&ctx.hist)||null;
   const R1=v=>v==null||isNaN(v)?v:Math.round(v*10)/10; // judge the same rounded numbers the chips show
   const w=R1(r.wait15_pct),c=R1(r.cph),hc=R1(r.avg_hc),pay=R1(r.payroll_pct),ncr=R1(r.new_ret_pct),g=R1(r.cust_growth_pct),wk=R1(r.wknd_wait15_pct);
   const cs=c!=null?c.toFixed(1):"—",hs=hc!=null?hc.toFixed(1):"—",ps=pay!=null?pay.toFixed(1)+"%":"—";
@@ -6806,9 +6819,9 @@ function mkSalonNote(r,ctx){
     f.push({t:"f",x:"Waits "+mkP(w)+wkTxt+" but CPH only "+cs+" with HC in standard ("+hs+")"+payTail+"."+(bad?" Worst day: "+mkDayName(bad.date)+", "+mkP(bad.wait_over15_pct)+" waits at "+bad.cph.toFixed(1)+" CPH.":"")});
     a.push("Check "+(bad?mkDayName(bad.date):"the slow days")+" for late starts, long breaks, or hours scheduled off-peak");groups.push([f,a]);}
   else if(waitsHi&&c>=MK_T.cph){const f=[],a=[];
-    const peaks=dd.filter(d=>d.wait_over15_pct>=MK_T.waitPeak&&d.cph>=MK_T.cph).sort((a,b)=>b.wait_over15_pct-a.wait_over15_pct).slice(0,3).map(d=>mkDayName(d.date));
+    const peaks=dd.filter(d=>d.wait_over15_pct>15&&d.cph>=MK_T.cph).sort((a,b)=>b.wait_over15_pct-a.wait_over15_pct);
     f.push({t:"f",x:"Waits "+mkP(w)+wkTxt+" with CPH "+cs+": the team was busy, not slow."});
-    a.push("Add floor hours "+(peaks.length?"on "+peaks.join(", "):"at the peaks"));groups.push([f,a]);}
+    a.push(peaks.length?mkHoursTodo(hist,peaks):"Watch the peak days; add floor hours only once a day runs "+MK_HRS_WEEKS+" weeks over 15% waits");groups.push([f,a]);}
   else if(w!=null&&!waitsOver&&c<MK_T.cph){const f=[],a=[];
     f.push({t:"f",x:"Waits "+mkP(w)+" but CPH only "+cs+": more hours than customers"+payTail+"."});
     a.push("Cut midday overlap; use breaks or early outs when slow (target CPH 2.2"+(pay>MK_T.pay?", payroll under 40%":"")+")");groups.push([f,a]);}
@@ -6824,9 +6837,10 @@ function mkSalonNote(r,ctx){
       else groups.push([[{t:"f",x:"New-customer return "+mkP(ncr)+"; "+qcs.length+" QCs in 30 days."}],["Follow through on the QC commitments"]]);}}
   const use=groups.slice(0,2);const finds=[].concat(...use.map(x=>x[0])),acts=[].concat(...use.map(x=>x[1]));
   // specific days: the best day of the week and the biggest opportunity day
-  const dayFinds=mkDayCallouts(dd.filter(d=>(d.cust||0)>=10),finds,acts);
+  const dayFinds=mkDayCallouts(dd.filter(d=>(d.cust||0)>=10),finds,acts,hist);
   // overdue coaching follow-ups → one to-do
-  const od=coach?mkOverdue(coach,today):[];
+  // only stylists still working (on this week's performance report); someone who left drops off
+  const od=coach?mkOverdue(coach,today).filter(l=>!(epp&&epp.length)||epp.some(s=>mkSameName(s.stylist_name,l.stylist_name))):[];
   if(od.length)acts.push("Follow up with "+od.slice(0,4).map(l=>mkShortName(l.stylist_name)).join(", ")+(od.length>4?" +"+(od.length-4)+" more":"")+" (coaching follow-up overdue)");
   const L=[];
   if(win)L.push("👍 "+win);
@@ -6841,7 +6855,7 @@ function mkSalonNote(r,ctx){
 // waits < 15%, HC under 18). Opportunity day = the biggest single-day miss: waits ≥ 25% (short on hours vs slow
 // haircuts, judged by CPH), CPH under 1.8 with low waits (more hours than customers), payroll ≥ 50%, or customers
 // down 20%+ vs last year. Skips a day the note already names and adds a to-do for that day if none mentions it.
-function mkDayCallouts(days,finds,acts){
+function mkDayCallouts(days,finds,acts,hist){
   if(!days||days.length<3)return [];
   const R1=v=>v==null||isNaN(v)?null:Math.round(Number(v)*10)/10,lbl=d=>mkDayName(d.date)+" "+mkMD(d.date);
   const sg=v=>(v>0?"+":"")+mkP(v);
@@ -6860,7 +6874,7 @@ function mkDayCallouts(days,finds,acts){
   const opp=D.filter(d=>d.date!==bestDay).map(d=>{let s=0,why=null,todo=null;const bits=[];
     if(d.w!=null&&d.w>=MK_T.waitPeak){s=d.w;
       if(d.c!=null&&d.c<MK_T.cph){why=mkP(d.w)+" waits at only "+d.c.toFixed(1)+" CPH"+(d.hc!=null&&d.hc>=MK_T.hcHi?", HC "+d.hc.toFixed(1):"")+": the hours were there, the line backed up";todo="Check "+mkDayName(d.date)+" for late starts, long breaks, or slow haircuts";}
-      else{why=mkP(d.w)+" waits at "+(d.c!=null?d.c.toFixed(1):"—")+" CPH: short on floor hours";todo="Add floor hours on "+mkDayName(d.date);}}
+      else{const n=mkWaitStreak(hist,d.date);why=mkP(d.w)+" waits at "+(d.c!=null?d.c.toFixed(1):"—")+" CPH: the team was busy"+(n!=null?" ("+n+" week"+(n===1?"":"s")+" running over 15%)":"");todo=mkHoursTodo(hist,[d]);}}
     else if(d.c!=null&&d.c<1.8&&d.w!=null&&d.w<15){s=(MK_T.cph-d.c)*60;why="CPH "+d.c.toFixed(1)+" with "+mkP(d.w)+" waits: more hours than customers";todo="Trim "+mkDayName(d.date)+" hours; send someone home early when it slows";}
     if(d.p!=null&&d.p>=50){s+=d.p-40;bits.push("payroll "+mkP(d.p));if(!why){why="payroll "+mkP(d.p);bits.pop();todo=todo||"Check "+mkDayName(d.date)+" scheduling against the customer count";}}
     if(d.cg!=null&&d.cg<=-20){s+=-d.cg/2;bits.push("customers "+sg(d.cg)+" vs last year");if(!why){why="customers "+sg(d.cg)+" vs last year";bits.pop();}}
@@ -6879,7 +6893,7 @@ function mkDraft(wk,ctx){
   const hi=r=>r1(r.wait15_pct)>=MK_T.waitHi||r1(r.wknd_wait15_pct)>MK_T.wkndHi;
   const themes=[
     {n:us.filter(r=>hi(r)&&r1(r.avg_hc)>=MK_T.hcHi),t:a=>"Slow haircuts at "+ids(a)+": HCT coaching before adding hours."},
-    {n:us.filter(r=>hi(r)&&r1(r.avg_hc)<MK_T.hcHi&&r1(r.cph)>=MK_T.cph),t:a=>"Short on floor hours at "+ids(a)+": add hours on the peak days."},
+    {n:us.filter(r=>hi(r)&&r1(r.avg_hc)<MK_T.hcHi&&r1(r.cph)>=MK_T.cph),t:a=>"Busy at "+ids(a)+": add floor hours only on a day that has run over 15% waits "+MK_HRS_WEEKS+"+ weeks in a row."},
     {n:us.filter(r=>!hi(r)&&r1(r.wait15_pct)<=15&&r1(r.cph)<MK_T.cph),t:a=>"More hours than customers at "+ids(a)+": cut overlap when slow."},
     {n:us.filter(r=>r1(r.new_ret_pct)!=null&&r1(r.new_ret_pct)<MK_T.ncrLo),t:a=>"New-customer return under 20% at "+(a.length>5?a.length+" salons":ids(a))+": QCs and observation checklists."},
     {n:us.filter(r=>r1(r.payroll_pct)>41&&r1(r.cph)>=MK_T.cph),t:a=>"Payroll over 41% with good CPH at "+ids(a)+": check admin and receptionist hours."}
@@ -6946,7 +6960,7 @@ function mkReadNotes(wk){const x=MK.recap[wk];if(!x||!x.sent_at)return "";const 
   return '<div class="card mk-comp"><div class="mk-comp-t">Notes from this week’s recap</div>'+(()=>{const t=[x.reminders||"",x.notes||""].filter(v=>v.trim()).join("\n");return t?'<div class="mk-ro-notes">'+esc(t).replace(/\n/g,"<br>")+'</div>':"";})()+
     '<div class="mk-sal-list">'+items.map(r=>'<div class="mk-sal ro"><div class="mk-sal-h"><b>#'+r.rank+' '+esc(r.salon_id)+' '+esc(mkName(r))+'</b></div><div class="mk-sal-t">'+mkNoteHtml(sn[r.salon_id])+'</div></div>').join("")+'</div></div>';}
 async function mkCtx(wk){MK.ctx=MK.ctx||{};if(MK.ctx[wk])return MK.ctx[wk];
-  const d0=new Date(wk+"T12:00:00");d0.setDate(d0.getDate()-6);const from=d0.toISOString().slice(0,10);const h=supaHeaders();
+  const d0=new Date(wk+"T12:00:00");d0.setDate(d0.getDate()-55);const from=d0.toISOString().slice(0,10);const h=supaHeaders();
   const c0=new Date(wk+"T12:00:00");c0.setDate(c0.getDate()-45);
   const [ds,ep,co]=await Promise.all([
     fetch(SUPA_URL+"/rest/v1/daily_salon?select=date,salon_id,cust,cust_growth_pct,cph,wait_over15_pct,payroll_pct,avg_hc&date=gte."+from+"&date=lte."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
@@ -6955,7 +6969,8 @@ async function mkCtx(wk){MK.ctx=MK.ctx||{};if(MK.ctx[wk])return MK.ctx[wk];
   const by=(a)=>{const m={};a.forEach(x=>{(m[x.salon_id]=m[x.salon_id]||[]).push(x);});return m;};
   MK.ctx[wk]={days:by(ds),epp:by(ep),coach:by(co||[]),prevRank:mkRankMap(mkPrevWk(wk))};return MK.ctx[wk];}
 function mkNoteFor(wk,sid){const c=MK.ctx&&MK.ctx[wk];const r=mkWeek(wk).rows.find(x=>x.salon_id===sid);
-  return mkSalonNote(r,c?{prevRank:c.prevRank,days:c.days[sid]||[],epp:c.epp[sid]||[],coach:c.coach[sid]||[],wk}:{prevRank:mkRankMap(mkPrevWk(wk))});}
+  const wk0=mkAddDays(wk,-6),hist=c?(c.days[sid]||[]):[];
+  return mkSalonNote(r,c?{prevRank:c.prevRank,days:hist.filter(d=>d.date>=wk0&&d.date<=wk),hist,epp:c.epp[sid]||[],coach:c.coach[sid]||[],wk}:{prevRank:mkRankMap(mkPrevWk(wk))});}
 function mkSalNotesHtml(wk){const x=MK.recap[wk]||{};const sn=x.salon_notes||{};const {rows}=mkWeek(wk);
   return rows.filter(r=>MK_OURS.has(r.salon_id)).map(r=>{const v=sn[r.salon_id]!=null?sn[r.salon_id]:mkNoteFor(wk,r.salon_id);
     const chip=(k,lab)=>{const c=MK_COLS.find(y=>y.k===k);const b=mkBand(c,r[k]);return '<span class="mk-chip '+(b?"b-"+b:"")+'">'+lab+' '+mkFmt(c,r[k])+'</span>';};

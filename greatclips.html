@@ -4012,11 +4012,13 @@ function gmItemExc(sid,we,it){return GC_CLOSED.has(gmAdd(we,gmDue(it,we)))&&!gmI
 const GM_CHK_START="2026-12-05",GM_CASH_NOTE=5,GM_BURST_MS=60000;
 function gmCashPrev(sid,day){const prev=gmAdd(day,-1);const row=(((DATA.days||{})[prev]||{}).SAL||[]).find(r=>String(r[0])===String(sid));return (row&&typeof row[14]==="number")?{d:prev,v:row[14]}:null;}
 function gmCashNeedNote(sid,day){if(day<GM_CHK_START)return false;const c=gmCashPrev(sid,day);return !!c&&Math.abs(c.v)>GM_CASH_NOTE;}
+function gmDayProof(sid,day){const t=gmTask(sid,"day",day,"proof");if(!(t&&t.value))return null;let v=null;try{v=JSON.parse(t.value);}catch(e){}return v&&String(v.standup||"").trim().length>=10&&v.cleaning?v:null;}
 function gmDayBurst(sid,day){if(day<GM_CHK_START)return false;const ts=GM_DAY_ITEMS.filter(it=>it.k!=="reps").map(it=>gmTask(sid,"day",day,it.k)).filter(t=>t&&t.completed&&t.completed_at).map(t=>+new Date(t.completed_at));
   return ts.length>=GM_DAY_ITEMS.length-1&&(Math.max(...ts)-Math.min(...ts))<=GM_BURST_MS;} // every manual item checked within one minute
 function gmDayInfo(sid,day,it){const t=gmTask(sid,"day",day,it.k);if(!(t&&t.completed))return {pts:0,why:""};if(day<GM_CHK_START)return {pts:1,why:""};
   if(it.k==="cash"&&gmCashNeedNote(sid,day)&&!String(t.value||"").trim())return {pts:0,why:"note required"};
-  if(it.k!=="reps"&&gmDayBurst(sid,day))return {pts:.5,why:"clicked through"};
+  if(it.k==="cleaning"&&gmDayBurst(sid,day)){const pf=gmDayProof(sid,day);if(pf&&pf.cleaning==="no")return {pts:0,why:"cleaning not done (per proof)"};}
+  if(it.k!=="reps"&&gmDayBurst(sid,day)&&!gmDayProof(sid,day))return {pts:.5,why:"clicked through — add proof"};
   if(t.completed_at&&gmLocalDate(t.completed_at)>day)return {pts:.5,why:"checked after the day"};
   return {pts:1,why:""};}
 function gmDayPts(sid,day){let p=0;GM_DAY_ITEMS.forEach(it=>p+=gmDayInfo(sid,day,it).pts);return p;}
@@ -4262,7 +4264,9 @@ function gmDaily(){const host=$("#gmDaily");if(!host)return;const sid=current,to
   const days=[];for(let i=0;i<7;i++)days.push(gmAdd(today,-i));
   let h='<div class="gm-dhead"><h3>Daily Five <span>· every shift, about 15 minutes</span></h3><select id="gmDDay">'+days.map(d=>'<option value="'+d+'"'+(d===day?" selected":"")+'>'+(d===today?"Today, ":d===gmAdd(today,-1)?"Yesterday, ":gmD(d).toLocaleDateString("en-US",{weekday:"short"})+", ")+gmShort(d)+'</option>').join("")+'</select></div>';
   let done=0;
-  if(gmDayBurst(sid,day))h+='<div class="gm-banner warn" style="margin:6px 0">⚠ These were all checked within a minute, so they count as <b>half credit</b>. Check each item when you actually do it during the shift.</div>';
+  if(gmDayBurst(sid,day)){const pf=gmDayProof(sid,day);
+    h+=pf?'<div class="gm-banner info" style="margin:6px 0">✓ Checked all at once, with proof — full credit. <span class="gm-why" style="display:inline">Stand-up: '+esc(pf.standup)+' · Cleaning walk-through: '+(pf.cleaning==="yes"?"yes":"no")+'</span> <button type="button" class="gm-link" data-act="proof" data-day="'+day+'">Edit</button></div>'
+      :'<div class="gm-banner warn" style="margin:6px 0">⚠ These were all checked within a minute, so they count as <b>half credit</b> until you add a quick proof. <button type="button" class="btn" data-act="proof" data-day="'+day+'" style="margin-left:6px;padding:4px 10px">Add proof (30 sec)</button></div>';}
   GM_DAY_ITEMS.forEach((it,i)=>{const t=gmTask(sid,"day",day,it.k);const ok=!!(t&&t.completed);if(ok)done++;const inf=gmDayInfo(sid,day,it);
     let extra="";if(it.k==="cash"){const c=gmCashPrev(sid,day);
       if(c&&Math.abs(c.v)>=GM_CASH_NOTE){const v=c.v,need=gmCashNeedNote(sid,day),note=ok&&t.value?String(t.value):"";extra=' · <b style="color:'+RED+'">⚠ '+fmtDate(c.d)+': '+(v<0?"$"+Math.abs(v).toFixed(2)+" short":"$"+v.toFixed(2)+" over")+'</b>'
@@ -4309,6 +4313,14 @@ function gmCashNote(day){const c=gmCashPrev(current,day),t=gmTask(current,"day",
     +'<textarea id="gmCashTxt" rows="3" style="width:100%" placeholder="e.g. Wrong tender on invoice 308124 — re-ran End of Day, drawer now balances">'+esc((t&&t.value)||"")+'</textarea>'
     +'<div class="gm-actions"><span class="gm-err" id="gmCashErr"></span><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmCashSave">Save &amp; check off</button></div>');
   $("#gmCashSave").onclick=()=>{const v=$("#gmCashTxt").value.trim();if(v.length<5){$("#gmCashErr").textContent="Write a short note (what happened and what you did).";return;}gmClose();gmSaveTask("day",day,"cash",true,v,null);};}
+function gmProofForm(day){const pf=gmDayProof(current,day)||{};let cl=pf.cleaning||"";
+  gmModal('<h3>Proof for '+fmtDate(day)+'</h3><div class="gm-why" style="margin-bottom:8px">You checked the Daily Five all at once. That’s fine if the work was done — add this and the day counts as full credit.</div>'
+    +'<label class="gm-why" style="display:block;font-weight:600;color:inherit">Stand-up: who did you talk to, and what was the focus?</label><textarea id="gmPfSu" rows="3" style="width:100%" placeholder="e.g. Maria, Josie, Sara — HC time over 19; Sara to offer product on every finish">'+esc(pf.standup||"")+'</textarea>'
+    +'<div style="margin-top:10px"><span class="gm-why" style="display:inline;font-weight:600;color:inherit">Did you do the cleaning walk-through?</span> <span class="amr-seg" id="gmPfCl"><button type="button" data-v="yes"'+(cl==="yes"?' class="on"':'')+'>Yes</button><button type="button" data-v="no"'+(cl==="no"?' class="on"':'')+'>No</button></span></div>'
+    +'<div class="gm-actions"><span class="gm-err" id="gmPfErr"></span><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmPfSave">Save proof</button></div>');
+  $("#gmPfCl").querySelectorAll("button").forEach(b=>b.onclick=()=>{cl=b.dataset.v;$("#gmPfCl").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));});
+  $("#gmPfSave").onclick=()=>{const su=$("#gmPfSu").value.trim();if(su.length<10){$("#gmPfErr").textContent="Add a line about the stand-up (who and the focus).";return;}if(!cl){$("#gmPfErr").textContent="Answer the cleaning question.";return;}
+    gmClose();gmSaveTask("day",day,"proof",true,JSON.stringify({standup:su,cleaning:cl}),null);};}
 function gmTimeoffNone(we){gmModal('<h3>No time-off requests this week?</h3><div class="gm-why">Requests entered on the Time Off tab check this off automatically. Confirm only if <b>no stylist</b> asked for time off during the week ending '+fmtDate(we)+'.<br><br>If a request for this week shows up later, this will be flagged and won’t count.</div>'
     +'<div class="gm-actions"><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmTONone">Confirm — no requests</button></div>');
   $("#gmTONone").onclick=()=>{gmClose();gmSaveTask("week",we,"time_off",true,"none",null);};}
@@ -4357,6 +4369,7 @@ document.addEventListener("click",e=>{const el=e.target.closest("[data-act]");if
   if(a==="tl"){gmTimeline(el.dataset.key);return;}
   if(a==="prof"){gmProfForm(el.dataset.key);return;}
   if(a==="cashnote"){gmCashNote(el.dataset.day);return;}
+  if(a==="proof"){gmProofForm(el.dataset.day);return;}
   if(a==="view"){gmViewEntry(el.dataset.id);return;}
   if(a==="del"){gmDelete(el.dataset.id);return;}
   if(a==="goto"){GM.view=el.dataset.v;renderManager();return;}
@@ -6810,6 +6823,8 @@ function mkSalonNote(r,ctx){
       else if(team.length&&cov<Math.ceil(team.length/2))groups.push([[{t:"f",x:"New-customer return "+mkP(ncr)+"; QCs cover "+cov+" of "+team.length+" stylists in 30 days."}],["QCs for the rest of the team"]]);
       else groups.push([[{t:"f",x:"New-customer return "+mkP(ncr)+"; "+qcs.length+" QCs in 30 days."}],["Follow through on the QC commitments"]]);}}
   const use=groups.slice(0,2);const finds=[].concat(...use.map(x=>x[0])),acts=[].concat(...use.map(x=>x[1]));
+  // specific days: the best day of the week and the biggest opportunity day
+  const dayFinds=mkDayCallouts(dd.filter(d=>(d.cust||0)>=10),finds,acts);
   // overdue coaching follow-ups → one to-do
   const od=coach?mkOverdue(coach,today):[];
   if(od.length)acts.push("Follow up with "+od.slice(0,4).map(l=>mkShortName(l.stylist_name)).join(", ")+(od.length>4?" +"+(od.length-4)+" more":"")+" (coaching follow-up overdue)");
@@ -6817,10 +6832,44 @@ function mkSalonNote(r,ctx){
   if(win)L.push("👍 "+win);
   if(ctxLine)L.push("🔎 "+ctxLine);
   finds.forEach(f=>L.push((f.t==="c"?"📋 ":"🔎 ")+f.x));
+  dayFinds.forEach(x=>L.push(x));
   if(!finds.length)L.push("👍 On standard for waits, CPH and payroll. Keep it going.");
   acts.forEach(a=>L.push("👉 "+a));
   return L.join("\n").replace(/\.\./g,".");
 }
+// Day call-outs. Best day = strongest customer growth vs last year, with a bonus for a "model" day (CPH ≥ 2.2,
+// waits < 15%, HC under 18). Opportunity day = the biggest single-day miss: waits ≥ 25% (short on hours vs slow
+// haircuts, judged by CPH), CPH under 1.8 with low waits (more hours than customers), payroll ≥ 50%, or customers
+// down 20%+ vs last year. Skips a day the note already names and adds a to-do for that day if none mentions it.
+function mkDayCallouts(days,finds,acts){
+  if(!days||days.length<3)return [];
+  const R1=v=>v==null||isNaN(v)?null:Math.round(Number(v)*10)/10,lbl=d=>mkDayName(d.date)+" "+mkMD(d.date);
+  const sg=v=>(v>0?"+":"")+mkP(v);
+  const D=days.map(d=>({date:d.date,cust:Number(d.cust)||0,cg:R1(d.cust_growth_pct),c:R1(d.cph),w:R1(d.wait_over15_pct),p:R1(d.payroll_pct),hc:R1(d.avg_hc)}));
+  const named=finds.map(f=>f.x).join(" ")+" "+acts.join(" ");
+  const out=[];
+  // best day
+  const model=d=>d.c>=MK_T.cph&&d.w<15&&(d.hc==null||d.hc<MK_T.hcHi);
+  const best=D.map(d=>({d,s:(d.cg!=null?d.cg:0)+(model(d)?25:0)})).sort((a,b)=>b.s-a.s)[0];
+  let bestDay=null;
+  if(best&&best.s>=10){const d=best.d;bestDay=d.date;
+    const bits=[d.cust+" customers"+(d.cg!=null&&d.cg!==0?" ("+sg(d.cg)+" vs last year)":"")];
+    if(model(d))bits.push("CPH "+d.c.toFixed(1)+" with "+mkP(d.w)+" waits"+(d.hc!=null?", HC "+d.hc.toFixed(1):""));
+    out.push("📅 Best day: "+lbl(d)+", "+bits.join("; ")+".");}
+  // opportunity day
+  const opp=D.filter(d=>d.date!==bestDay).map(d=>{let s=0,why=null,todo=null;const bits=[];
+    if(d.w!=null&&d.w>=MK_T.waitPeak){s=d.w;
+      if(d.c!=null&&d.c<MK_T.cph){why=mkP(d.w)+" waits at only "+d.c.toFixed(1)+" CPH"+(d.hc!=null&&d.hc>=MK_T.hcHi?", HC "+d.hc.toFixed(1):"")+": the hours were there, the line backed up";todo="Check "+mkDayName(d.date)+" for late starts, long breaks, or slow haircuts";}
+      else{why=mkP(d.w)+" waits at "+(d.c!=null?d.c.toFixed(1):"—")+" CPH: short on floor hours";todo="Add floor hours on "+mkDayName(d.date);}}
+    else if(d.c!=null&&d.c<1.8&&d.w!=null&&d.w<15){s=(MK_T.cph-d.c)*60;why="CPH "+d.c.toFixed(1)+" with "+mkP(d.w)+" waits: more hours than customers";todo="Trim "+mkDayName(d.date)+" hours; send someone home early when it slows";}
+    if(d.p!=null&&d.p>=50){s+=d.p-40;bits.push("payroll "+mkP(d.p));if(!why){why="payroll "+mkP(d.p);bits.pop();todo=todo||"Check "+mkDayName(d.date)+" scheduling against the customer count";}}
+    if(d.cg!=null&&d.cg<=-20){s+=-d.cg/2;bits.push("customers "+sg(d.cg)+" vs last year");if(!why){why="customers "+sg(d.cg)+" vs last year";bits.pop();}}
+    return {d,s,why,bits,todo};}).filter(x=>x.why&&x.s>=15).sort((a,b)=>b.s-a.s).slice(0,2).filter((x,i)=>i===0||x.s>=25);
+  opp.forEach(o=>{const dn=mkDayName(o.d.date);
+    if(!new RegExp("\\b"+dn+"\\b").test(named)||o.todo&&!acts.some(a=>a.includes(dn))){
+      out.push("📅 Opportunity: "+lbl(o.d)+", "+o.why+(o.bits.length?"; "+o.bits.join(", "):"")+".");
+      if(o.todo&&!acts.some(a=>a.includes(dn)))acts.push(o.todo);}});
+  return out;}
 // Opening note: ≤4 short lines. The email already shows the header, comparison tiles, table and salon notes,
 // so this only says (1) the headline, (2) the top 2 themes across salons, (3) where coaching is missing.
 function mkDraft(wk,ctx){
@@ -6900,7 +6949,7 @@ async function mkCtx(wk){MK.ctx=MK.ctx||{};if(MK.ctx[wk])return MK.ctx[wk];
   const d0=new Date(wk+"T12:00:00");d0.setDate(d0.getDate()-6);const from=d0.toISOString().slice(0,10);const h=supaHeaders();
   const c0=new Date(wk+"T12:00:00");c0.setDate(c0.getDate()-45);
   const [ds,ep,co]=await Promise.all([
-    fetch(SUPA_URL+"/rest/v1/daily_salon?select=date,salon_id,cph,wait_over15_pct,payroll_pct&date=gte."+from+"&date=lte."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
+    fetch(SUPA_URL+"/rest/v1/daily_salon?select=date,salon_id,cust,cust_growth_pct,cph,wait_over15_pct,payroll_pct,avg_hc&date=gte."+from+"&date=lte."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
     fetch(SUPA_URL+"/rest/v1/weekly_epp?select=salon_id,stylist_name,avg_hc,floor_hrs&week_ending=eq."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
     fetch(SUPA_URL+"/rest/v1/gc_coaching_log?select=salon_id,stylist_name,session_date,kind,focus,commitment,reach,notes,follow_up&deleted=not.is.true&session_date=gte."+c0.toISOString().slice(0,10)+"&order=session_date.desc",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[])]);
   const by=(a)=>{const m={};a.forEach(x=>{(m[x.salon_id]=m[x.salon_id]||[]).push(x);});return m;};

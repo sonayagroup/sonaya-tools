@@ -6773,6 +6773,18 @@ function mkNameKey(n){const p=String(n||"").toLowerCase().split(",");return (p[0
 function mkCoachText(l){return [l.focus,l.commitment,l.notes,l.reach?Object.values(l.reach).filter(v=>typeof v==="string").join(" "):""].join(" ");}
 function mkLev(a,b){if(a===b)return 0;const m=a.length,n=b.length;let p=Array.from({length:n+1},(_,j)=>j);for(let i=1;i<=m;i++){const c=[i];for(let j=1;j<=n;j++)c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));p=c;}return p[n];}
 function mkSameName(a,b){const x=mkNameKey(a),y=mkNameKey(b);if(x===y)return true;const [xl,xf]=x.split(","),[yl,yf]=y.split(",");return !!xf&&xf===yf&&mkLev(xl,yl)<=2;} // tolerate typos like Moralas/Morales
+// Contact list = who still works for us. Contacts are "First Last"; reports use "Last, First". Match on first name
+// plus any last-name word (typo-tolerant), so "Lujan, Selena" ↔ "Selena Lujan" and two-word last names still match.
+function mkRosterKeys(list){return (list||[]).map(c=>{const n=String(c.name||"").toLowerCase().replace(/[^a-z, \-']/g," ").trim();
+  if(n.includes(",")){const [l,f]=n.split(",");return {f:(f||"").trim().split(/\s+/)[0],l:l.trim().split(/[\s\-]+/)};}
+  const t=n.split(/\s+/).filter(Boolean);return {f:t[0]||"",l:t.slice(1).join(" ").split(/[\s\-]+/).filter(Boolean)};});}
+function mkOnRoster(keys,name){if(!keys||!keys.length)return true; // no contact list loaded → don't filter
+  const [l,f]=String(name||"").toLowerCase().split(",");const fn=(f||"").trim().split(/\s+/)[0],ln=(l||"").trim().split(/[\s\-]+/).filter(Boolean);
+  if(!fn)return true;
+  // first names: same, a typo, or a nickname (same first letter / one starts the other: Roxi–Roxanne, Joey–Joseph, Gigi–Georgine, Katie–Catherine)
+  const NICK={katie:"catherine",kathy:"catherine",lanie:"helena",cathy:"catherine"};
+  const fOk=a=>{const x=NICK[a]||a,y=NICK[fn]||fn;return x===y||x[0]===y[0]||(y.length>3&&mkLev(x,y)<=1);};
+  return keys.some(k=>k.f&&fOk(k.f)&&ln.some(a=>k.l.some(b=>a===b||(a.length>3&&mkLev(a,b)<=2))));}
 function mkCoachFor(coach,name,since){return (coach||[]).filter(l=>mkSameName(l.stylist_name,name)&&l.session_date>=since);}
 function mkKindLbl(k){return k==="qc"?"QC":k==="reach"?"REACH":"Academy";}
 function mkAddDays(iso,n){const d=new Date(iso+"T12:00:00");d.setDate(d.getDate()+n);return d.toISOString().slice(0,10);}
@@ -6780,12 +6792,14 @@ function mkOverdue(coach,today){const latest={};(coach||[]).forEach(l=>{const k=
   return Object.values(latest).filter(l=>l.follow_up&&l.follow_up<today);}
 // Note layout (one item per line so it scans):  👍 win · 🔎 what the numbers show · 📋 coaching on file · 👉 to-dos
 function mkSalonNote(r,ctx){
-  if(!r)return "";const {prevRank,days,epp}=ctx||{};const hist=(ctx&&ctx.hist)||null;
+  if(!r)return "";const {prevRank,days}=ctx||{};const hist=(ctx&&ctx.hist)||null;
+  const roster=(ctx&&ctx.roster)||null,onR=n=>mkOnRoster(roster,n); // anyone not in the contact list is never named
+  const epp=((ctx&&ctx.epp)||[]).filter(s=>onR(s.stylist_name));
   const R1=v=>v==null||isNaN(v)?v:Math.round(v*10)/10; // judge the same rounded numbers the chips show
   const w=R1(r.wait15_pct),c=R1(r.cph),hc=R1(r.avg_hc),pay=R1(r.payroll_pct),ncr=R1(r.new_ret_pct),g=R1(r.cust_growth_pct),wk=R1(r.wknd_wait15_pct);
   const cs=c!=null?c.toFixed(1):"—",hs=hc!=null?hc.toFixed(1):"—",ps=pay!=null?pay.toFixed(1)+"%":"—";
   const dd=(days||[]).filter(d=>d.cph!=null&&d.wait_over15_pct!=null&&d.cph<4); // >4 CPH in a day = bad data
-  const coach=(ctx&&ctx.coach)||null,wkE=(ctx&&ctx.wk)||null,since=wkE?mkAddDays(wkE,-29):null,today=(typeof localToday==="function"?localToday():new Date().toISOString().slice(0,10));
+  const coach=ctx&&ctx.coach?ctx.coach.filter(l=>onR(l.stylist_name)):null,wkE=(ctx&&ctx.wk)||null,since=wkE?mkAddDays(wkE,-29):null,today=(typeof localToday==="function"?localToday():new Date().toISOString().slice(0,10));
   const wkTxt=wk!=null&&Math.abs(wk-w)>=5?" (Sat/Sun "+mkP(wk)+")":"";
   const payTail=pay>MK_T.pay?"; payroll "+ps:"";
   // win
@@ -6839,8 +6853,7 @@ function mkSalonNote(r,ctx){
   // specific days: the best day of the week and the biggest opportunity day
   const dayFinds=mkDayCallouts(dd.filter(d=>(d.cust||0)>=10),finds,acts,hist);
   // overdue coaching follow-ups → one to-do
-  // only stylists still working (on this week's performance report); someone who left drops off
-  const od=coach?mkOverdue(coach,today).filter(l=>!(epp&&epp.length)||epp.some(s=>mkSameName(s.stylist_name,l.stylist_name))):[];
+  const od=coach?mkOverdue(coach,today):[];
   if(od.length)acts.push("Follow up with "+od.slice(0,4).map(l=>mkShortName(l.stylist_name)).join(", ")+(od.length>4?" +"+(od.length-4)+" more":"")+" (coaching follow-up overdue)");
   const L=[];
   if(win)L.push("👍 "+win);
@@ -6902,7 +6915,7 @@ function mkDraft(wk,ctx){
   const L=["👍 "+top10+" of our "+us.length+" salons in the market top 10; customers "+sg(mkMean(us,"cust_growth_pct"))+" vs "+sg(mkMean(them,"cust_growth_pct"))+" for other salons."];
   themes.forEach((x,i)=>L.push("🎯 "+(themes.length>1?"Focus "+(i+1)+": ":"Focus: ")+x.t(x.n)));
   const cx=MK.ctx&&MK.ctx[wk];
-  if(cx){const since=mkAddDays(wk,-29);const none=us.filter(r=>!(cx.coach[r.salon_id]||[]).some(l=>l.session_date>=since)).map(r=>r.salon_id);
+  if(cx){const since=mkAddDays(wk,-29);const none=us.filter(r=>!(cx.coach[r.salon_id]||[]).some(l=>l.session_date>=since&&mkOnRoster(cx.roster,l.stylist_name))).map(r=>r.salon_id);
     if(none.length)L.push("📋 No QC or REACH logged in 30 days at "+none.join(", ")+".");}
   return L.join("\n");
 }
@@ -6962,15 +6975,16 @@ function mkReadNotes(wk){const x=MK.recap[wk];if(!x||!x.sent_at)return "";const 
 async function mkCtx(wk){MK.ctx=MK.ctx||{};if(MK.ctx[wk])return MK.ctx[wk];
   const d0=new Date(wk+"T12:00:00");d0.setDate(d0.getDate()-55);const from=d0.toISOString().slice(0,10);const h=supaHeaders();
   const c0=new Date(wk+"T12:00:00");c0.setDate(c0.getDate()-45);
-  const [ds,ep,co]=await Promise.all([
+  const [ds,ep,co,ct]=await Promise.all([
     fetch(SUPA_URL+"/rest/v1/daily_salon?select=date,salon_id,cust,cust_growth_pct,cph,wait_over15_pct,payroll_pct,avg_hc&date=gte."+from+"&date=lte."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
     fetch(SUPA_URL+"/rest/v1/weekly_epp?select=salon_id,stylist_name,avg_hc,floor_hrs&week_ending=eq."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
-    fetch(SUPA_URL+"/rest/v1/gc_coaching_log?select=salon_id,stylist_name,session_date,kind,focus,commitment,reach,notes,follow_up&deleted=not.is.true&session_date=gte."+c0.toISOString().slice(0,10)+"&order=session_date.desc",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[])]);
+    fetch(SUPA_URL+"/rest/v1/gc_coaching_log?select=salon_id,stylist_name,session_date,kind,focus,commitment,reach,notes,follow_up&deleted=not.is.true&session_date=gte."+c0.toISOString().slice(0,10)+"&order=session_date.desc",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[]),
+    fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[])]);
   const by=(a)=>{const m={};a.forEach(x=>{(m[x.salon_id]=m[x.salon_id]||[]).push(x);});return m;};
-  MK.ctx[wk]={days:by(ds),epp:by(ep),coach:by(co||[]),prevRank:mkRankMap(mkPrevWk(wk))};return MK.ctx[wk];}
+  MK.ctx[wk]={days:by(ds),epp:by(ep),coach:by(co||[]),roster:mkRosterKeys(ct||[]),prevRank:mkRankMap(mkPrevWk(wk))};return MK.ctx[wk];}
 function mkNoteFor(wk,sid){const c=MK.ctx&&MK.ctx[wk];const r=mkWeek(wk).rows.find(x=>x.salon_id===sid);
   const wk0=mkAddDays(wk,-6),hist=c?(c.days[sid]||[]):[];
-  return mkSalonNote(r,c?{prevRank:c.prevRank,days:hist.filter(d=>d.date>=wk0&&d.date<=wk),hist,epp:c.epp[sid]||[],coach:c.coach[sid]||[],wk}:{prevRank:mkRankMap(mkPrevWk(wk))});}
+  return mkSalonNote(r,c?{prevRank:c.prevRank,days:hist.filter(d=>d.date>=wk0&&d.date<=wk),hist,roster:c.roster,epp:c.epp[sid]||[],coach:c.coach[sid]||[],wk}:{prevRank:mkRankMap(mkPrevWk(wk))});}
 function mkSalNotesHtml(wk){const x=MK.recap[wk]||{};const sn=x.salon_notes||{};const {rows}=mkWeek(wk);
   return rows.filter(r=>MK_OURS.has(r.salon_id)).map(r=>{const v=sn[r.salon_id]!=null?sn[r.salon_id]:mkNoteFor(wk,r.salon_id);
     const chip=(k,lab)=>{const c=MK_COLS.find(y=>y.k===k);const b=mkBand(c,r[k]);return '<span class="mk-chip '+(b?"b-"+b:"")+'">'+lab+' '+mkFmt(c,r[k])+'</span>';};

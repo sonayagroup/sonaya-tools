@@ -3839,7 +3839,7 @@ const GM_WEEK_ITEMS=[
     lbl:we=>"Schedules entered in the scheduling system through Fri "+gmMD(gmAdd(we,21))+" (3 weeks out)"},
   {k:"redo",label:"Redo log calls and service recovery",days:"Mon / Wed / Sun",due:0},
   {k:"deposits",label:"Deposits made",days:"Tue",due:-3,oldDue:{before:"2026-11-06",due:0}},
-  {k:"time_off",label:"Time-off requests entered in the dashboard (or none this week)",days:"Weekly",due:0,hint:"Checks off automatically when a request is entered on the Time Off tab. No requests? Tap the box and confirm."},
+  {k:"time_off",label:"Time-off, PTO and sick requests entered in the dashboard (or none this week)",days:"Weekly",due:0,hint:"Checks off automatically when a time-off, PTO or sick request is entered on the Time Off tab. None this week? Tap the box and confirm."},
   {k:"sched_posted",label:"Schedules posted: this week + next 2 (Red Binder, breakroom, WhatsApp)",days:"Thu",due:-1,
     lbl:we=>"Schedules posted through Fri "+gmMD(gmAdd(we,14))+" (this week + next 2) · Red Binder, breakroom, WhatsApp"},
   {k:"deposits_fri",label:"Deposits made",days:"Fri",due:0,since:"2026-11-06"},
@@ -4029,8 +4029,8 @@ function gmDayPts(sid,day){let p=0;GM_DAY_ITEMS.forEach(it=>p+=gmDayInfo(sid,day
 function gmTimeoffFlag(sid,we){if(we<GM_CHK_START)return null;const t=gmTask(sid,"week",we,"time_off");if(!(t&&t.completed&&t.value==="none"))return null;
   const from=gmAdd(we,-6),inWk=d=>d&&d>=from&&d<=we,days=r=>(r.days||[]).map(x=>x&&(x.date||x)).filter(Boolean),hits=[];
   if(typeof TR!=="undefined")TR.rows.forEach(r=>{if(String(r.salon_id)!==String(sid)||r.status==="cancelled"||r.status==="denied")return;if(gmLocalDate(r.created_at)>we&&days(r).some(inWk))hits.push({n:r.stylist_name,d:days(r).find(inWk)});});
-  if(typeof LV!=="undefined")LV.rows.forEach(r=>{if(String(r.salon_id)!==String(sid)||r.status==="cancelled"||r.timeoff_id||!(r.leave_type==="pto"||r.leave_type==="sick_as_pto"))return;const d=days(r).find(inWk);if(d&&!hits.some(h=>gmKey(h.n)===gmKey(r.stylist_name)))hits.push({n:r.stylist_name,d});});
-  return hits.length?"Marked no requests, but "+hits.slice(0,3).map(h=>gmFirstLast(h.n)+" had time off on "+gmShort(h.d)).join("; ")+(hits.length>3?"…":""):null;}
+  if(typeof LV!=="undefined")LV.rows.forEach(r=>{if(String(r.salon_id)!==String(sid)||r.status==="cancelled"||r.status==="denied"||r.timeoff_id)return;const d=days(r).find(inWk);if(d&&!hits.some(h=>gmKey(h.n)===gmKey(r.stylist_name)))hits.push({n:r.stylist_name,d});});
+  return hits.length?"Marked no requests, but "+hits.slice(0,3).map(h=>gmFirstLast(h.n)+" had time off/PTO/sick on "+gmShort(h.d)).join("; ")+(hits.length>3?"…":""):null;}
 function gmItemPts(sid,we,it){const t=gmTask(sid,"week",we,it.k);if(!gmItemDone(t,it))return 0;if(it.k==="time_off"&&gmTimeoffFlag(sid,we))return 0;const dd=gmLocalDate(t.completed_at);return (dd&&dd>gmAdd(we,gmDue(it,we)))?0.5:1;}
 function gmSchedThrough(sid){const t=GM.tasks.filter(x=>String(x.salon_id)===String(sid)&&x.item_key==="sched_through"&&x.value).sort((a,b)=>(b.period_date+(b.completed_at||"")).localeCompare(a.period_date+(a.completed_at||"")))[0];return t?t.value:null;}
 function gmScoreCol(s){return s==null?"#9aa5a2":s>=80?GREEN:s>=60?AMBER:RED;}
@@ -4325,7 +4325,7 @@ function gmProofForm(day){const pf=gmDayProof(current,day)||{};let cl=pf.cleanin
   $("#gmPfCl").querySelectorAll("button").forEach(b=>b.onclick=()=>{cl=b.dataset.v;$("#gmPfCl").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b));});
   $("#gmPfSave").onclick=()=>{const su=$("#gmPfSu").value.trim();if(su.length<10){$("#gmPfErr").textContent="Add a line about the stand-up (who and the focus).";return;}if(!cl){$("#gmPfErr").textContent="Answer the cleaning question.";return;}
     gmClose();gmSaveTask("day",day,"proof",true,JSON.stringify({standup:su,cleaning:cl}),null);};}
-function gmTimeoffNone(we){gmModal('<h3>No time-off requests this week?</h3><div class="gm-why">Requests entered on the Time Off tab check this off automatically. Confirm only if <b>no stylist</b> asked for time off during the week ending '+fmtDate(we)+'.<br><br>If a request for this week shows up later, this will be flagged and won’t count.</div>'
+function gmTimeoffNone(we){gmModal('<h3>No time-off, PTO or sick requests this week?</h3><div class="gm-why">Time-off, PTO and sick requests entered on the Time Off tab check this off automatically. Confirm only if <b>no stylist</b> asked for time off, PTO or sick time during the week ending '+fmtDate(we)+'.<br><br>If a request for this week shows up later, this will be flagged and won’t count.</div>'
     +'<div class="gm-actions"><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmTONone">Confirm — no requests</button></div>');
   $("#gmTONone").onclick=()=>{gmClose();gmSaveTask("week",we,"time_off",true,"none",null);};}
 function gmEnsureWho(){const w=gmWho();if(w.n)return Promise.resolve(w);return new Promise(res=>{gmModal('<h3>Who is checking items?</h3><div class="gm-form">'+gmWhoFields("gmW")+'</div><div class="gm-actions"><span class="gm-err" id="gmWErr"></span><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmWSave">Save</button></div>');

@@ -357,6 +357,38 @@ button.btn.bad { background: var(--status-critical); border-color: var(--status-
 }
 html.embed .inv-sec.open > .inv-sec-h { position: sticky; top: var(--navh, 46px); z-index: 6; background: var(--surface-card); border-bottom: 1px solid var(--gridline); }
 
+/* ---- Insulation Materials tab (2026-12-07) ---- */
+.inv-add2 { grid-template-columns: minmax(0, 1fr) auto; }
+.inv-add.inv-add2 { padding: 4px 14px 8px; }
+.inv-matbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.inv-matseg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.inv-matseg::-webkit-scrollbar { display: none; }
+.inv-matseg button { white-space: nowrap; padding: 8px 14px; font-size: 13.5px; }
+.inv-matgrp-h { font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--text-muted); padding: 11px 14px 9px; border-bottom: 1px solid var(--gridline); display: flex; justify-content: space-between; }
+.inv-matgrp-h small { font-weight: 700; }
+.inv-matrow.low { box-shadow: inset 4px 0 0 var(--brand-amber); }
+.inv-matrow.neg { box-shadow: inset 4px 0 0 var(--status-critical); }
+.inv-matoh { display: flex; align-items: center; gap: 10px; }
+.inv-matoh span { text-align: right; min-width: 64px; }
+.inv-matoh b { display: block; font-size: 20px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.inv-matrow.neg .inv-matoh b { color: var(--status-critical); }
+.inv-matoh small, .inv-mvq small { display: block; font-size: 11px; color: var(--text-muted); }
+.inv-matlink { all: unset; display: block; box-sizing: border-box; width: 100%; cursor: pointer; background: var(--surface-card); border: 1px dashed var(--brand-teal); border-radius: var(--radius); margin-bottom: 10px; }
+.inv-matlink:focus-visible { outline: 2px solid var(--brand-teal); }
+.inv-rcline { display: grid; grid-template-columns: minmax(0, 1fr) 90px 48px 30px; gap: 6px; align-items: center; margin-bottom: 6px; }
+.inv-rcline select, .inv-rcline input { font-size: 16px; min-width: 0; }
+.inv-mvq { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.inv-mvq b { font-size: 16px; font-variant-numeric: tabular-nums; }
+.inv-mvq b.pos { color: var(--status-good); } .inv-mvq b.neg { color: var(--text-primary); }
+.inv-mvrow .inv-name .inv-pill { margin-right: 4px; vertical-align: 1px; }
+@media (max-width: 640px) {
+  .inv-matbar .btn.primary { flex: 1 1 100%; }
+  .inv-matseg { width: 100%; } .inv-matseg button { flex: 1; text-align: center; padding: 9px 8px; font-size: 13px; }
+  .inv-rcline { grid-template-columns: minmax(0, 1fr) 76px 30px; }
+  .inv-rcline .inv-note { display: none; }
+  .inv-matoh { flex-direction: column; align-items: flex-end; gap: 4px; }
+}
+
 /* ================= Mobile pass (2026-12-06) ================= */
 @media (max-width: 640px) {
   /* 16px fields so iPhone doesn't zoom in on every tap */
@@ -1708,15 +1740,21 @@ function renderHealth() {
    - Transfers between ABQ and LC move the Should Have for tools so neither side shows missing / over.
    Alerts (extinguisher fail, tool mismatches) and 1st-of-month reminders are emailed by the Field Ops functions. */
 const INV_TOOL_KINDS = new Set(['vehicle', 'trailer', 'box', 'tools']);
-const INV_UNIT_KINDS = new Set(['supplies', 'materials']);
+const INV_UNIT_KINDS = new Set(['supplies', 'materials', 'batt']);
+// Insulation Materials (2026-12-07): the Insulation Materials + Batt Insulation sections live on their own tab with a running
+// on-hand balance (last count + deliveries − job usage from the estimators' Actuals). See the MATERIALS block below.
+const INV_MAT_KINDS = new Set(['materials', 'batt']);
+function invIsMat(sec) { return !!sec && INV_MAT_KINDS.has(sec.kind); }
+function invCountSecs() { const mat = inv.view === 'materials'; return inv.sections.filter(s => invIsMat(s) === mat); }
 const INV_KIND_LABEL = { vehicle: 'Vehicle', trailer: 'Trailer', box: 'Box', tools: 'Tools', supplies: 'Supplies', materials: 'Materials', batt: 'Batts', other: 'Other' };
 const INV_VEH_CHECK = ['Door Hangers', 'Emergency Procedure Binder', 'Eye Wash', 'Fire Extinguisher', 'First Aid Kit', 'Gas Card', 'Insurance & Registration', 'Jack & Lug Nut Wrench', 'Jumper Cables'];
 const INV_TRL_CHECK = ['CO Alarm', 'Emergency Procedure Binder', 'Eye Wash', 'Fire Extinguisher', 'First Aid Kit'];
 const INV_EXT_CRIT = ['Gauge needle is in the green', 'Pin is in place', 'Safety tag holding the pin is in place', 'No obvious damage', 'Mounting is secure and holding the extinguisher', 'Last annual maintenance within the past 12 months'];
-const INV_VIEWS = [['count', 'Count'], ['order', 'Order list'], ['safety', 'Safety checks'], ['transfers', 'Transfers'], ['history', 'History'], ['edit', 'Edit list']];
+const INV_VIEWS = [['count', 'Count'], ['materials', 'Insulation Materials'], ['order', 'Order list'], ['safety', 'Safety checks'], ['transfers', 'Transfers'], ['history', 'History'], ['edit', 'Edit list']];
 const inv = { loc: null, month: null, view: 'count', open: {}, onlyFlags: false, loaded: false, busy: false, error: null,
   sections: [], items: [], count: null, lines: {}, details: [], checklist: {}, prev: {}, ext: {}, eyewash: {}, transfers: [],
-  hist: null, histSec: null, other: null, editing: false, confirm: null, timers: {}, extOpen: null, editOpen: {}, xfer: {} };
+  hist: null, histSec: null, other: null, editing: false, confirm: null, timers: {}, extOpen: null, editOpen: {}, xfer: {},
+  mat: { mode: 'stock', rows: null, moves: null, err: null, loc: null } };
 
 const invLS = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 function invMonthOf(iso) { return iso.slice(0, 7) + '-01'; }
@@ -1787,9 +1825,9 @@ async function invLoad() {
   } catch (e) { inv.error = e.message || String(e); }
   inv.busy = false; invRender();
 }
-async function invSetLoc(loc) { if (loc === inv.loc) return; await invFlush(); inv.loc = loc; invLS.set('fo_inv_loc', loc); inv.open = {}; inv.loaded = false; invLoad(); }
+async function invSetLoc(loc) { if (loc === inv.loc) return; await invFlush(); inv.loc = loc; invLS.set('fo_inv_loc', loc); inv.open = {}; inv.loaded = false; inv.mat.rows = null; inv.mat.moves = null; await invLoad(); if (inv.view === 'materials') invMatLoad(); }
 async function invShiftMonth(n) { const m = invAddMonths(inv.month, n); if (m > invCurMonth()) return; await invFlush(); inv.month = m; inv.loaded = false; invLoad(); }
-function invSetView(v) { inv.view = v; inv.confirm = null; invRender(); if (v === 'history' && !inv.hist) invLoadHistory(); if (v === 'order' && inv.other === null && inv.bothLocs) invLoadOther(); if (v === 'transfers') invLoadTransfers(); }
+function invSetView(v) { inv.view = v; inv.confirm = null; invRender(); if (v === 'materials') invMatLoad(); if (v === 'history' && !inv.hist) invLoadHistory(); if (v === 'order' && inv.other === null && inv.bothLocs) invLoadOther(); if (v === 'transfers') invLoadTransfers(); }
 
 // ---------- saving ----------
 async function invEnsureCount() {
@@ -1869,7 +1907,7 @@ function invScrollToSec(secId) {
 }
 function invToggleSec(secId) { inv.open[secId] = !inv.open[secId]; invRender(); if (inv.open[secId]) invScrollToSec(secId); }
 function invNextSec(secId) {
-  const i = inv.sections.findIndex(s => s.id === secId); const next = inv.sections[i + 1];
+  const list = invCountSecs(); const i = list.findIndex(s => s.id === secId); const next = list[i + 1];
   inv.open[secId] = false; if (next) inv.open[next.id] = true;
   invRender(); invScrollToSec(next ? next.id : secId);
 }
@@ -1932,7 +1970,7 @@ function invTotals() {
   const out = { items: 0, counted: 0, flags: 0, order: 0, checks: 0, answered: 0, noes: 0, bySec: {} };
   for (const sec of inv.sections) {
     const s = out.bySec[sec.id] = { items: 0, counted: 0, flags: 0, order: 0, checks: 0, answered: 0, noes: 0 };
-    if (sec.kind !== 'batt') for (const it of inv.items.filter(i => i.section_id === sec.id)) {
+    for (const it of inv.items.filter(i => i.section_id === sec.id)) {
       const oh = invOnHand(it); s.items++; if (oh != null) s.counted++;
       if (invFlag(it, sec, oh)) s.flags++;
       if (invOrderQty(it, oh) > 0) s.order++;
@@ -1955,11 +1993,11 @@ function invRender() {
     <div class="inv-views" role="tablist">${INV_VIEWS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${inv.view === k}" class="${inv.view === k ? 'on' : ''}" onclick="invSetView('${k}')">${l}${k === 'count' && T && (T.flags + T.noes) ? `<b>${T.flags + T.noes}</b>` : ''}${k === 'order' && T && T.order ? ` (${T.order})` : ''}</button>`).join('')}</div>`;
   if (inv.busy && !inv.loaded) { root.innerHTML = top + `<div class="card"><div class="inv-empty">Loading inventory…</div></div>`; return; }
   if (inv.error) { root.innerHTML = top + `<div class="card"><div class="inv-empty">Couldn’t load inventory (${esc(inv.error)}). <button class="btn small" onclick="invLoad()">Try again</button></div></div>`; return; }
-  if (!inv.sections.length && inv.view !== 'edit' && inv.view !== 'transfers') {
+  if (!inv.sections.length && inv.view !== 'edit' && inv.view !== 'transfers' && inv.view !== 'materials') {
     root.innerHTML = top + `<div class="card"><div class="inv-empty"><b>${inv.loc}’s inventory list hasn’t been set up yet.</b><br>It will be loaded from the ${inv.loc} inventory sheet — or add sections and items yourself under <a href="#" onclick="invSetView('edit');return false;">Edit list</a>.</div></div>`;
     return;
   }
-  const body = { count: invCountHtml, order: invOrderHtml, safety: invSafetyHtml, transfers: invTransfersHtml, history: invHistoryHtml, edit: invEditHtml }[inv.view](T);
+  const body = { count: invCountHtml, materials: invMaterialsHtml, order: invOrderHtml, safety: invSafetyHtml, transfers: invTransfersHtml, history: invHistoryHtml, edit: invEditHtml }[inv.view](T);
   root.innerHTML = top + body;
 }
 
@@ -2020,45 +2058,55 @@ function invRefreshRow(itemId) {
   const st = document.getElementById('invStatus'); if (st) st.innerHTML = invStatusHtml(T);
 }
 function invSecPill(sec, s) {
-  if (sec.kind === 'batt') { const n = inv.details.filter(d => d.kind === 'batt').length; return `<span class="inv-pill ${n ? 'done' : ''}" id="sp-${sec.id}">${n} size${n === 1 ? '' : 's'}</span>`; }
   const red = s.flags + s.noes;
   const done = s.counted === s.items && s.answered === s.checks;
   return `<span class="inv-pill ${red ? 'bad' : done ? 'done' : s.counted ? 'warn' : ''}" id="sp-${sec.id}">${red ? red + ' red · ' : ''}${s.counted}/${s.items}${s.checks ? ` · ✓${s.answered}/${s.checks}` : ''}</span>`;
 }
 function invCountHtml(T) {
   const ro = invLocked();
-  const secs = inv.sections.map(sec => {
+  const shown = invCountSecs();
+  const secs = shown.map(sec => {
     const s = T.bySec[sec.id];
     const items = inv.items.filter(i => i.section_id === sec.id);
     const open = inv.open[sec.id] || (inv.onlyFlags && (s.flags + s.noes) > 0);
     if (inv.onlyFlags && !(s.flags + s.noes)) return '';
-    const sub = sec.kind === 'batt' ? 'Record what’s in stock — ordered as needed' : `${INV_KIND_LABEL[sec.kind]}${invIsTool(sec) ? ' · flags red when the count doesn’t match' : ''}`;
+    const sub = sec.kind === 'batt' ? 'Bags on hand by R-value, width & facing — ordered as needed' : `${INV_KIND_LABEL[sec.kind]}${invIsTool(sec) ? ' · flags red when the count doesn’t match' : ''}`;
     let body = '';
     if (open) {
       const tools = !ro && invIsTool(sec) && items.some(i => i.should_have != null && invOnHand(i) == null)
         ? `<div class="inv-sec-tools"><button type="button" class="btn small" onclick="invAllHere('${sec.id}')">✓ Everything else is here</button><span>Fills every item not counted yet with its Should Have.</span></div>` : '';
-      const rows = sec.kind === 'batt' ? invBattHtml(ro)
+      const rows = sec.kind === 'batt' ? invBattHtml(ro, sec, items)
         : items.filter(i => !inv.onlyFlags || invFlag(i, sec, invOnHand(i))).map(i => invRowHtml(i, sec, ro)).join('') || (inv.onlyFlags || invChecks(sec).length ? '' : `<div class="inv-empty">No items yet — add them under Edit list.</div>`);
       const checks = invChecks(sec);
       const chk = checks.length ? `<div class="inv-h3">Must-have checklist</div>${checks.filter(c => !inv.onlyFlags || inv.checklist[sec.id + '|' + c] === 'no').map(c => {
         const a = inv.checklist[sec.id + '|' + c];
         return `<div class="inv-check ${a === 'no' ? 'no' : ''}"><span>${esc(c)}</span><span class="inv-yn">${[['yes', 'Yes'], ['no', 'No'], ['na', 'N/A']].map(([k, l]) => `<button type="button" class="${k} ${a === k ? 'on' : ''}" ${ro ? 'disabled' : ''} onclick="invSetCheck('${sec.id}',${invJs(c)},'${k}')">${l}</button>`).join('')}</span></div>`;
       }).join('')}<div class="inv-note" style="padding:6px 14px 10px">Dash cam and spare tire always stay with the vehicle — not checked.</div>` : '';
-      const nx = inv.sections[inv.sections.indexOf(sec) + 1];
+      const nx = shown[shown.indexOf(sec) + 1];
       const done = inv.onlyFlags ? '' : `<div class="inv-next"><button type="button" class="btn primary" onclick="invNextSec('${sec.id}')">${nx ? `Done — next: ${esc(nx.name)} ›` : 'Done — close'}</button></div>`;
       body = `<div class="inv-sec-b">${tools}${rows}${chk}${done}</div>`;
     }
     return `<div class="inv-sec ${open ? 'open' : ''}" data-sec="${sec.id}"><button type="button" class="inv-sec-h" aria-expanded="${!!open}" onclick="invToggleSec('${sec.id}')">
         <span class="inv-sec-name">${esc(sec.name)}<small>${sub}</small></span>${invSecPill(sec, s)}<span class="inv-chev">›</span></button>${body}</div>`;
   }).join('');
-  return `<div id="invStatus">${invStatusHtml(T)}</div>${secs}${invFinishHtml(T)}`;
+  let matCard = '';
+  if (inv.view !== 'materials') {
+    const ms = inv.sections.filter(invIsMat); let n = 0, c = 0; ms.forEach(m => { n += T.bySec[m.id].items; c += T.bySec[m.id].counted; });
+    if (ms.length) matCard = `<button type="button" class="inv-sec inv-matlink" onclick="inv.mat.mode='count';invSetView('materials')"><span class="inv-sec-h" style="pointer-events:none"><span class="inv-sec-name">Insulation Materials &amp; Batts<small>Counted on the Insulation Materials tab</small></span><span class="inv-pill ${c === n && n ? 'done' : c ? 'warn' : ''}">${c}/${n}</span><span class="inv-chev">›</span></span></button>`;
+  }
+  return `<div id="invStatus">${invStatusHtml(T)}</div>${secs}${matCard}${invFinishHtml(T)}`;
 }
-function invBattHtml(ro) {
-  return ['Kraft', 'Unfaced'].map(g => {
-    const rows = inv.details.filter(d => d.kind === 'batt' && (d.grp || 'Kraft') === g);
-    return `<div class="inv-h3">${g}</div><div style="padding:0 14px 10px">${rows.map(d => `<div class="inv-det"><span class="lbl">${esc(d.label)}</span><input type="number" inputmode="numeric" min="0" style="width:70px;font-size:16px" value="${invNum(d.qty)}" ${ro ? 'readonly' : ''} oninput="invDetailQty('${d.id}',this)" aria-label="Number of ${esc(d.label)}">${ro ? '<span></span>' : `<button type="button" class="inv-x" aria-label="Remove ${esc(d.label)}" onclick="invDelDetail('${d.id}')">×</button>`}</div>`).join('') || `<div class="inv-note">None recorded.</div>`}
-      ${ro ? '' : `<div class="inv-add"><input id="ida-batt${g}" placeholder="e.g. R13X16 (JM)" autocomplete="off" onkeydown="if(event.key==='Enter')invAddDetail('batt','${g}')"><input id="idq-batt${g}" type="number" inputmode="numeric" min="0" placeholder="On hand" onkeydown="if(event.key==='Enter')invAddDetail('batt','${g}')"><button type="button" class="btn small primary" onclick="invAddDetail('batt','${g}')">Add</button></div>`}</div>`;
-  }).join('') + `<div class="inv-note" style="padding:0 14px 12px">Write each size as R-value X on center (Brand), e.g. R13X16 (JM). Batts are ordered as needed, so they never show on the order list.</div>`;
+function invBattHtml(ro, sec, items) {
+  const have = new Set(items.map(i => i.name.toLowerCase()));
+  const opts = INV_BATTS.filter(b => !have.has(b.name.toLowerCase()));
+  const rows = items.map(i => invRowHtml(i, sec, ro)).join('') || `<div class="inv-empty">No batt sizes yet — add each size you have in stock.</div>`;
+  return rows + (ro ? '' : `<div class="inv-add inv-add2"><select id="ibAdd-${sec.id}" style="font-size:16px"><option value="">Add a batt size…</option>${opts.map(b => `<option value="${esc(b.name)}">${esc(b.name)} — ${b.cov} sf/bag</option>`).join('')}</select><button type="button" class="btn small primary" onclick="invAddBatt('${sec.id}')">Add</button></div>`)
+    + `<div class="inv-note" style="padding:0 14px 12px">Sizes match the estimator’s batt list, so jobs that use them come off the stock automatically. Batts are ordered as needed.</div>`;
+}
+async function invAddBatt(secId, name) {
+  const el = document.getElementById('ibAdd-' + secId); name = name || (el && el.value); if (!name) { if (el) el.focus(); return null; }
+  try { const it = await invCreateBatt(secId, name); invRender(); showToast('Added ' + it.name); setTimeout(() => { const f = document.getElementById('iv-' + it.id); if (f) f.focus(); }, 50); return it; }
+  catch (e) { console.error(e); showToast('Couldn’t add — check your connection'); return null; }
 }
 function invFinishHtml(T) {
   const c = inv.count;
@@ -2085,6 +2133,7 @@ async function invFinish(force) {
     const r = await sbUpdate('fo_inv_counts', inv.count.id, { completed_by: by, completed_on: on, submitted_at: new Date().toISOString(), updated_at: new Date().toISOString() });
     inv.count = r[0] || inv.count; inv.editing = false; inv.confirm = null; inv.finishBy = null; inv.finishOn = null;
     if (T.flags + T.noes) notify('inv_count_flags', inv.count.id);
+    inv.mat.rows = null; if (inv.view === 'materials') invMatLoad();
     showToast(`${inv.loc} count saved for ${invMonthLabel(inv.month)}`);
     invRender(); if (typeof refreshHealthSoon === 'function') refreshHealthSoon();
   } catch (e) { console.error(e); showToast('Couldn’t finish — check your connection'); }
@@ -2291,14 +2340,14 @@ function invHistoryHtml() {
   const sec = invSec(secId);
   const items = inv.items.filter(i => i.section_id === secId);
   const val = (c, it) => { const l = (byCount[c.id] || []).find(x => x.item_id === it.id); return l ? l : null; };
-  const matrix = sec && sec.kind !== 'batt' ? `<div class="inv-hist"><table class="inv-list"><thead><tr><th>Item</th>${months.map(c => `<th style="text-align:right">${invShortMonth(c.month)}</th>`).join('')}</tr></thead><tbody>
+  const matrix = sec ? `<div class="inv-hist"><table class="inv-list"><thead><tr><th>Item</th>${months.map(c => `<th style="text-align:right">${invShortMonth(c.month)}</th>`).join('')}</tr></thead><tbody>
       ${items.map(it => `<tr><td>${esc(it.name)}<div class="inv-note">Should have ${invNum(it.should_have) || '—'}</div></td>${months.map(c => { const l = val(c, it); if (!l || l.on_hand == null) return '<td class="n" style="color:var(--text-muted)">—</td>';
         const oh = Number(l.on_hand), sh = l.should_have == null ? null : Number(l.should_have);
         const cls = INV_TOOL_KINDS.has(l.section_kind) && !l.consumable && sh != null ? (oh < sh ? 'miss' : oh > sh ? 'over' : '') : '';
         return `<td class="n ${cls}">${invNum(oh)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="inv-note">Pick a section with counted items.</p>`;
   return `<div class="card"><h2>${inv.loc} counts</h2><div class="table-scroll"><table class="inv-list"><thead><tr><th>Month</th><th>Counted by</th><th style="text-align:right">Items</th><th style="text-align:right">Red</th><th style="text-align:right">To order</th></tr></thead><tbody>
       ${H.counts.map(c => { const s = sum(c); return `<tr><td>${invMonthLabel(c.month)}</td><td>${c.submitted_at ? esc(c.completed_by || '') + (c.completed_on ? ' · ' + fmtDate(c.completed_on) : '') : '<span class="inv-note">in progress</span>'}</td><td class="n">${s.n}</td><td class="n" style="color:${s.fl ? 'var(--status-critical)' : 'inherit'}">${s.fl}</td><td class="n">${s.ord}</td></tr>`; }).join('')}</tbody></table></div></div>
-    <div class="card"><div class="row-flex"><h2>Month by month</h2><select style="max-width:260px;font-size:16px" onchange="inv.histSec=this.value;invRender()">${inv.sections.filter(s => s.kind !== 'batt').map(s => `<option value="${s.id}" ${s.id === secId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
+    <div class="card"><div class="row-flex"><h2>Month by month</h2><select style="max-width:260px;font-size:16px" onchange="inv.histSec=this.value;invRender()">${inv.sections.map(s => `<option value="${s.id}" ${s.id === secId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></div>
       <p class="sub" style="margin:4px 0 8px">Number on hand at each count. Tools: <span style="color:var(--status-critical);font-weight:700">red</span> = missing, <span style="color:var(--status-warn);font-weight:700">amber</span> = over.</p>${matrix}</div>`;
 }
 
@@ -2313,8 +2362,8 @@ function invEditHtml() {
         <div class="inv-sec-tools"><input value="${esc(sec.name)}" style="max-width:240px;font-size:14px" aria-label="Section name" onchange="invEditSec('${sec.id}',{name:this.value.trim()})">
           <select style="max-width:150px;font-size:14px" aria-label="Section type" onchange="invEditSec('${sec.id}',{kind:this.value})">${Object.entries(INV_KIND_LABEL).map(([k, l]) => `<option value="${k}" ${sec.kind === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
           ${inv.confirm === 'sec' + sec.id ? `<span>Remove this whole section?</span><button class="btn small bad" onclick="invEditSec('${sec.id}',{active:false})">Remove</button><button class="btn small" onclick="inv.confirm=null;invRender()">Keep</button>` : `<button class="btn small danger" onclick="inv.confirm='sec${sec.id}';invRender()">Remove section</button>`}</div>
-        ${sec.kind === 'batt' ? '' : `<div class="inv-note" style="padding:8px 14px 0">Each item: name${unit ? ' · unit' : ''} · Should Have · whole or quarter counting.</div>`}
-        ${sec.kind === 'batt' ? `<div class="inv-empty">Batt sizes are added during each count.</div>` : items.map(it => `<div class="inv-edit-row">
+        ${false ? '' : `<div class="inv-note" style="padding:8px 14px 0">Each item: name${unit ? ' · unit' : ''} · Should Have · whole or quarter counting.</div>`}
+        ${items.map(it => `<div class="inv-edit-row">
           <input value="${esc(it.name)}" aria-label="Item name" onchange="invEditItem('${it.id}',{name:this.value.trim()})">
           ${unit ? `<input value="${esc(it.unit || '')}" placeholder="Unit" aria-label="Unit" onchange="invEditItem('${it.id}',{unit:this.value.trim()||null})">` : '<span></span>'}
           <input type="number" inputmode="decimal" min="0" value="${invNum(it.should_have)}" placeholder="Should have" aria-label="Should have" onchange="invEditItem('${it.id}',{should_have:this.value===''?null:Number(this.value)})">
@@ -2322,7 +2371,7 @@ function invEditHtml() {
           ${inv.confirm === 'it' + it.id ? `<span style="display:flex;gap:4px"><button class="btn small bad" onclick="invEditItem('${it.id}',{active:false})">Remove</button><button class="btn small" onclick="inv.confirm=null;invRender()">Keep</button></span>` : `<button class="btn small danger" aria-label="Remove ${esc(it.name)}" onclick="inv.confirm='it${it.id}';invRender()">Remove</button>`}
           <div class="opts"><label><input type="checkbox" ${it.as_needed ? 'checked' : ''} onchange="invEditItem('${it.id}',{as_needed:this.checked})"> Ordered as needed (never on the order list)</label>
             ${invIsTool(sec) ? `<label><input type="checkbox" ${it.consumable ? 'checked' : ''} onchange="invEditItem('${it.id}',{consumable:this.checked})"> Gets used up (never flags red)</label>` : ''}</div></div>`).join('')}
-        ${sec.kind === 'batt' ? '' : `<div class="inv-edit-row"><input id="ne-${sec.id}" placeholder="New item name"><input id="nu-${sec.id}" placeholder="${unit ? 'Unit' : ''}" ${unit ? '' : 'disabled style="visibility:hidden"'}><input id="ns-${sec.id}" type="number" inputmode="decimal" min="0" placeholder="Should have"><span></span><button class="btn small primary" onclick="invAddItem('${sec.id}')">Add</button></div>`}</div>`;
+        ${sec.kind === 'batt' ? `<div style="padding:0 14px 10px">${invBattHtml(false, sec, items).replace(/^[\s\S]*?(<div class="inv-add inv-add2">)/, '$1')}</div>` : `<div class="inv-edit-row"><input id="ne-${sec.id}" placeholder="New item name"><input id="nu-${sec.id}" placeholder="${unit ? 'Unit' : ''}" ${unit ? '' : 'disabled style="visibility:hidden"'}><input id="ns-${sec.id}" type="number" inputmode="decimal" min="0" placeholder="Should have"><span></span><button class="btn small primary" onclick="invAddItem('${sec.id}')">Add</button></div>`}</div>`;
     return `<div class="inv-sec ${open ? 'open' : ''}"><button type="button" class="inv-sec-h" aria-expanded="${!!open}" onclick="inv.editOpen['${sec.id}']=!inv.editOpen['${sec.id}'];invRender()"><span class="inv-sec-name">${esc(sec.name)}<small>${INV_KIND_LABEL[sec.kind]} · ${items.length} item${items.length === 1 ? '' : 's'}</small></span><span class="inv-chev">›</span></button>${body}</div>`;
   }).join('');
   return `<div class="card"><h2>${inv.loc} inventory list</h2><p class="sub" style="margin:2px 0 0">Add tools when you buy them, remove ones that broke or went missing for good, and raise or lower Should Have as demand changes. Items always show in alphabetical order. Changes apply from the current count on.</p></div>${secs}
@@ -2343,7 +2392,8 @@ async function invAddItem(secId) {
   const sec = invSec(secId);
   try {
     const r = await sbInsert('fo_inv_items', { section_id: secId, name, unit: unitEl && !unitEl.disabled ? (unitEl.value.trim() || null) : null, should_have: sh === '' ? null : Number(sh),
-      step: /batt support wire|roflex|dop|tsl|kerosene/i.test(name) ? 0.25 : 1, consumable: invIsTool(sec) && /blade|crayon|pencil/i.test(name) });
+      step: /batt support wire|roflex|dop|tsl|kerosene/i.test(name) ? 0.25 : 1, consumable: invIsTool(sec) && /blade|crayon|pencil/i.test(name),
+      ...(invIsMat(sec) ? { mat_group: 'Other', match: '^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') } : {}) });
     inv.items.push(r[0]); inv.items.sort(invSort); invRender(); showToast('Added ' + name);
   } catch (e) { console.error(e); showToast('Couldn’t add — check your connection'); }
 }
@@ -2365,6 +2415,215 @@ async function invAddSec() {
     inv.sections.push(r[0]); inv.editOpen[r[0].id] = true; invRender(); showToast('Added ' + name);
   } catch (e) { console.error(e); showToast(/duplicate|unique/i.test(e.message) ? 'There’s already a section with that name' : 'Couldn’t add — check your connection'); }
 }
+
+/* ============================== INSULATION MATERIALS (2026-12-07, per Pranav) ==============================
+   Its own tab inside Inventory for the Insulation Materials + Batt Insulation sections:
+   - Stock on hand: last finished monthly count + deliveries received − materials used on finished jobs (the estimators'
+     Actuals: V2 Actuals tab, V1 "Materials used") ± adjustments since that count. Calculated by fo_inv_onhand().
+   - Monthly count: the same monthly count as the Count tab, just these sections (finishing either saves the month).
+   - Deliveries & usage: every delivery, job and adjustment (fo_inv_moves).
+   Pack sizes / sq ft per unit come from the price list (common_items). Batt names are exactly the estimators' batt names,
+   so a job's batts come off the right line. */
+const INV_BATTS = [
+  ['R-11 Kraft 15"', 155], ['R-11 Kraft 23"', 237.67], ['R-11 Unfaced 16"', 170.67], ['R-11 Unfaced 24"', 256],
+  ['R-13 Kraft 15"', 116.25], ['R-13 Kraft 16"', 128], ['R-13 Kraft 23"', 163.4], ['R-13 Unfaced 15"', 116.25], ['R-13 Unfaced 16"', 128], ['R-13 Unfaced 23"', 163.4], ['R-13 Unfaced 24"', 176],
+  ['R-15 Rockwool 15.25"', 59.7], ['R-15 Rockwool 23"', 60.1], ['R-15 Kraft 15"', 77.5],
+  ['R-19 Kraft 15"', 97.92], ['R-19 Kraft 16"', 106.67], ['R-19 Kraft 23"', 135.13], ['R-19 Kraft 24"', 128], ['R-19 Unfaced 16"', 106.67], ['R-19 Unfaced 24"', 128],
+  ['R-21 Kraft 15"', 67.81], ['R-21 Kraft 23"', 103.98], ['R-21 Unfaced 15"', 67.81],
+  ['R-23 Rockwool 15.25"', 39.8], ['R-23 Rockwool 23"', 37.5],
+  ['R-25 Unfaced 16"', 85.33], ['R-25 Unfaced 24"', 128],
+  ['R-30 Kraft 16"', 69.33], ['R-30 Kraft 24"', 88], ['R-30 Unfaced 16"', 69.33], ['R-30 Unfaced 24"', 88], ['R-30 Rockwool 15.25"', 29.9], ['R-30 Rockwool 23"', 30],
+  ['R-38 Kraft 16"', 58.67], ['R-38 Kraft 24"', 64], ['R-38 Unfaced 16"', 58.67], ['R-38 Unfaced 24"', 64],
+  ['R-49 Kraft 16"', 32], ['R-49 Kraft 24"', 48], ['R-49 Unfaced 24"', 48],
+  ['Safe & Sound Rockwool 15.25"', 59.7], ['Safe & Sound Rockwool 23"', 60.1],
+].map(([name, cov]) => ({ name, cov }));
+const INV_MAT_GROUPS = ['Blow-in', 'Batts', 'Air sealing & covers', 'Netting, baffles & supports', 'Vapor barrier & tape', 'Solar fans', 'Coatings & treatments', 'Other'];
+function invReEsc(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+async function invCreateBatt(secId, name) {
+  const b = INV_BATTS.find(x => x.name === name);
+  const r = await sbInsert('fo_inv_items', { section_id: secId, name, unit: 'Bags', should_have: null, step: 1, as_needed: true, consumable: false,
+    mat_group: 'Batts', pack: b ? `${b.cov} sq ft per bag` : null, match: '^' + invReEsc(name) });
+  inv.items.push(r[0]); inv.items.sort(invSort); inv.mat.rows = null;
+  return r[0];
+}
+async function invMatLoad() {
+  const loc = inv.loc; inv.mat.err = null;
+  try {
+    const [rows, moves] = await Promise.all([
+      sb('rpc/fo_inv_onhand', { method: 'POST', body: JSON.stringify({ p_loc: loc }) }),
+      sbSelect('fo_inv_moves', `location=eq.${loc}&qty=neq.0&order=moved_on.desc,created_at.desc&limit=300`),
+    ]);
+    if (loc !== inv.loc) return;
+    inv.mat.rows = rows || []; inv.mat.moves = moves || []; inv.mat.loc = loc;
+  } catch (e) { inv.mat.err = e.message || String(e); }
+  if (inv.view === 'materials') invRender();
+}
+function invMatGroup(r) { return r.section_kind === 'batt' ? 'Batts' : (r.mat_group || 'Other'); }
+// Only flags low once there's something to go on (a count, a delivery, job usage or an adjustment) — not before the first count.
+function invMatLow(r) { return !r.as_needed && r.should_have != null && (r.counted_on || Number(r.received) || Number(r.used) || Number(r.adjusted)) && Number(r.on_hand) < Number(r.should_have); }
+function invMatUnit(r) { return String((r && r.unit) || '').toLowerCase(); }
+function invMatQty(v) { return invNum(Math.round(Number(v) * 100) / 100); }
+
+function invMaterialsHtml(T) {
+  const M = inv.mat;
+  const seg = `<div class="inv-matbar"><div class="inv-seg inv-matseg" role="group" aria-label="Insulation materials view">${[['stock', 'Stock on hand'], ['count', 'Monthly count'], ['activity', 'Deliveries & usage']]
+    .map(([k, l]) => `<button type="button" class="${M.mode === k ? 'on' : ''}" onclick="inv.mat.mode='${k}';invRender()">${l}</button>`).join('')}</div>
+    ${M.mode !== 'count' ? `<button class="btn primary" onclick="invRecvOpen()">+ Receive delivery</button>` : ''}</div>`;
+  if (M.mode === 'count') {
+    if (!inv.sections.some(invIsMat)) return seg + `<div class="card"><div class="inv-empty">No Insulation Materials or Batt sections for ${inv.loc} yet — add them under Edit list.</div></div>`;
+    return seg + `<p class="inv-note" style="margin:0 2px 10px">Part of the ${invMonthLabel(inv.month)} monthly count — finishing it here or on the Count tab saves the whole month and resets the running stock to what you counted.</p>` + invCountHtml(T);
+  }
+  if (M.err) return seg + `<div class="card"><div class="inv-empty">Couldn’t load the stock (${esc(M.err)}). <button class="btn small" onclick="invMatLoad()">Try again</button></div></div>`;
+  if (!M.rows || M.loc !== inv.loc) { if (!M.rows && !M.err && !inv._matLoading) { inv._matLoading = true; invMatLoad().finally(() => { inv._matLoading = false; }); } return seg + `<div class="card"><div class="inv-empty">Loading stock…</div></div>`; }
+  return seg + (M.mode === 'activity' ? invMatActivityHtml() : invMatStockHtml());
+}
+
+function invMatStockHtml() {
+  const M = inv.mat; const rows = M.rows.slice().sort(invSort);
+  const dates = rows.map(r => r.counted_on).filter(Boolean).sort(); const lastCount = dates.length ? dates[dates.length - 1] : null;
+  const low = rows.filter(invMatLow);
+  const head = `<div class="card" style="margin-bottom:10px"><h2>${esc(inv.loc)} insulation materials</h2>
+      <p class="sub" style="margin:2px 0 0">${lastCount ? `Counted ${fmtDate(lastCount)}` : 'Not counted yet — the first monthly count sets the starting numbers'}, plus deliveries received, minus materials used on finished jobs (entered in the estimator’s Actuals). Estimates and the New Job Email show these numbers.</p>
+      <div class="inv-stats"><span class="inv-stat"><b>${rows.length}</b>materials</span>
+        <button type="button" class="inv-stat ${low.length ? 'warn' : 'good'} ${M.onlyLow ? 'on' : ''}" onclick="inv.mat.onlyLow=!inv.mat.onlyLow;invRender()"><b>${low.length}</b>below Should Have${M.onlyLow ? ' · showing only these' : ''}</button>
+        ${low.length ? `<button type="button" class="inv-stat" onclick="invMatCopyLow()"><b>⧉</b>Copy order list</button>` : ''}</div></div>`;
+  const byG = {};
+  rows.filter(r => !M.onlyLow || invMatLow(r)).forEach(r => { const g = invMatGroup(r); (byG[g] = byG[g] || []).push(r); });
+  if (!M.onlyLow && !byG.Batts && inv.sections.some(s => s.kind === 'batt')) byG.Batts = [];
+  const order = INV_MAT_GROUPS.filter(g => byG[g]).concat(Object.keys(byG).filter(g => !INV_MAT_GROUPS.includes(g)));
+  const body = order.map(g => `<div class="inv-sec open inv-matgrp"><div class="inv-matgrp-h">${esc(g)}<small>${byG[g].length || ''}</small></div>
+      ${byG[g].map(invMatRowHtml).join('') || `<div class="inv-empty" style="padding:14px">No batt sizes listed yet — add them in <a href="#" onclick="inv.mat.mode='count';invRender();return false;">Monthly count</a> or when you receive a delivery.</div>`}</div>`).join('')
+    || `<div class="card"><div class="inv-empty">${M.onlyLow ? 'Nothing below its Should Have.' : 'No materials listed yet.'}</div></div>`;
+  return head + body;
+}
+function invMatRowHtml(r) {
+  const oh = Number(r.on_hand), low = invMatLow(r);
+  const meta = [];
+  if (r.pack) meta.push(esc(r.pack));
+  if (r.should_have != null) meta.push(`Should have ${invNum(r.should_have)}`); else if (r.as_needed) meta.push('Ordered as needed');
+  if (low) meta.push(`<span class="o">Low — order ${invNum(invOrderQty({ as_needed: false, should_have: r.should_have, step: r.step }, oh))}</span>`);
+  const trail = [r.counted_on ? `Counted ${invMatQty(r.counted_qty)} on ${fmtDate(r.counted_on)}` : 'Not counted yet'];
+  if (Number(r.received)) trail.push(`+${invMatQty(r.received)} received`);
+  if (Number(r.used)) trail.push(`−${invMatQty(r.used)} used on jobs`);
+  if (Number(r.adjusted)) trail.push(`${Number(r.adjusted) > 0 ? '+' : '−'}${invMatQty(Math.abs(r.adjusted))} adjusted`);
+  return `<div class="inv-row inv-matrow ${low ? 'low' : ''} ${oh < 0 ? 'neg' : ''}"><div><div class="inv-name">${esc(r.name)}</div><div class="inv-meta">${meta.join(' · ')}</div><div class="inv-meta">${trail.join(' · ')}</div></div>
+    <div class="inv-matoh"><span><b>${invMatQty(oh)}</b><small>${esc(invMatUnit(r))}</small></span><button type="button" class="btn small" onclick="invAdjOpen('${r.item_id}')">Adjust</button></div></div>`;
+}
+function invMatCopyLow() {
+  const rows = inv.mat.rows.filter(invMatLow).sort(invSort);
+  const text = `${inv.loc} insulation materials to order\n` + rows.map(r => `${r.name} — ${invNum(invOrderQty({ as_needed: false, should_have: r.should_have, step: r.step }, Number(r.on_hand)))} ${r.unit || ''} (on hand ${invMatQty(r.on_hand)}, should have ${invNum(r.should_have)})`).join('\n');
+  (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(() => showToast('Order list copied'), () => showToast('Couldn’t copy on this device'));
+}
+
+// ---------- receive a delivery ----------
+function invRecvOpen() {
+  if (!inv.mat.rows) { invMatLoad(); showToast('Loading the materials list — try again in a second'); return; }
+  inv.recv = { lines: [{ item: '', qty: '' }], on: localTodayISO(), vendor: '', by: invWho(), note: '' };
+  invRecvRender();
+}
+function invRecvOptions(sel) {
+  const rows = inv.mat.rows.slice().sort(invSort); const byG = {};
+  rows.forEach(r => { const g = invMatGroup(r); (byG[g] = byG[g] || []).push(r); });
+  const order = INV_MAT_GROUPS.filter(g => byG[g]).concat(Object.keys(byG).filter(g => !INV_MAT_GROUPS.includes(g)));
+  const have = new Set(rows.filter(r => r.section_kind === 'batt').map(r => r.name.toLowerCase()));
+  const newBatts = inv.sections.some(s => s.kind === 'batt') ? INV_BATTS.filter(b => !have.has(b.name.toLowerCase())) : [];
+  return `<option value="">Choose a material…</option>` + order.map(g => `<optgroup label="${esc(g)}">${byG[g].map(r => `<option value="${r.item_id}" ${sel === r.item_id ? 'selected' : ''}>${esc(r.name)}${r.unit ? ' (' + esc(invMatUnit(r)) + ')' : ''}</option>`).join('')}</optgroup>`).join('')
+    + (newBatts.length ? `<optgroup label="Batts not listed yet">${newBatts.map(b => `<option value="newbatt:${esc(b.name)}" ${sel === 'newbatt:' + b.name ? 'selected' : ''}>${esc(b.name)} — ${b.cov} sf/bag (bags)</option>`).join('')}</optgroup>` : '');
+}
+function invRecvRender() {
+  const R = inv.recv;
+  const unitOf = v => { if (!v) return ''; if (v.startsWith('newbatt:')) return 'bags'; const r = inv.mat.rows.find(x => x.item_id === v); return invMatUnit(r); };
+  openModal(`<h3>Receive delivery — ${esc(inv.loc)}</h3>
+    <p class="inv-note" style="margin:-4px 0 4px">Adds to the running stock right away. Enter quantities in the unit shown (bags, rolls, each…).</p>
+    <div class="grid-2">${field('Date received', `<input type="date" id="rcOn" value="${esc(R.on)}" onchange="inv.recv.on=this.value">`)}${field('Vendor / PO #', `<input type="text" id="rcVendor" value="${esc(R.vendor)}" placeholder="Optional" oninput="inv.recv.vendor=this.value">`)}</div>
+    <label class="field">Items</label>
+    ${R.lines.map((l, i) => `<div class="inv-rcline"><select aria-label="Material ${i + 1}" onchange="inv.recv.lines[${i}].item=this.value;invRecvRender()">${invRecvOptions(l.item)}</select>
+      <input type="number" inputmode="decimal" min="0" step="any" placeholder="Qty" aria-label="Quantity ${i + 1}" value="${esc(l.qty)}" oninput="inv.recv.lines[${i}].qty=this.value">
+      <span class="inv-note">${esc(unitOf(l.item))}</span>
+      ${R.lines.length > 1 ? `<button type="button" class="inv-x" aria-label="Remove line ${i + 1}" onclick="inv.recv.lines.splice(${i},1);invRecvRender()">×</button>` : '<span></span>'}</div>`).join('')}
+    <button type="button" class="btn small" style="margin-top:4px" onclick="inv.recv.lines.push({item:'',qty:''});invRecvRender()">+ Another item</button>
+    <div class="grid-2">${field('Received by', `<input type="text" id="rcBy" value="${esc(R.by)}" placeholder="Your name" oninput="inv.recv.by=this.value">`)}${field('Note', `<input type="text" id="rcNote" value="${esc(R.note)}" placeholder="Optional" oninput="inv.recv.note=this.value">`)}</div>
+    <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="rcSave" onclick="invRecvSave()">Save delivery</button></div>`);
+}
+async function invRecvSave() {
+  const R = inv.recv; const lines = R.lines.filter(l => l.item && Number(l.qty) > 0);
+  if (!lines.length) { showToast('Pick a material and how many came in'); return; }
+  if (R.lines.some(l => l.item && !(Number(l.qty) > 0))) { showToast('Every line needs a quantity'); return; }
+  if (!String(R.by || '').trim()) { const b = document.getElementById('rcBy'); if (b) b.focus(); showToast('Add who received it'); return; }
+  const btn = document.getElementById('rcSave'); if (btn) btn.disabled = true;
+  try {
+    const battSec = inv.sections.find(s => s.kind === 'batt'); const made = {}; const rows = [];
+    for (const l of lines) {
+      let id = l.item;
+      if (id.startsWith('newbatt:')) {
+        const name = id.slice(8);
+        if (!made[name]) made[name] = (await invCreateBatt(battSec.id, name)).id;
+        id = made[name];
+      }
+      rows.push({ location: inv.loc, item_id: id, kind: 'receive', qty: Math.abs(Number(l.qty)), moved_on: R.on || localTodayISO(),
+        vendor: String(R.vendor || '').trim() || null, note: String(R.note || '').trim() || null, entered_by: String(R.by).trim() });
+    }
+    await sb('fo_inv_moves', { method: 'POST', body: JSON.stringify(rows) });
+    invLS.set('fo_inv_who', String(R.by).trim());
+    closeModal(); showToast(`Delivery saved — ${rows.length} item${rows.length === 1 ? '' : 's'} added to ${inv.loc}`);
+    inv.mat.rows = null; await invMatLoad();
+  } catch (e) { console.error(e); if (btn) btn.disabled = false; showToast('Couldn’t save the delivery — check your connection'); }
+}
+
+// ---------- adjust one material ----------
+function invAdjOpen(itemId) {
+  const r = inv.mat.rows.find(x => x.item_id === itemId); if (!r) return;
+  openModal(`<h3>Adjust — ${esc(r.name)}</h3>
+    <p class="inv-note" style="font-size:13.5px">On hand now: <b>${invMatQty(r.on_hand)} ${esc(invMatUnit(r))}</b>. Use this for wet / damaged / returned material or a quick recount. The next monthly count resets it anyway.</p>
+    <div class="grid-2">${field('Actual amount on hand now', `<input id="adjTo" type="number" inputmode="decimal" min="0" step="any" placeholder="${esc(invMatQty(r.on_hand))}">`)}${field('Your name', `<input type="text" id="adjBy" value="${esc(invWho())}">`)}</div>
+    ${field('Reason', `<input type="text" id="adjNote" placeholder="e.g. 3 bags got wet and were thrown out">`)}
+    <div class="modal-actions"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="invAdjSave('${itemId}')">Save</button></div>`);
+  setTimeout(() => { const f = document.getElementById('adjTo'); if (f) f.focus(); }, 30);
+}
+async function invAdjSave(itemId) {
+  const r = inv.mat.rows.find(x => x.item_id === itemId); if (!r) return;
+  const v = document.getElementById('adjTo').value, note = document.getElementById('adjNote').value.trim(), by = document.getElementById('adjBy').value.trim();
+  if (v === '' || isNaN(Number(v)) || Number(v) < 0) { document.getElementById('adjTo').focus(); showToast('Enter the actual amount on hand'); return; }
+  if (!note) { document.getElementById('adjNote').focus(); showToast('Add a reason'); return; }
+  if (!by) { document.getElementById('adjBy').focus(); showToast('Add your name'); return; }
+  const delta = Math.round((Number(v) - Number(r.on_hand)) * 100) / 100;
+  if (!delta) { closeModal(); showToast('No change — that’s what’s on hand already'); return; }
+  try {
+    await sbInsert('fo_inv_moves', { location: inv.loc, item_id: itemId, kind: 'adjust', qty: delta, moved_on: localTodayISO(), note, entered_by: by });
+    invLS.set('fo_inv_who', by); closeModal(); showToast(`${r.name}: ${delta > 0 ? '+' : '−'}${invMatQty(Math.abs(delta))} adjusted`);
+    inv.mat.rows = null; await invMatLoad();
+  } catch (e) { console.error(e); showToast('Couldn’t save — check your connection'); }
+}
+
+// ---------- deliveries & usage ----------
+const INV_MOVE_LABEL = { receive: ['Delivery', 'done'], use: ['Job', 'warn'], adjust: ['Adjustment', ''] };
+function invMatActivityHtml() {
+  const M = inv.mat; const f = M.filter || 'all';
+  const names = {}; (M.rows || []).forEach(r => { names[r.item_id] = r; });
+  const mv = M.moves.filter(m => f === 'all' || m.kind === f);
+  const chips = `<div class="inv-views" style="margin:0 0 10px">${[['all', 'All'], ['receive', 'Deliveries'], ['use', 'Jobs'], ['adjust', 'Adjustments']].map(([k, l]) => `<button type="button" class="${f === k ? 'on' : ''}" onclick="inv.mat.filter='${k}';invRender()">${l}</button>`).join('')}</div>`;
+  if (!mv.length) return chips + `<div class="card"><div class="inv-empty">${f === 'use' ? 'No job usage yet. When a finished job’s materials are entered in the estimator (V2 Actuals or V1 Materials used), they show here and come off the stock.' : 'Nothing yet. Deliveries you receive, job usage and adjustments show here.'}</div></div>`;
+  let last = '';
+  const rows = mv.map(m => {
+    const r = names[m.item_id]; const [lab, cls] = INV_MOVE_LABEL[m.kind] || [m.kind, ''];
+    const mo = m.moved_on ? new Date(m.moved_on + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : '';
+    const head = mo !== last ? `<div class="inv-h3">${mo}</div>` : ''; last = mo;
+    const q = Number(m.qty);
+    const detail = [m.kind === 'use' && m.job_name ? `<b>${esc(m.job_name)}</b>` : '', m.vendor ? esc(m.vendor) : '', m.note ? esc(m.note) : '', m.entered_by ? 'by ' + esc(m.entered_by) : ''].filter(Boolean).join(' · ');
+    const del = m.kind === 'use' ? `<span class="inv-note">Change it in the estimator’s Actuals</span>`
+      : inv.confirm === 'mv' + m.id ? `<span style="display:flex;gap:4px"><button class="btn small bad" onclick="invMoveDel('${m.id}')">Remove</button><button class="btn small" onclick="inv.confirm=null;invRender()">Keep</button></span>`
+      : `<button class="btn small danger" onclick="inv.confirm='mv${m.id}';invRender()">Remove</button>`;
+    return `${head}<div class="inv-row inv-mvrow"><div><div class="inv-name"><span class="inv-pill ${cls}">${lab}</span> ${r ? esc(r.name) : 'Removed item'}</div>
+        <div class="inv-meta"><span>${fmtDate(m.moved_on)}</span>${detail ? `<span>${detail}</span>` : ''}</div></div>
+      <div class="inv-mvq"><b class="${q < 0 ? 'neg' : 'pos'}">${q > 0 ? '+' : '−'}${invMatQty(Math.abs(q))}</b><small>${esc(invMatUnit(r))}</small>${del}</div></div>`;
+  }).join('');
+  return chips + `<div class="inv-sec open" style="padding-bottom:4px">${rows}</div><p class="inv-note">Showing the latest ${M.moves.length} entries for ${esc(inv.loc)}.</p>`;
+}
+async function invMoveDel(id) {
+  try { await sbDelete('fo_inv_moves', id); inv.confirm = null; inv.mat.rows = null; await invMatLoad(); showToast('Removed'); }
+  catch (e) { showToast('Couldn’t remove — check your connection'); }
+}
+
 document.querySelector('nav.tabs button[data-tab="inventory"]').addEventListener('click', invOpen);
 
 

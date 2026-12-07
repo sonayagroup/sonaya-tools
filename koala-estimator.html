@@ -1029,6 +1029,9 @@ body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab
       <div class="summary-row"><span class="label">Sell Price / Sq Ft</span><span class="value" id="sellPerSqft">—</span></div>
     </div>
 
+    <!-- Material stock (Dec 7 2026): need vs. on hand from Field Ops → Inventory → Insulation Materials -->
+    <div class="summary-section internal-only kinv-zone" id="kinvCard" style="margin-top:14px"></div>
+
     <!-- Customer view totals -->
     <div class="customer-total-box">
       <div class="total-label">Your Estimate</div>
@@ -3446,6 +3449,7 @@ function quoteAgeDays() { const t = Date.parse(quoteInfo.pricedAt || ''); return
 function fmtQDate(d) { return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }); }
 function lockInputs(on) {
   document.querySelectorAll('.app input, .app select, .app textarea, .app button').forEach(el => {
+    if (el.closest('.kinv-zone')) return;   // stock card / materials used stay usable on a locked (won) job
     if (el.closest('#quoteBanner') || el.closest('#optionTabBar') && !el.closest('.tab-add-wrap, .tab-close, [onclick*="remove"], [onclick*="delete"]')) return;   // can still switch between options
     if (on) { if (!el.disabled) { el.disabled = true; el.dataset.qlock = '1'; } }
     else if (el.dataset.qlock) { el.disabled = false; delete el.dataset.qlock; }
@@ -3760,11 +3764,11 @@ function scheduleAutoSave() {
 // Listen for any input/change on the main form area
 document.addEventListener('input', e => {
   // Skip if typing in save-modal fields (those are handled by explicit save)
-  if (e.target.closest('#saveModal') || e.target.closest('#emailOverlay')) return;
+  if (e.target.closest('#saveModal') || e.target.closest('#emailOverlay') || e.target.closest('.kinv-zone')) return;
   scheduleAutoSave();
 });
 document.addEventListener('change', e => {
-  if (e.target.closest('#saveModal') || e.target.closest('#emailOverlay')) return;
+  if (e.target.closest('#saveModal') || e.target.closest('#emailOverlay') || e.target.closest('.kinv-zone')) return;
   scheduleAutoSave();
 });
 
@@ -4977,6 +4981,218 @@ loadEstimateFromUrl().then(() => {
     setTimeout(() => { _suppressAutoSave = false; }, 500);
   }
 });
+</script>
+<script>
+
+// ─── INSULATION STOCK (Dec 7 2026) ────────────────────────────────────────────────────────────────
+// Running on hand from Field Ops → Inventory → Insulation Materials (fo_inv_onhand(): last monthly count + deliveries
+// − materials used on finished jobs). Each inventory item carries a match pattern for estimator material names, its unit
+// (bags, rolls, pails…) and sq ft per unit for lines estimated in sq ft (netting, DC-315, vapor barrier). Batt items are
+// named exactly like the estimator's batts. ABQ is the default stock; Joel's jobs default to Las Cruces.
+var KINV = { rows: null, at: 0, loading: null, err: null, fetch: null };
+var KINV_LOC_NAME = { ABQ: 'ABQ', LC: 'Las Cruces' };
+function kinvLoad(force) {
+  if (!KINV.fetch) return Promise.resolve(null);
+  if (!force && KINV.rows && Date.now() - KINV.at < 120000) return Promise.resolve(KINV.rows);
+  if (KINV.loading) return KINV.loading;
+  KINV.loading = KINV.fetch().then(r => {
+    KINV.rows = (Array.isArray(r) ? r : []).map(x => { let re = null; try { re = x.match ? new RegExp(x.match, 'i') : null; } catch (e) { re = null; } return Object.assign(x, { _re: re }); });
+    KINV.at = Date.now(); KINV.err = null; return KINV.rows;
+  }).catch(e => { KINV.err = (e && e.message) || String(e); return null; }).finally(() => { KINV.loading = null; });
+  return KINV.loading;
+}
+function kinvDefaultLoc(estimator) { return /\bjoel\b/i.test(String(estimator || '')) ? 'LC' : 'ABQ'; }
+function kinvOther(loc) { return loc === 'LC' ? 'ABQ' : 'LC'; }
+function kinvItem(name, loc) {
+  const n = String(name || '').trim(); if (!n || !KINV.rows) return null;
+  return KINV.rows.find(r => r.location === loc && r._re && r._re.test(n)) || null;
+}
+function kinvItemById(id) { return (KINV.rows || []).find(r => r.item_id === id) || null; }
+// Quantity of an estimator line in the inventory item's own unit (null = can't convert, e.g. sq ft with no sq ft per unit)
+function kinvNeed(item, qty, unit) {
+  qty = Number(qty) || 0; const u = String(unit || '').trim().toLowerCase();
+  if (/^(sq ?ft|sf|sqft)$/.test(u)) return item.sf_per_unit ? Math.ceil(qty / Number(item.sf_per_unit) - 1e-9) : null;
+  if (/^(bd ?ft|board ?f)/.test(u)) return null;
+  return Math.round(qty * 100) / 100;
+}
+function kinvUnit(item) { return String((item && item.unit) || '').toLowerCase(); }
+function kinvQ(v) { const n = Math.round(Number(v) * 100) / 100; return n.toLocaleString('en-US'); }
+// One estimator line → stock status at a location (null when the material isn't tracked in inventory)
+function kinvCheck(name, qty, unit, loc) {
+  const item = kinvItem(name, loc); if (!item) return null;
+  const need = kinvNeed(item, qty, unit); if (need == null) return null;
+  const oh = Number(item.on_hand) || 0, o = kinvItem(name, kinvOther(loc));
+  return { name, item, need, onHand: oh, left: Math.round((oh - need) * 100) / 100, short: need > oh + 1e-9, counted: !!item.counted_on || !!Number(item.received) || !!Number(item.used),
+    other: o ? Number(o.on_hand) || 0 : null, otherLoc: kinvOther(loc) };
+}
+// Merge lines that hit the same inventory item (two cellulose rows → one need)
+function kinvCheckAll(lines, loc) {
+  const by = new Map(), skipped = [];
+  (lines || []).forEach(l => {
+    if (!l || !l.name || !(Number(l.qty) > 0)) return;
+    const c = kinvCheck(l.name, l.qty, l.unit, loc);
+    if (!c) { skipped.push(l.name); return; }
+    const k = c.item.item_id, ex = by.get(k);
+    if (ex) { ex.need = Math.round((ex.need + c.need) * 100) / 100; ex.left = Math.round((ex.onHand - ex.need) * 100) / 100; ex.short = ex.need > ex.onHand + 1e-9; ex.names.push(l.name); }
+    else by.set(k, Object.assign(c, { names: [l.name] }));
+  });
+  return { rows: [...by.values()], skipped: [...new Set(skipped)] };
+}
+// Text added after a material line in the New Job Email
+function kinvNote(name, qty, unit, loc) {
+  if (!KINV.rows) return '';
+  const c = kinvCheck(name, qty, unit, loc); if (!c) return '';
+  const u = kinvUnit(c.item, c.onHand), oth = c.other != null ? ` (${c.otherLoc}: ${kinvQ(c.other)})` : '';
+  if (!c.counted) return ` → stock: ${loc} not counted yet${oth}`;
+  return c.short ? ` → ⚠ SHORT: only ${kinvQ(c.onHand)} ${u} on hand at ${loc}${oth}` : ` → on hand ${loc}: ${kinvQ(c.onHand)} ${u}${oth}`;
+}
+// Stock table (shared look): rows from kinvCheckAll
+function kinvTableHtml(chk, loc, esc) {
+  const rows = chk.rows.sort((a, b) => (b.short - a.short) || a.item.name.localeCompare(b.item.name));
+  if (!rows.length) return `<div class="kinv-empty">None of these materials are tracked in inventory${chk.skipped.length ? '' : ' (no materials yet)'}.</div>`;
+  return `<table class="kinv-tbl"><thead><tr><th>Material</th><th>Need</th><th>On hand</th><th>After job</th></tr></thead><tbody>${rows.map(r => {
+    const u = kinvUnit(r.item, r.need);
+    return `<tr class="${r.short ? 'short' : ''}"><td>${esc(r.item.name)}${r.item.pack ? `<small>${esc(r.item.pack)}</small>` : ''}</td><td>${kinvQ(r.need)} <small>${esc(u)}</small></td>
+      <td>${r.counted ? kinvQ(r.onHand) : '<span title="Not counted yet">—</span>'}${r.other != null ? `<small>${r.otherLoc}: ${kinvQ(r.other)}</small>` : ''}</td>
+      <td class="${r.short ? 'neg' : ''}">${r.counted ? (r.short ? '⚠ ' : '') + kinvQ(r.left) : '—'}</td></tr>`;
+  }).join('')}</tbody></table>`;
+}
+var KINV_CSS = `.kinv-tbl{width:100%;border-collapse:collapse;font-size:.82rem}.kinv-tbl th{text-align:left;font-size:.68rem;text-transform:uppercase;letter-spacing:.04em;color:#6b7785;padding:4px 6px;border-bottom:1px solid #e3e8ee}
+.kinv-tbl td{padding:6px;border-bottom:1px solid #eef1f4;vertical-align:top}.kinv-tbl td:not(:first-child),.kinv-tbl th:not(:first-child){text-align:right;white-space:nowrap}
+.kinv-tbl small{display:block;font-size:.7rem;color:#8a96a3;font-weight:400}.kinv-tbl tr.short td{background:#fdecea}.kinv-tbl td.neg{color:#c0392b;font-weight:700}
+.kinv-empty{font-size:.8rem;color:#6b7785;padding:6px 0}.kinv-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.kinv-seg{display:inline-flex;border:1px solid #d5dde5;border-radius:999px;overflow:hidden}.kinv-seg button{border:0;background:#fff;padding:4px 10px;font-size:.75rem;font-weight:700;cursor:pointer;color:#45525f}
+.kinv-seg button.on{background:#043968;color:#fff}.kinv-foot{font-size:.72rem;color:#6b7785;margin-top:6px;line-height:1.4}.kinv-warn{font-size:.78rem;color:#c0392b;font-weight:700;margin:4px 0}`;
+
+// ── V1 (In-Home Estimator) wiring (Dec 7 2026, per Pranav): Material stock card in the sidebar, "on hand" notes in the
+// New Job Email, and a "Materials used" panel (job costing) that takes a finished job's materials off inventory.
+KINV.fetch = () => supabaseRequest('POST', 'rpc/fo_inv_onhand', { p_loc: null });
+(function () {
+  const st = document.createElement('style');
+  st.textContent = KINV_CSS + `
+  #kinvCard h3{margin-bottom:6px}#kinvCard .kinv-tbl{font-size:.78rem}
+  .kinv-ov{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2000;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:30px 12px}
+  .kinv-box{background:#fff;border-radius:10px;max-width:640px;width:100%;padding:18px 18px 14px;box-shadow:0 10px 40px rgba(0,0,0,.25);font-size:.9rem;color:#1d2733}
+  .kinv-box h2{font-size:1.1rem;color:var(--navy,#043968);margin:0 0 4px}.kinv-box .kinv-sub{font-size:.8rem;color:#6b7785;margin-bottom:12px;line-height:1.4}
+  .kinv-row2{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}.kinv-row2 label{display:block;font-size:.72rem;font-weight:700;color:#45525f;text-transform:uppercase;letter-spacing:.03em;margin-bottom:3px}
+  .kinv-box input,.kinv-box select{font-size:16px;padding:7px 8px;border:1px solid #cfd8e1;border-radius:6px;background:#fff;max-width:100%}
+  .kinv-ml{display:grid;grid-template-columns:minmax(0,1fr) 84px 70px 30px;gap:6px;align-items:center;margin-bottom:6px}.kinv-ml .u{font-size:.75rem;color:#6b7785}
+  .kinv-x{border:0;background:none;font-size:18px;color:#8a96a3;cursor:pointer}.kinv-x:hover{color:#c0392b}
+  .kinv-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.kinv-btn{border:1px solid #cfd8e1;background:#fff;border-radius:6px;padding:8px 14px;font-weight:700;cursor:pointer;font-size:.85rem}
+  .kinv-btn.pri{background:var(--navy,#043968);border-color:var(--navy,#043968);color:#fff}.kinv-btn.red{color:#c0392b}.kinv-btn:disabled{opacity:.5;cursor:default}
+  .kinv-ok{background:#eaf6e4;border:1px solid #bfe0b0;border-radius:6px;padding:7px 10px;font-size:.8rem;margin-bottom:10px}
+  @media (max-width:560px){.kinv-ml{grid-template-columns:minmax(0,1fr) 70px 30px}.kinv-ml .u{display:none}.kinv-box{padding:14px 12px}.kinv-ov{padding:0}.kinv-box{border-radius:0;min-height:100%}}
+  body.customer-mode #kinvCard{display:none!important}`;
+  document.head.appendChild(st);
+})();
+let v1InvLoc = null;                                  // picked on the stock card; otherwise from the estimator (Joel → Las Cruces)
+const v1Loc = () => v1InvLoc || kinvDefaultLoc($('estimator') && $('estimator').value);
+// Material lines of an option, from the same list the New Job Email uses ("40 bags Cellulose…", "12 R-19 Kraft 15\" — 97.92 sf", "40 Baffles")
+const _v1EmailMats = getEmailMaterialsForOption;
+function v1ParseMats(text) {
+  return String(text || '').split('\n').map(t => { const m = t.match(/^(\d+(?:\.\d+)?) (bags |bd ft )?(.+)$/); return m ? { name: m[3].trim(), qty: parseFloat(m[1]), unit: m[2] ? m[2].trim().replace(/s$/, '') : 'each', text: t } : null; }).filter(Boolean);
+}
+function v1OptLines(opt) { try { return v1ParseMats(_v1EmailMats(opt)); } catch (e) { return []; } }
+getEmailMaterialsForOption = function (opt) {
+  const t = _v1EmailMats(opt);
+  if (!KINV.rows || t === 'None listed') return t;
+  const loc = v1Loc();
+  return t.split('\n').map(line => { const p = v1ParseMats(line)[0]; return p ? line + kinvNote(p.name, p.qty, p.unit, loc) : line; }).join('\n');
+};
+const _v1OpenEmail = openEmailPanel;
+openEmailPanel = function () { const r = _v1OpenEmail.apply(this, arguments); kinvLoad().then(rows => { if (rows && $('emailOverlay') && $('emailOverlay').classList.contains('active')) { try { refreshEmailPreview(); } catch (e) { console.error(e); } } }); return r; };
+
+// ── sidebar stock card (follows the option you're viewing)
+let _v1StockT = null;
+function v1StockSoon() { clearTimeout(_v1StockT); _v1StockT = setTimeout(v1StockRender, 250); }
+function v1SetLoc(l) { v1InvLoc = l; v1StockRender(); }
+function v1StockRender() {
+  try {
+    const el = $('kinvCard'); if (!el || !options.length) return;
+    const loc = v1Loc(), opt = getOpt();
+    const head = `<h3>Material stock</h3><div class="kinv-head"><div class="kinv-seg" role="group" aria-label="Stock location">${['ABQ', 'LC'].map(l => `<button type="button" class="${loc === l ? 'on' : ''}" onclick="v1SetLoc('${l}')">${KINV_LOC_NAME[l]}</button>`).join('')}</div>
+      <button type="button" class="kinv-btn" style="padding:3px 8px;font-size:.72rem" onclick="kinvLoad(true).then(v1StockRender)">↻</button></div>`;
+    if (KINV.err && !KINV.rows) { el.innerHTML = head + `<div class="kinv-empty">Couldn’t load inventory right now.</div>`; return; }
+    if (!KINV.rows) { el.innerHTML = head + `<div class="kinv-empty">Loading stock…</div>`; kinvLoad().then(r => { if (r) v1StockRender(); }); return; }
+    const chk = kinvCheckAll(v1OptLines(opt), loc), shorts = chk.rows.filter(x => x.short && x.counted).length;
+    el.innerHTML = head + `<div class="kinv-foot" style="margin:0 0 6px">${escHtml(opt.name)} — need vs. on hand</div>`
+      + (shorts ? `<div class="kinv-warn">⚠ ${shorts} short at ${KINV_LOC_NAME[loc]} — order or transfer before the job.</div>` : '')
+      + kinvTableHtml(chk, loc, escHtml)
+      + `<div class="kinv-foot">Field Ops → Inventory → Insulation Materials (last count + deliveries − materials used on finished jobs).${chk.skipped.length ? ' Not tracked: ' + escHtml(chk.skipped.join(', ')) + '.' : ''}</div>
+      <div class="kinv-btns" style="margin-top:8px"><button type="button" class="kinv-btn" onclick="v1MatOpen()">📦 Materials used (job costing)</button></div>`;
+  } catch (e) { console.error('stock card', e); }
+}
+const _v1Recalc = recalc;
+recalc = function () { const r = _v1Recalc.apply(this, arguments); v1StockSoon(); return r; };
+
+// ── Materials used (job costing): what the crew actually used on a finished job → comes off inventory
+const v1M = { open: false, loc: 'ABQ', date: '', rows: [], had: false, busy: false };
+async function v1MatOpen() {
+  if (!currentEstimateId) { showToast('Save the estimate first, then enter the materials used once the job is finished', 'error'); return; }
+  v1M.open = true; v1M.busy = true; v1MatRender();
+  try {
+    await kinvLoad(true);
+    const ex = await supabaseRequest('GET', `fo_inv_moves?job_ref=eq.v1:${currentEstimateId}&kind=eq.use&qty=neq.0&select=item_id,qty,location,moved_on`);
+    v1M.had = !!(ex && ex.length);
+    v1M.loc = v1M.had ? ex[0].location : v1Loc();
+    v1M.date = v1M.had ? ex[0].moved_on : '';
+    v1M.rows = v1M.had ? ex.map(x => ({ item_id: x.item_id, qty: Math.abs(Number(x.qty)) })) : [];
+    if (!v1M.rows.length) v1MatFill(true);
+  } catch (e) { console.error(e); showToast('Couldn’t load inventory — check your connection', 'error'); }
+  v1M.busy = false; v1MatRender();
+}
+function v1MatClose() { v1M.open = false; const o = $('kinvOv'); if (o) o.remove(); }
+function v1MatItems(loc) { return (KINV.rows || []).filter(r => r.location === loc).sort((a, b) => String(a.mat_group || (a.section_kind === 'batt' ? 'Batts' : 'Other')).localeCompare(String(b.mat_group || (b.section_kind === 'batt' ? 'Batts' : 'Other'))) || a.name.localeCompare(b.name)); }
+function v1MatFill(silent) {
+  const opt = typeof headlineOpt === 'function' ? headlineOpt() : getOpt();
+  const chk = kinvCheckAll(v1OptLines(opt), v1M.loc);
+  v1M.rows = chk.rows.map(r => ({ item_id: r.item.item_id, qty: r.need }));
+  if (!silent) { v1MatRender(); showToast('Filled from ' + opt.name + ' — change the quantities to what was actually used', 'success'); }
+}
+function v1MatSetLoc(loc) {
+  if (loc === v1M.loc) return;
+  v1M.rows = v1M.rows.map(r => { const it = kinvItemById(r.item_id); const o = it && (KINV.rows || []).find(x => x.location === loc && x.name === it.name); return { item_id: o ? o.item_id : '', qty: r.qty }; });
+  v1M.loc = loc; v1MatRender();
+}
+function v1MatRender() {
+  if (!v1M.open) return;
+  let ov = $('kinvOv'); if (!ov) { ov = document.createElement('div'); ov.id = 'kinvOv'; ov.className = 'kinv-ov kinv-zone'; ov.addEventListener('click', e => { if (e.target === ov) v1MatClose(); }); document.body.appendChild(ov); }
+  const name = ($('custName') && $('custName').value) || 'this job';
+  if (v1M.busy) { ov.innerHTML = `<div class="kinv-box"><h2>Materials used — ${escHtml(name)}</h2><div class="kinv-empty">Loading…</div></div>`; return; }
+  const items = v1MatItems(v1M.loc), groups = {};
+  items.forEach(r => { const g = r.mat_group || (r.section_kind === 'batt' ? 'Batts' : 'Other'); (groups[g] = groups[g] || []).push(r); });
+  const opts = sel => `<option value="">Choose a material…</option>` + Object.entries(groups).map(([g, rs]) => `<optgroup label="${escHtml(g)}">${rs.map(r => `<option value="${r.item_id}" ${sel === r.item_id ? 'selected' : ''}>${escHtml(r.name)}</option>`).join('')}</optgroup>`).join('');
+  ov.innerHTML = `<div class="kinv-box" role="dialog" aria-label="Materials used">
+    <h2>Materials used — ${escHtml(name)}</h2>
+    <div class="kinv-sub">Job costing: enter what the crew actually used (include waste). Saving takes it off inventory — Field Ops → Inventory → Insulation Materials. Re-saving replaces this job’s earlier numbers, so you can fix mistakes.</div>
+    ${v1M.had ? `<div class="kinv-ok">✓ This job’s materials are already off ${KINV_LOC_NAME[v1M.loc]} stock (finished ${escHtml(v1M.date || '')}). Change anything below and save again to update.</div>` : ''}
+    <div class="kinv-row2"><div><label for="kinvDate">Date finished</label><input type="date" id="kinvDate" value="${escHtml(v1M.date || '')}" onchange="v1M.date=this.value"></div>
+      <div><label>Take off stock at</label><div class="kinv-seg">${['ABQ', 'LC'].map(l => `<button type="button" class="${v1M.loc === l ? 'on' : ''}" onclick="v1MatSetLoc('${l}')">${KINV_LOC_NAME[l]}</button>`).join('')}</div></div></div>
+    ${v1M.rows.map((r, i) => { const it = kinvItemById(r.item_id); return `<div class="kinv-ml"><select aria-label="Material ${i + 1}" onchange="v1M.rows[${i}].item_id=this.value;v1MatRender()">${opts(r.item_id)}</select>
+      <input type="number" inputmode="decimal" min="0" step="any" aria-label="Quantity used ${i + 1}" value="${r.qty === '' || r.qty == null ? '' : r.qty}" oninput="v1M.rows[${i}].qty=this.value">
+      <span class="u">${escHtml(it ? kinvUnit(it) : '')}</span><button type="button" class="kinv-x" aria-label="Remove line ${i + 1}" onclick="v1M.rows.splice(${i},1);v1MatRender()">×</button></div>`; }).join('') || `<div class="kinv-empty">No materials yet — fill from the estimate or add them.</div>`}
+    <div class="kinv-btns"><button type="button" class="kinv-btn" onclick="v1MatFill()">⤓ Fill from estimate</button><button type="button" class="kinv-btn" onclick="v1M.rows.push({item_id:'',qty:''});v1MatRender()">+ Add material</button></div>
+    <div class="kinv-btns" style="justify-content:flex-end;border-top:1px solid #e3e8ee;padding-top:12px">
+      ${v1M.had ? `<button type="button" class="kinv-btn red" style="margin-right:auto" onclick="v1MatSave(true)">Put it all back</button>` : ''}
+      <button type="button" class="kinv-btn" onclick="v1MatClose()">Close</button><button type="button" class="kinv-btn pri" id="kinvSave" onclick="v1MatSave()">Save — take off inventory</button></div></div>`;
+}
+async function v1MatSave(clear) {
+  const date = ($('kinvDate') && $('kinvDate').value) || v1M.date;
+  const by = new Map();
+  if (!clear) v1M.rows.forEach(r => { const q = Number(r.qty); if (r.item_id && q > 0) by.set(r.item_id, Math.round(((by.get(r.item_id) || 0) + q) * 100) / 100); });
+  if (!clear && !date) { showToast('Enter the date the job was finished', 'error'); const d = $('kinvDate'); if (d) d.focus(); return; }
+  if (!clear && v1M.rows.some(r => (r.item_id && !(Number(r.qty) > 0)) || (!r.item_id && Number(r.qty) > 0))) { showToast('Every line needs a material and a quantity', 'error'); return; }
+  if (!clear && !by.size) { showToast('Add at least one material', 'error'); return; }
+  const btn = $('kinvSave'); if (btn) btn.disabled = true;
+  try {
+    const lines = [...by].map(([item_id, qty]) => ({ item_id, qty }));
+    await supabaseRequest('POST', 'rpc/fo_inv_sync_job', { p_job_ref: 'v1:' + currentEstimateId, p_job_name: ($('custName') && $('custName').value) || 'In-Home estimate', p_loc: v1M.loc, p_date: date || null, p_lines: lines, p_by: ($('estimator') && $('estimator').value) || null });
+    showToast(clear ? 'Put back — nothing is taken off inventory for this job' : `Saved — ${lines.length} material${lines.length === 1 ? '' : 's'} taken off ${KINV_LOC_NAME[v1M.loc]} stock`, 'success');
+    v1MatClose(); kinvLoad(true).then(v1StockRender);
+  } catch (e) { console.error(e); if (btn) btn.disabled = false; showToast('Couldn’t save — ' + e.message, 'error'); }
+}
+v1StockSoon();
+document.addEventListener('change', e => { if (e.target && (e.target.id === 'estimator' || e.target.id === 'custName')) v1StockSoon(); });
 </script>
 </body>
 </html>

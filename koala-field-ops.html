@@ -415,6 +415,21 @@ html.embed .inv-sec.open > .inv-sec-h { position: sticky; top: var(--navh, 46px)
   .theme-toggle { min-height: 36px; }
 }
 .fh-more { display: none; all: unset; cursor: pointer; margin-top: 4px; font-size: 13.5px; font-weight: 700; color: var(--brand-teal); padding: 10px 0; }
+
+/* ---- maintenance service history (2026-12-07) ---- */
+.mh-sum { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+.mh-sum span { background: var(--surface-muted, rgba(0,0,0,.04)); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.mh-sum b { font-size: 15px; margin-right: 4px; }
+.mh-month { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin: 14px 0 6px; }
+.mh-item { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-bottom: 8px; background: var(--surface-card); }
+.mh-top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; }
+.mh-date { font-weight: 700; }
+.mh-cost { font-weight: 700; white-space: nowrap; }
+.mh-eq { font-size: 12.5px; font-weight: 700; color: var(--brand-teal); }
+.mh-desc { margin-top: 4px; white-space: pre-wrap; }
+.mh-meta { margin-top: 6px; font-size: 12.5px; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.mh-meta .mh-del { margin-left: auto; }
+.mh-empty { padding: 18px 4px; color: var(--text-muted); }
 </style>
 </head>
 <body>
@@ -495,7 +510,7 @@ html.embed .inv-sec.open > .inv-sec-h { position: sticky; top: var(--navh, 46px)
         <h2>Maintenance</h2>
         <p class="sub">Vehicles, trailers, generators, removal machines &amp; blow-in machines. Reminders send 7 days before service is due, and again 7 days after if it's still overdue.</p>
       </div>
-      <button class="btn primary" id="btnAddEquipment">+ Add Equipment</button>
+      <div class="row-flex" style="gap:8px"><button class="btn" id="btnServiceHistory" onclick="openServiceHistory(null)">Service history</button><button class="btn primary" id="btnAddEquipment">+ Add Equipment</button></div>
     </div>
     <div class="row-flex" style="margin-top:10px;gap:6px" id="equipmentLocationFilterRow"></div>
   </div>
@@ -1070,6 +1085,7 @@ function renderEquipment() {
             <td>${dueBadge(e)}</td>
             <td style="text-align:right;white-space:nowrap">
               <button class="btn small" onclick="openLogServiceModal('${e.id}')">Log Service</button>
+              <button class="btn small" onclick="openServiceHistory('${e.id}')">History</button>
               <button class="btn small" onclick="openEquipmentModal('${e.id}')">Edit</button>
               <button class="btn small danger" onclick="deleteEquipment('${e.id}')">Delete</button>
             </td>
@@ -1198,6 +1214,65 @@ async function logService(equipmentId) {
   });
   closeModal(); showToast('Service logged');
   await loadEquipment(); renderEquipment();
+}
+
+
+/* ============================== SERVICE HISTORY (2026-12-07) ==============================
+   Every "Log Service" is a row in fo_maintenance_logs. History shows them newest first — for one piece of equipment
+   (History button) or for everything in the current location filter (Service history). A wrong entry can be removed
+   (two taps, no browser pop-up). */
+const mh = { equipmentId: null, logs: null, error: null, del: null };
+function mhMoney(v) { return v == null || v === '' ? '' : '$' + Number(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+async function openServiceHistory(equipmentId) {
+  mh.equipmentId = equipmentId; mh.logs = null; mh.error = null; mh.del = null;
+  renderServiceHistory();
+  try {
+    mh.logs = await sbSelect('fo_maintenance_logs', (equipmentId ? `equipment_id=eq.${equipmentId}&` : '') + 'order=service_date.desc,created_at.desc');
+    mh.logs.sort((x, y) => String(y.service_date || '').localeCompare(String(x.service_date || '')) || String(y.created_at || '').localeCompare(String(x.created_at || '')));
+  } catch (e) { mh.error = e.message || String(e); }
+  renderServiceHistory();
+}
+function mhVisibleLogs() {
+  if (!mh.logs) return [];
+  if (mh.equipmentId) return mh.logs;
+  const ids = new Set((equipmentLocationFilter === 'All' ? state.equipment : state.equipment.filter(e => e.location === equipmentLocationFilter)).map(e => e.id));
+  return mh.logs.filter(l => ids.has(l.equipment_id));
+}
+function renderServiceHistory() {
+  const e = mh.equipmentId ? state.equipment.find(x => x.id === mh.equipmentId) : null;
+  const title = e ? `Service history — ${esc(e.name.trim())}` : `Service history${equipmentLocationFilter !== 'All' ? ' — ' + esc(equipmentLocationFilter) : ''}`;
+  let body;
+  if (mh.error) body = `<div class="mh-empty">Couldn’t load the history (${esc(mh.error)}).</div>`;
+  else if (!mh.logs) body = `<div class="mh-empty">Loading…</div>`;
+  else {
+    const logs = mhVisibleLogs();
+    if (!logs.length) body = `<div class="mh-empty">No service logged yet${e ? ' for this one' : ''}. Use <b>Log Service</b> after each service and it shows up here.</div>`;
+    else {
+      const total = logs.reduce((t, l) => t + (Number(l.cost) || 0), 0);
+      const eqName = id => { const x = state.equipment.find(q => q.id === id); return x ? x.name.trim() : 'Removed equipment'; };
+      let lastMonth = '';
+      const rows = logs.map(l => {
+        const m = l.service_date ? new Date(l.service_date + 'T00:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' }) : 'No date';
+        const head = m !== lastMonth ? `<div class="mh-month">${m}</div>` : ''; lastMonth = m;
+        const del = mh.del === l.id
+          ? `<span class="mh-del">Remove this entry? <button class="btn small danger" onclick="mhDelete('${l.id}')">Remove</button> <button class="btn small" onclick="mh.del=null;renderServiceHistory()">Keep</button></span>`
+          : `<button class="btn small mh-del" onclick="mh.del='${l.id}';renderServiceHistory()">Remove</button>`;
+        return `${head}<div class="mh-item">
+            <div class="mh-top"><span class="mh-date">${fmtDate(l.service_date)}</span><span class="mh-cost">${mhMoney(l.cost)}</span></div>
+            ${e ? '' : `<div class="mh-eq">${esc(eqName(l.equipment_id))}</div>`}
+            <div class="mh-desc">${l.description ? esc(l.description) : '<span style="color:var(--text-muted)">No description</span>'}</div>
+            <div class="mh-meta">${l.performed_by ? `<span>By ${esc(l.performed_by)}</span>` : ''}${l.next_due_date ? `<span>Next due ${fmtDate(l.next_due_date)}</span>` : ''}${del}</div>
+          </div>`;
+      }).join('');
+      body = `<div class="mh-sum"><span><b>${logs.length}</b>service${logs.length === 1 ? '' : 's'}</span>${total ? `<span><b>${mhMoney(total)}</b>total cost</span>` : ''}<span>Since <b style="font-size:13px">${fmtDate(logs[logs.length - 1].service_date)}</b></span></div>${rows}`;
+    }
+  }
+  openModal(`<h3>${title}</h3>${body}
+    <div class="modal-actions">${e ? `<button class="btn" onclick="openLogServiceModal('${e.id}')">Log Service</button>` : ''}<button class="btn primary" onclick="closeModal()">Close</button></div>`);
+}
+async function mhDelete(id) {
+  try { await sbDelete('fo_maintenance_logs', id); mh.logs = mh.logs.filter(l => l.id !== id); mh.del = null; renderServiceHistory(); showToast('Entry removed'); }
+  catch (e) { showToast('Couldn’t remove — check your connection'); }
 }
 
 /* ============================== MATERIAL PICKUP ============================== */

@@ -4330,7 +4330,15 @@ function closeEmailPanel() {
   $('emailOverlay').classList.remove('active');
 }
 
-function getEmailMaterialsForOption(opt) {
+function getEmailMaterialsForOption(opt) { return emailMaterialsRaw(opt); }
+// Same item on several accepted options → one line with the job total (Dec 8 2026, estimators). Stock notes added when loaded.
+function getEmailMaterialsCombined(opts) {
+  const merged = new Map();
+  opts.forEach(o => emailMaterialsRaw(o).split('\n').forEach(t => { if (!t || t === 'None listed') return; const m = t.match(/^(\d+(?:\.\d+)?) (.*)$/); if (!m) { if (!merged.has(t)) merged.set(t, null); return; } merged.set(m[2], (merged.get(m[2]) || 0) + parseFloat(m[1])); }));
+  const txt = [...merged].map(([k, q]) => q == null ? k : (Math.round(q * 100) / 100) + ' ' + k).join('\n') || 'None listed';
+  return typeof v1AnnotateMats === 'function' ? v1AnnotateMats(txt) : txt;
+}
+function emailMaterialsRaw(opt) {
   const p = optPrefixFor(opt);
   const materials = [];
 
@@ -4525,16 +4533,22 @@ function refreshEmailPreview() {
       html += '<div class="ep-sec-value" style="color:#c62828;font-weight:600">No options selected — check at least one option above.</div>';
     }
     // Only the accepted options are in the email (Dec 1 2026): not-accepted options are left out entirely
-    const inFinal = emailIncludedInFinal(selectedIdxs);
-    emailAcceptedIdxs(selectedIdxs).forEach(idx => {
+    const inFinal = emailIncludedInFinal(selectedIdxs), accIdx = emailAcceptedIdxs(selectedIdxs), combine = accIdx.length > 1;
+    accIdx.forEach(idx => {
       const opt = options[idx];
       html += '<div class="ep-option-block"><h4>' + escHtml(opt.name) + ' — ' + fmt(getOptionCustomerPrice(opt)) + ' <span style="background:#2e7d32;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">ACCEPTED</span></h4>';
       const inc = emailIncludesLine(opt, inFinal);
       if (inc) html += '<div class="ep-sec-value" style="font-size:.85rem;color:#555">' + escHtml(inc) + '</div>';
-      html += '<div class="ep-sec-label" style="margin-top:14px">Materials Needed:</div>';
-      html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(getEmailMaterialsForOption(opt)) + '</div>';
+      if (!combine) {
+        html += '<div class="ep-sec-label" style="margin-top:14px">Materials Needed:</div>';
+        html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(getEmailMaterialsForOption(opt)) + '</div>';
+      }
       html += '</div>';
     });
+    if (combine) {
+      html += '<div class="ep-sec-label" style="margin-top:14px">Materials Needed (all accepted options combined):</div>';
+      html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(getEmailMaterialsCombined(accIdx.map(i => options[i]))) + '</div>';
+    }
   }
 
   html += '<hr>';
@@ -4621,14 +4635,15 @@ function copyEmailPlainText() {
     }
   } else {
     // Only the accepted options; a blank line above Materials Needed
-    const inFinalT = emailIncludedInFinal(selectedIdxs);
-    emailAcceptedIdxs(selectedIdxs).forEach(idx => {
+    const inFinalT = emailIncludedInFinal(selectedIdxs), accT = emailAcceptedIdxs(selectedIdxs), combineT = accT.length > 1;
+    accT.forEach(idx => {
       const opt = options[idx];
       text += opt.name + ' — ' + fmt(getOptionCustomerPrice(opt)) + '  ✅ ACCEPTED\n';
       const inc = emailIncludesLine(opt, inFinalT);
       if (inc) text += inc + '\n';
-      text += '\nMaterials Needed:\n' + getEmailMaterialsForOption(opt) + '\n\n';
+      if (!combineT) text += '\nMaterials Needed:\n' + getEmailMaterialsForOption(opt) + '\n\n';
     });
+    if (combineT) text += '\nMaterials Needed (all accepted options combined):\n' + getEmailMaterialsCombined(accT.map(i => options[i])) + '\n\n';
   }
   text += '──────────────────────────────────\n\n';
   text += 'Estimator: ' + estimator + '\n';
@@ -5093,8 +5108,8 @@ function v1ParseMats(text) {
   return String(text || '').split('\n').map(t => { const m = t.match(/^(\d+(?:\.\d+)?) (bags |bd ft )?(.+)$/); return m ? { name: m[3].trim(), qty: parseFloat(m[1]), unit: m[2] ? m[2].trim().replace(/s$/, '') : 'each', text: t } : null; }).filter(Boolean);
 }
 function v1OptLines(opt) { try { return v1ParseMats(_v1EmailMats(opt)); } catch (e) { return []; } }
-getEmailMaterialsForOption = function (opt) {
-  const t = _v1EmailMats(opt);
+getEmailMaterialsForOption = function (opt) { return v1AnnotateMats(_v1EmailMats(opt)); };
+function v1AnnotateMats(t) {
   if (!KINV.rows || t === 'None listed') return t;
   const loc = v1Loc();
   return t.split('\n').map(line => { const p = v1ParseMats(line)[0]; return p ? line + kinvNote(p.name, p.qty, p.unit, loc) : line; }).join('\n');

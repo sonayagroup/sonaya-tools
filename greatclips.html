@@ -7717,7 +7717,8 @@ document.addEventListener("click",e=>{if(e.target.closest("[data-invopen]")){e.p
 // people & attendance, loss prevention & reviews. Each item gets what the AM says, a commitment and a due date,
 // saved to gc_am_meeting_items (owner-only RLS). Open commitments carry into the next meeting as done / not done.
 const AMM={meet:null,D:null,rows:[],ams:null,loading:null,err:null};
-const AMM_CATS=[["num","📉 Numbers that missed"],["acc","✅ Manager accountability"],["ppl","👥 People & attendance"],["lp","🛡️ Loss prevention & reviews"],["other","📝 Other topics"]];
+const AMM_NEW_DAYS=56; // "new stylist" = hired / first on the reports in the last 8 weeks
+const AMM_CATS=[["new","🌱 New stylists out of standard (started in the last 8 weeks)"],["num","📉 Numbers that missed"],["acc","✅ Manager accountability"],["ppl","👥 People & attendance"],["lp","🛡️ Loss prevention & reviews"],["other","📝 Other topics"]];
 const AMM_AA={refund_cash:[1,3],invoice_lower_after_payment:[2,2],tip_adjusted_after_payment:[2,2],tender_employee_changed:[3,1],great_card_zero_giftcard:[2,2],stylist_discount_high:[2,1],customers_bypassed:[3,1],no_logout:[3,1]}; // [min count, severity]
 function ammSb(){return gcClient();}
 function ammFirst(n){const s=String(n||"");if(s.includes(",")){const p=s.split(",");return (p[1]||"").trim().split(" ")[0]+" "+p[0].trim();}return s;}
@@ -7735,16 +7736,19 @@ async function ammLoad(){
   const from=gmAdd(end,-13),pTo=gmAdd(end,-14),pFrom=gmAdd(end,-27);
   const lastFri=gmD(end).getDay()===5?end:gmAdd(gmWeekEnd(end),-7);const wks=[lastFri,gmAdd(lastFri,-7)],pwks=[gmAdd(lastFri,-14),gmAdd(lastFri,-21)];
   const rng="&date=gte."+pFrom+"&date=lte."+end;
-  const [ds,att,sty,aa,rev,users,act]=await Promise.all([
+  const [ds,att,sty,aa,rev,users,act,,,,first,epp]=await Promise.all([
     gmGetAll("daily_salon?select=date,salon_id,cust,payroll_pct,cph,avg_hc,wait_over15_pct,cust_growth_pct,cash_over_short,service_sales"+rng),
     gmGetAll("daily_attendance?select=*"+rng),
-    gmGetAll("daily_stylist?select=date,salon_id,stylist_name,floor_hrs,admin_hrs,close_hrs,unpaid_breaks_count,cust,avg_min_btwn"+rng),
+    gmGetAll("daily_stylist?select=date,salon_id,stylist_name,floor_hrs,admin_hrs,close_hrs,unpaid_breaks_count,cust,avg_min_btwn,cph,avg_hc"+rng),
     gmGetAll("audit_alerts?select=salon_id,alert_type,employee_name,amount,detail,week_ending&week_ending=in.("+wks.concat(pwks).join(",")+")"),
     gmGet("google_reviews?select=*&stars=lte.2").catch(()=>[]),
     ammSb().from("gc_dashboard_users").select("id,name,role,salon_ids,is_active").eq("is_active",true).then(r=>r.data||[]),
     ammSb().from("gc_dashboard_activity").select("user_id,at").gte("at",from+"T00:00:00").limit(10000).then(r=>r.data||[]),
-    gmLoad().catch(()=>{}),(typeof amrLoad==="function"?amrLoad():null),ammRowsLoad()]);
-  return {end,from,pFrom,pTo,wks,pwks,ds,att,sty,aa,rev,users,act};}
+    gmLoad().catch(()=>{}),(typeof amrLoad==="function"?amrLoad():null),ammRowsLoad(),
+    gmGet("rpc/gc_stylist_first_seen").catch(()=>[]),
+    gmGetAll("weekly_epp?select=week_ending,salon_id,stylist_name,cust,new_ret_pct,rep_ret_pct&week_ending=in.("+wks.join(",")+")").catch(()=>[])]);
+  const F={};(first||[]).forEach(r=>{F[r.k]=r.first_date;});
+  return {end,from,pFrom,pTo,wks,pwks,ds,att,sty,aa,rev,users,act,first:F,epp:epp||[]};}
 
 function ammAgg(rows){let cust=0,fh=0,ss=0,pr=0,hcW=0,hc=0,wW=0,w=0,ly=0;
   rows.forEach(r=>{const c=+r.cust||0;cust+=c;if(+r.cph>0)fh+=c/ +r.cph;const s=+r.service_sales||0;if(r.payroll_pct!=null&&s>0){ss+=s;pr+=s* +r.payroll_pct;}
@@ -7797,6 +7801,34 @@ function ammSalonItems(sid,D){const out=[],P=(cat,k,sev,label,detail,trend,worse
   {const rv=D.rev.filter(r=>String(r.salon_id)===sid&&+r.stars<=2&&/hour|day|a week|1 week|2 weeks/i.test(r.relative_date||""));
     if(rv.length)P("lp","reviews",2,rv.length+" low Google review"+(rv.length>1?"s":"")+" (≤2★)",rv.map(r=>r.stars+"★ "+(r.reviewer_name||"")+" · "+(r.relative_date||"")+(r.review_text?" — “"+String(r.review_text).slice(0,90)+(String(r.review_text).length>90?"…":"")+"”":"")).join("  |  "));}
   return out;}
+
+// New stylists (hire date from their profile / Contacts anniversary, else first day on the reports) who are out of standard
+// in the last 14 days — so the AM talks to them early. Only people on the Contacts list; listed under the salon they work most.
+function ammNewItems(sid,D){const out=[],today=gmToday(),cut=gmAdd(today,-AMM_NEW_DAYS),inCur=d=>d>=D.from&&d<=D.end;
+  const keys=typeof mkRosterKeys==="function"&&typeof GM!=="undefined"?mkRosterKeys(GM.contacts||[]):[];const amK=typeof gmAmKeys==="function"?gmAmKeys():new Set();
+  const by={};D.sty.filter(r=>inCur(r.date)).forEach(r=>{const k=gmKey(r.stylist_name);const o=by[k]||(by[k]={name:r.stylist_name,hrs:{},cust:0,fh:0,hcW:0,hc:0,btW:0,bt:0,days:0});
+    const fh=+r.floor_hrs||0,c=+r.cust||0;o.hrs[r.salon_id]=(o.hrs[r.salon_id]||0)+fh;o.fh+=fh;o.cust+=c;o.days++;if(+r.avg_hc>0&&c){o.hcW+=c;o.hc+=c* +r.avg_hc;}if(r.avg_min_btwn!=null&&c){o.btW+=c;o.bt+=c* +r.avg_min_btwn;}});
+  Object.entries(by).forEach(([k,o])=>{const main=Object.entries(o.hrs).sort((a,b)=>b[1]-a[1])[0];if(!main||String(main[0])!==sid||o.fh<4)return;if(amK.has(k))return;
+    if(keys.length&&typeof mkOnRoster==="function"&&!mkOnRoster(keys,o.name))return;
+    let hire=null,src="";try{const h=typeof gmContactHire==="function"?gmContactHire(o.name):null;if(h){hire=h;src="hired";}}catch(e){}
+    if(!hire){const fk=String(o.name).split(",")[0].trim().toLowerCase()+"|"+(String(o.name).split(",")[1]||"").trim().split(" ")[0].toLowerCase();hire=D.first[fk]||null;src="first on reports";}
+    if(!hire||hire<cut||hire>today)return;
+    const why=[],cph=o.fh?o.cust/o.fh:null,hc=o.hcW?o.hc/o.hcW:null,bt=o.btW?o.bt/o.btW:null;
+    if(cph!=null&&cph<2.0)why.push("CPH "+cph.toFixed(2));
+    if(hc!=null&&hc>=19)why.push("Avg HC "+hc.toFixed(1)+" min");
+    if(bt!=null&&bt>6)why.push(bt.toFixed(1)+" min between customers");
+    const e=D.epp.filter(r=>gmKey(r.stylist_name)===k);const nr=e.filter(r=>r.new_ret_pct!=null),rr=e.filter(r=>r.rep_ret_pct!=null);
+    if(nr.length){const v=nr.reduce((a,r)=>a+ +r.new_ret_pct,0)/nr.length;if(v<21)why.push("New return "+v.toFixed(0)+"%");}
+    if(rr.length){const v=rr.reduce((a,r)=>a+ +r.rep_ret_pct,0)/rr.length;if(v<72)why.push("Repeat return "+v.toFixed(0)+"%");}
+    const at=D.att.filter(r=>inCur(r.date)&&gmKey(r.stylist_name)===k),ns=at.reduce((a,r)=>a+(+r.no_show_count||0),0),lt=at.reduce((a,r)=>a+(+r.late_count||0),0);
+    if(ns)why.push(ns+" no-show"+(ns>1?"s":""));if(lt>=2)why.push(lt+" late starts");
+    const nb=D.sty.filter(r=>inCur(r.date)&&gmKey(r.stylist_name)===k&&((+r.floor_hrs||0)+(+r.admin_hrs||0)+(+r.close_hrs||0))>6&&!(+r.unpaid_breaks_count>0)).length;if(nb>=2)why.push(nb+" shifts 6+ hrs no break");
+    if(!why.length)return;
+    const coached=typeof GM!=="undefined"&&(GM.log||[]).some(r=>gmKey(r.stylist_name)===k&&r.session_date>=hire);
+    const wk=Math.max(1,Math.round((gmD(today)-gmD(hire))/6048e5));
+    out.push({cat:"new",key:sid+"|new:"+k,sid,sev:ns||why.length>=3?3:2,label:ammFirst(o.name)+" · "+(src==="hired"?"hired ":"started ")+gmShort(hire)+" ("+wk+" wk"+(wk>1?"s":"")+")",
+      detail:why.join(" · ")+" · "+o.days+" days, "+o.cust+" customers"+(coached?" · coaching logged":" · no QC/REACH logged yet"),trend:"",worse:false});});
+  return out;}
 function localDay(ts){const d=new Date(ts);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");}
 
 // Items about the AM themselves (not one salon): their weekly recaps.
@@ -7814,7 +7846,7 @@ function ammShow(){const host=$("#ammBody");if(!host)return;if(!gcIsOwner()){hos
   AMM.loading&&AMM.loading.then(()=>{if(AMM.err){host.innerHTML='<div class="card">Couldn’t load: '+esc(AMM.err.message||AMM.err)+'</div>';AMM.err=null;return;}ammRender();});}
 function ammSaved(am,key,meet){return AMM.rows.find(r=>r.am_key===am&&r.item_key===key&&String(r.meeting_date)===(meet||AMM.meet))||null;}
 function ammItemsFor(am){const D=AMM.D,live=AMM.meet===gmToday();let items=[];
-  if(live){am.salons.forEach(s=>{items=items.concat(ammSalonItems(s,D));});items=items.concat(ammAmItems(am,D));}
+  if(live){am.salons.forEach(s=>{items=items.concat(ammNewItems(s,D),ammSalonItems(s,D));});items=items.concat(ammAmItems(am,D));}
   // saved rows for this meeting that aren't in the live list (past meetings, custom topics, items that have since cleared)
   AMM.rows.filter(r=>r.am_key===am.key&&String(r.meeting_date)===AMM.meet&&!items.some(i=>i.key===r.item_key)).forEach(r=>{const t=String(r.item_text||"").split(" — ");
     items.push({cat:r.category||"other",key:r.item_key,sid:r.salon_id,sev:r.item_key.startsWith("custom:")?0:1,label:t[0],detail:t.slice(1).join(" — "),trend:"",worse:false,saved:true});});

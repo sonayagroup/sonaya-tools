@@ -7718,18 +7718,23 @@ document.addEventListener("click",e=>{if(e.target.closest("[data-invopen]")){e.p
 // the last 14 days of data vs the 14 days before. Four sections: numbers that missed, manager accountability,
 // people & attendance, loss prevention & reviews. Each item gets what the AM says, a commitment and a due date,
 // saved to gc_am_meeting_items (owner-only RLS). Open commitments carry into the next meeting as done / not done.
-const AMM={meet:null,D:null,rows:[],ams:null,loading:null,err:null};
+const AMM={f:null,meet:null,D:null,rows:[],ams:null,loading:null,err:null};
 const AMM_NEW_DAYS=56; // "new stylist" = hired / first on the reports in the last 8 weeks
 const AMM_CATS=[["new","🌱 New stylists out of standard (started in the last 8 weeks)"],["num","📉 Numbers that missed"],["acc","✅ Manager accountability"],["ppl","👥 People & attendance"],["lp","🛡️ Loss prevention & reviews"],["other","📝 Other topics"]];
 const AMM_AA={refund_cash:[1,3],invoice_lower_after_payment:[2,2],tip_adjusted_after_payment:[2,2],tender_employee_changed:[3,1],great_card_zero_giftcard:[2,2],stylist_discount_high:[2,1],customers_bypassed:[3,1],no_logout:[3,1]}; // [min count, severity]
 function ammSb(){return gcClient();}
+// AMs who share salons work as one team (Tanya & Bridget) → one section with all their salons.
+function ammTeams(list){const g=[];list.forEach(a=>{let t=g.find(x=>x.salons.some(s=>a.salons.includes(s)));
+    if(!t){g.push({members:[a.name],salons:a.salons.slice()});return;}t.members.push(a.name);a.salons.forEach(s=>{if(!t.salons.includes(s))t.salons.push(s);});});
+  return g.map(t=>{const m=t.members.sort((x,y)=>(AM_DEF[y]?1:0)-(AM_DEF[x]?1:0)||x.localeCompare(y));
+    return {key:m[0],name:m.length>1?m.map(n=>n.split(" ")[0]).join(" & "):m[0],members:m,salons:t.salons.sort()};}).sort((x,y)=>x.name.localeCompare(y.name));}
 function ammFirst(n){const s=String(n||"");if(s.includes(",")){const p=s.split(",");return (p[1]||"").trim().split(" ")[0]+" "+p[0].trim();}return s;}
 function ammPct(v,d){return v==null||isNaN(v)?"—":v.toFixed(d==null?1:d)+"%";}
 async function ammAms(){
   try{const {data,error}=await ammSb().from("gc_dashboard_users").select("name,role,salon_ids,is_active").eq("role","am").eq("is_active",true);if(error)throw error;
     const a=(data||[]).filter(r=>(r.salon_ids||[]).length).map(r=>({key:r.name,name:r.name,salons:(r.salon_ids||[]).map(String).sort()}));
-    if(a.length)return a.sort((x,y)=>x.name.localeCompare(y.name));}catch(e){}
-  return Object.keys(AM_DEF).map(n=>({key:n,name:n,salons:AM_DEF[n].slice().sort()}));}
+    if(a.length)return ammTeams(a);}catch(e){}
+  return ammTeams(Object.keys(AM_DEF).map(n=>({key:n,name:n,salons:AM_DEF[n].slice().sort()})));}
 async function ammRowsLoad(){const {data,error}=await ammSb().from("gc_am_meeting_items").select("*").order("meeting_date",{ascending:false}).order("id");if(error)throw error;AMM.rows=data||[];}
 
 // ---- data ----
@@ -7853,13 +7858,16 @@ function ammItemsFor(am){const D=AMM.D,live=AMM.meet===gmToday();let items=[];
   AMM.rows.filter(r=>r.am_key===am.key&&String(r.meeting_date)===AMM.meet&&!items.some(i=>i.key===r.item_key)).forEach(r=>{const t=String(r.item_text||"").split(" — ");
     items.push({cat:r.category||"other",key:r.item_key,sid:r.salon_id,sev:r.item_key.startsWith("custom:")?0:1,label:t[0],detail:t.slice(1).join(" — "),trend:"",worse:false,saved:true});});
   return items.sort((a,b)=>b.sev-a.sev||(a.sid||"").localeCompare(b.sid||""));}
-function ammRender(){const host=$("#ammBody");if(!host||!AMM.D)return;const D=AMM.D,today=gmToday();
+function ammRender(){const host=$("#ammBody");if(!host||!AMM.D)return;
+  if(AMM.f==null){try{AMM.f=localStorage.getItem("gc_amm_f")||"all";}catch(e){AMM.f="all";}}if(AMM.f!=="all"&&!AMM.ams.some(a=>a.key===AMM.f))AMM.f="all";
+const D=AMM.D,today=gmToday();
   const dates=[...new Set([today].concat(AMM.rows.map(r=>String(r.meeting_date))))].sort().reverse();if(!dates.includes(AMM.meet))AMM.meet=today;const live=AMM.meet===today;
   let h='<div class="card amm-head"><div class="amm-title">Area Manager Meeting</div><div class="amm-ctl"><span class="hint">Meeting</span> <select id="ammMeet">'+dates.map(d=>'<option value="'+d+'"'+(d===AMM.meet?' selected':'')+'>'+fmtDate(d)+(d===today?' (today)':'')+'</option>').join("")+'</select>'
+    +' <span class="hint">Area Manager</span> <select id="ammAm"><option value="all">All</option>'+AMM.ams.map(a=>'<option value="'+esc(a.key)+'"'+(AMM.f===a.key?' selected':'')+'>'+esc(a.name)+'</option>').join("")+'</select>'
     +' <button type="button" class="amm-btn" id="ammPrint">🖨 Print agenda</button> <button type="button" class="amm-btn" id="ammReload">↻ Refresh data</button></div>'
     +'<div class="hint">'+(live?'Last 14 days of data <b>'+gmShort(D.from)+' – '+gmShort(D.end)+'</b> vs the 14 days before ('+gmShort(D.pFrom)+' – '+gmShort(D.pTo)+'). Checklist, AM recaps and loss-prevention alerts use the weeks ending '+gmShort(D.wks[1])+' and '+gmShort(D.wks[0])+'. Only items outside standard show, worst first.':'Notes from the '+fmtDate(AMM.meet)+' meeting.')+'</div>'
     +'<div class="hint">🔴 critical · 🟠 high · 🟡 watch. Type what the AM says, the commitment and a due date — it saves as you go. Open commitments come back at the next meeting.</div></div>';
-  AMM.ams.forEach(am=>{const items=ammItemsFor(am),watch=items.filter(i=>i.sev===1).length,crit=items.filter(i=>i.sev===3).length,high=items.filter(i=>i.sev===2).length;
+  AMM.ams.filter(a=>AMM.f==="all"||a.key===AMM.f).forEach(am=>{const items=ammItemsFor(am),watch=items.filter(i=>i.sev===1).length,crit=items.filter(i=>i.sev===3).length,high=items.filter(i=>i.sev===2).length;
     const carry=AMM.rows.filter(r=>r.am_key===am.key&&String(r.meeting_date)<AMM.meet&&(r.commitment||"").trim()&&(r.status==="open"||String(r.followup_at||"")===AMM.meet));
     h+='<details class="card amm-am" open data-am="'+esc(am.key)+'"><summary><span class="amm-amn">'+esc(am.name)+'</span><span class="hint">'+am.salons.map(s=>s+" "+esc(sName(s))).join(" · ")+'</span>'
       +'<span class="amm-cts">'+(crit?'<span class="gm-chip gm-r">'+crit+' critical</span> ':'')+(high?'<span class="gm-chip gm-a">'+high+' high</span> ':'')+(watch?'<span class="gm-chip gm-n">'+watch+' watch</span> ':'')+(carry.length?'<span class="gm-chip gm-n">'+carry.length+' carried over</span>':'')+(!items.length&&!carry.length?'<span class="gm-chip gm-g">Nothing flagged</span>':'')+'</span></summary>';
@@ -7880,6 +7888,7 @@ function ammRender(){const host=$("#ammBody");if(!host||!AMM.D)return;const D=AM
   host.innerHTML=h;ammWire();}
 function ammWire(){const host=$("#ammBody");
   $("#ammMeet").onchange=e=>{AMM.meet=e.target.value;ammRender();};
+  $("#ammAm").onchange=e=>{AMM.f=e.target.value;try{localStorage.setItem("gc_amm_f",AMM.f);}catch(x){}ammRender();};
   $("#ammPrint").onclick=()=>window.print();
   $("#ammReload").onclick=()=>{AMM.D=null;ammShow();};
   host.querySelectorAll(".amm-it").forEach(el=>{const am=el.closest(".amm-am").dataset.am;let t=null;

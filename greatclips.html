@@ -160,6 +160,13 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .aa-detail-wrap th{text-align:left;color:var(--muted);font-weight:700;text-transform:uppercase;font-size:10px;letter-spacing:.3px;padding:4px 8px;border-bottom:1px solid var(--line)}
 .aa-detail-wrap td{padding:4px 8px;border-bottom:1px solid #eef1f4;color:var(--ink)}
 .aa-detail-wrap td:last-child,#aaAllTable td:last-child,#aaAllTable th:last-child{text-align:left}
+.aa-detail-wrap td,.aa-detail-wrap th{text-align:left!important;vertical-align:top}.aa-detail-wrap .aa-c-dt,.aa-detail-wrap .aa-c-ty{white-space:nowrap}
+.aa-detail-wrap .aa-c-inv,.aa-detail-wrap .aa-c-amt{text-align:right!important;white-space:nowrap;font-variant-numeric:tabular-nums}
+.aa-detail-wrap .aa-c-det,#aaAllTable td:last-child{white-space:normal!important;min-width:260px;line-height:1.55}
+.aa-detail-wrap tr.aa-day1 td{border-top:1px solid #d9e2df}
+.aa-chips{display:flex;flex-wrap:wrap;gap:6px;margin:2px 0 8px}.aa-chip{background:#f1f4f3;border-radius:999px;padding:3px 10px;font-size:11.5px;color:var(--ink)}.aa-chip.cash{background:#fde8e8;color:#8f1d1d}
+.aa-mut{color:var(--muted)}.aa-sep{color:#b6c2be;margin:0 6px}.aa-tend{display:inline-block;background:#eef2f5;color:#41524e;border-radius:4px;padding:0 6px;font-size:10.5px;font-weight:600}
+.aa-code{font-family:ui-monospace,Menlo,monospace;font-size:10.5px;background:#f4f6f5;padding:0 4px;border-radius:3px}
 .aa-cash-row{background:#fdf1f1}
 .cash-flag{display:inline-block;background:var(--red-dk);color:#fff;font-weight:800;padding:1px 7px;border-radius:4px;font-size:10.5px;white-space:nowrap;margin-right:2px}
 .aa-chip.aa-cash-chip{background:var(--red-dk);border-color:#8a0018;color:#fff}
@@ -2525,17 +2532,23 @@ function aaFmtAmount(r){
   if(typeof r.amount==="number"&&r.amount!==0)return "$"+r.amount.toFixed(2);
   return r.amount!=null&&r.amount!==0?String(r.amount):"—";
 }
+// "Haircut removed automatically because Senior Haircut was added Senior Haircut Added" → "Haircut → Senior Haircut (auto)"
+function aaShortChange(t){t=String(t||"").replace(/\s+/g," ").trim();let m=t.match(/^(.+?) removed automatically because (.+?) was added\b/i);if(m)return esc(m[1])+" → "+esc(m[2])+" <span class=\"aa-mut\">(auto)</span>";
+  m=t.match(/^(.+?) voided (.+?) Added$/i);if(m)return m[1]===m[2]?esc(m[1])+" voided and re-added":esc(m[1])+" voided, "+esc(m[2])+" added";return esc(t);}
+function aaTender(v){const t=String(v||"").trim();if(!t)return "";return t.toLowerCase()==="cash"?'<span class="cash-flag">💵 CASH</span>':'<span class="aa-tend">'+esc(t)+'</span>';}
 function aaFmtDetail(r){
-  const d=r.detail||{};
-  const keys=Object.keys(d);
-  if(!keys.length)return "—";
-  return keys.map(k=>{
-    const label=k.replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase());
-    if(k==="tender_type"&&String(d[k]).toLowerCase()==="cash"){
-      return label+": <span class=\"cash-flag\">💵 CASH</span>";
-    }
-    return label+": "+d[k];
-  }).join(" · ");
+  const d=Object.assign({},r.detail||{});const out=[];
+  if(d.tender_type!=null){out.push(aaTender(d.tender_type));delete d.tender_type;}
+  if(d.change_details!=null){out.push(aaShortChange(d.change_details));delete d.change_details;}
+  if(d.hc_mins!=null){out.push(esc(d.hc_mins)+" min cut"+(d.avg_hc_mins!=null?' <span class="aa-mut">(their avg '+esc(d.avg_hc_mins)+')</span>':""));delete d.hc_mins;delete d.avg_hc_mins;}
+  if(d.child_senior_pct!=null){out.push(esc(d.child_senior_pct)+" of customers child/senior");delete d.child_senior_pct;}
+  if(d.services!=null){out.push(esc(d.services));delete d.services;}
+  if(d.coupon_description!=null){out.push('coupon <span class="aa-code">'+esc(d.coupon_description)+'</span>');delete d.coupon_description;}
+  if(d.invoice_modified_time!=null){if(/after/.test(r.alert_type||""))out.push('<span class="aa-mut">modified '+esc(String(d.invoice_modified_time).replace(/\/\d{2} @/," "))+'</span>');delete d.invoice_modified_time;}
+  const lim=d.configured_value;delete d.configured_value;
+  Object.keys(d).forEach(k=>{const v=d[k];if(v==null||v==="")return;out.push('<span class="aa-mut">'+esc(k.replace(/_/g," "))+':</span> '+esc(v));});
+  if(lim!=null)out.push('<span class="aa-mut">limit '+esc(lim)+'</span>');
+  return out.length?out.join('<span class="aa-sep">·</span>'):"—";
 }
 // Cash-tendered invoice-lowering/tip-adjustment alerts are higher risk than card ones:
 // a card transaction leaves a processor record if amounts are manipulated, but a cash
@@ -2548,9 +2561,10 @@ function aaIsCashRisk(r){
 function aaCashRiskCount(sid,weeks){
   return collectAAAlerts(sid,weeks).filter(aaIsCashRisk).length;
 }
+// event_time is the salon's local clock time stored with a +00 label, so show it in UTC (otherwise an 11:13 AM ticket reads 4:13 AM).
 function aaFmtDate(r){
   if(!r.event_time)return "—";
-  try{const dt=new Date(r.event_time);return dt.toLocaleString("en-US",{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});}catch(e){return String(r.event_time);}
+  try{const dt=new Date(r.event_time);return dt.toLocaleString("en-US",{timeZone:"UTC",weekday:"short",month:"numeric",day:"numeric"})+' <span class="aa-mut">'+dt.toLocaleString("en-US",{timeZone:"UTC",hour:"numeric",minute:"2-digit"})+'</span>';}catch(e){return String(r.event_time);}
 }
 function collectAAAlerts(sid,weeks){
   const out=[];
@@ -2683,8 +2697,15 @@ function computeAAEmployeeAgg(sid,weeks){
 function aaCountCls(n){return n>=3?"flag":n>=1?"warn":"";}
 function aaBuildDetailTable(rows){
   if(!rows.length)return '<div class="aa-detail-wrap">No individual alert rows recorded for this stylist in range.</div>';
-  const body=rows.map(r=>`<tr class="${aaIsCashRisk(r)?"aa-cash-row":""}"><td>${aaFmtDate(r)}</td><td>${AA_TYPE_LABELS[r.alert_type]||r.alert_type}</td><td>${r.invoice_id||"—"}</td><td>${aaFmtAmount(r)}</td><td>${aaFmtDetail(r)}</td></tr>`).join("");
-  return `<div class="aa-detail-wrap"><table><thead><tr><th>Date/Time</th><th>Alert Type</th><th>Invoice #</th><th>Amount</th><th>Detail</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  // summary chips: count per alert type (cash tickets called out), weekly % alerts shown as their value
+  const by={};rows.forEach(r=>{const t=r.alert_type;const b=by[t]||(by[t]={n:0,cash:0,pct:null});b.n++;if(aaIsCashRisk(r))b.cash++;
+    if(AA_PCT_TYPES.has(t)){const v=aaPctValue(r);if(v!=null)b.pct=b.pct==null?v:Math.max(b.pct,v);}});
+  const chips=Object.entries(by).sort((a,b)=>b[1].cash-a[1].cash||b[1].n-a[1].n).map(([t,b])=>{const lbl=AA_TYPE_LABELS[t]||t;
+    return '<span class="aa-chip'+(b.cash?' cash':'')+'">'+(AA_PCT_TYPES.has(t)?esc(lbl)+' <b>'+(b.pct!=null?b.pct.toFixed(0)+'%':'')+'</b>':'<b>'+b.n+'</b> '+esc(lbl)+(b.cash?' · <b>'+b.cash+' cash</b>':''))+'</span>';}).join("");
+  const timed=rows.filter(r=>r.event_time),weekly=rows.filter(r=>!r.event_time);
+  let last="";const body=timed.map(r=>{const day=r.event_time.slice(0,10),first=day!==last;last=day;
+      return `<tr class="${aaIsCashRisk(r)?"aa-cash-row":""}${first?" aa-day1":""}"><td class="aa-c-dt">${aaFmtDate(r)}</td><td class="aa-c-ty">${esc(AA_TYPE_LABELS[r.alert_type]||r.alert_type)}</td><td class="aa-c-inv">${esc(r.invoice_id||"—")}</td><td class="aa-c-amt">${aaFmtAmount(r)}</td><td class="aa-c-det">${aaFmtDetail(r)}</td></tr>`;}).join("");
+  return `<div class="aa-detail-wrap"><div class="aa-chips">${chips}</div>`+(timed.length?`<table><thead><tr><th>When</th><th>Alert</th><th class="aa-c-inv">Invoice</th><th class="aa-c-amt">Amount</th><th>What happened</th></tr></thead><tbody>${body}</tbody></table>`:"")+`</div>`;
 }
 let aaAllOpen=false;
 function renderAAAllTable(range){

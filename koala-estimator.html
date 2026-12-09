@@ -4298,6 +4298,7 @@ function openEmailPanel() {
   });
   // Pre-send checklist: the estimator ticks every item each time before the email can be copied (Nov 24 2026)
   emailChecks = EMAIL_CHECKLIST.map(() => false);
+  emailOrderTicks = {};
   // Job Scope starts from the accepted options' job types when blank — estimator edits as needed (Dec 2 2026)
   autoJobScope();
   $('epGateItems').innerHTML = EMAIL_CHECKLIST.map((c, i) => `<label><input type="checkbox" data-epchk="${i}" onchange="emailChecks[${i}]=this.checked;refreshEmailPreview()"> <span>${escHtml(c)}</span></label>`).join('');
@@ -4332,11 +4333,35 @@ function closeEmailPanel() {
 
 function getEmailMaterialsForOption(opt) { return emailMaterialsRaw(opt); }
 // Same item on several accepted options → one line with the job total (Dec 8 2026, estimators). Stock notes added when loaded.
-function getEmailMaterialsCombined(opts) {
+function getEmailMaterialsCombined(opts) { const t = emailMaterialsCombinedRaw(opts); return typeof v1AnnotateMats === 'function' ? v1AnnotateMats(t) : t; }
+function emailMaterialsCombinedRaw(opts) {
   const merged = new Map();
   opts.forEach(o => emailMaterialsRaw(o).split('\n').forEach(t => { if (!t || t === 'None listed') return; const m = t.match(/^(\d+(?:\.\d+)?) (.*)$/); if (!m) { if (!merged.has(t)) merged.set(t, null); return; } merged.set(m[2], (merged.get(m[2]) || 0) + parseFloat(m[1])); }));
-  const txt = [...merged].map(([k, q]) => q == null ? k : (Math.round(q * 100) / 100) + ' ' + k).join('\n') || 'None listed';
-  return typeof v1AnnotateMats === 'function' ? v1AnnotateMats(txt) : txt;
+  return [...merged].map(([k, q]) => q == null ? k : (Math.round(q * 100) / 100) + ' ' + k).join('\n') || 'None listed';
+}
+// ── New Job Email layout (Dec 9 2026, Jacob): the part pasted into ServiceMinder (Project Type → Service Address) stays clean —
+// Materials Needed has quantity + item only; each accepted option's price + ACCEPTED sits once, in the pricing lines; stock levels
+// move to an "Order Checklist" (tick boxes) just before the Pre-Send Checklist.
+let emailOrderTicks = {};
+const NM_CITIES = ['Albuquerque', 'Rio Rancho', 'Santa Fe', 'Las Cruces', 'Los Lunas', 'Bosque Farms', 'Belen', 'Bernalillo', 'Corrales', 'Placitas', 'Edgewood', 'Moriarty', 'Tijeras', 'Cedar Crest', 'Sandia Park', 'Los Ranchos de Albuquerque', 'Espanola', 'Española', 'Los Alamos', 'White Rock', 'Farmington', 'Alamogordo', 'Roswell', 'Clovis', 'Socorro', 'Grants', 'Gallup', 'Taos', 'Pecos', 'Estancia', 'Peralta', 'Jarales', 'Meadow Lake', 'Tome', 'Veguita', 'Cloudcroft'];
+function fixAddressCase(a) {   // "ALbuquerque" → "Albuquerque" (known NM towns, any capitalization) and "ALL caps typos" like "RIo" → "Rio"
+  let t = String(a || '');
+  NM_CITIES.forEach(c => { t = t.replace(new RegExp('\\b' + c.replace(/ /g, '\\s+') + '\\b', 'gi'), m => m === c ? m : c); });
+  return t.replace(/\b([A-Z])([A-Z])([a-z]{2,})\b/g, (m, a1, a2, r) => a1 + a2.toLowerCase() + r);
+}
+function emailModel() {
+  const sel = getSelectedEmailOptions(), multi = options.length > 1;
+  const acc = multi ? emailAcceptedIdxs(sel) : sel.slice(0, 1), inFinal = multi ? emailIncludedInFinal(sel) : new Set();
+  const opts = acc.map(i => options[i]);
+  const mats = !opts.length ? '' : opts.length > 1 ? emailMaterialsCombinedRaw(opts) : emailMaterialsRaw(opts[0]);
+  const stockOn = typeof v1AnnotateMats === 'function' && typeof KINV !== 'undefined' && KINV.rows;
+  const order = !mats || mats === 'None listed' ? [] : mats.split('\n').filter(Boolean).map(line => {
+    let note = '';
+    if (stockOn) { const a = v1AnnotateMats(line); note = a.slice(line.length).replace(/^\s*→\s*/, '').trim(); if (note) note = '(' + note.replace(/\s*\(([^()]*)\)\s*$/, ', $1') + ')'; }
+    return { line, note };
+  }).filter(o => !stockOn || o.note);
+  const prices = acc.map(i => ({ name: options[i].name, price: Math.round(getOptionCustomerPrice(options[i]) * 100) / 100, inc: multi ? emailIncludesLine(options[i], inFinal) : '' }));
+  return { sel, multi, acc, mats, order, prices, total: prices.reduce((a, x) => a + x.price, 0) };
 }
 function emailMaterialsRaw(opt) {
   const p = optPrefixFor(opt);
@@ -4514,64 +4539,34 @@ function refreshEmailPreview() {
     html += '<div class="ep-notes-box">' + escHtml(notes) + '</div>';
   }
 
-  // Show options with accepted/not accepted status
-  const selectedIdxs = getSelectedEmailOptions();
-  const selectedSet = new Set(selectedIdxs);
-  if (options.length <= 1) {
-    // Single option — just show materials, no accepted/not accepted labels
-    if (selectedIdxs.length === 0) {
-      html += '<div class="ep-sec-value" style="color:#c62828;font-weight:600">No options selected — check at least one option above.</div>';
-    } else {
-      const opt = options[selectedIdxs[0]];
-      const optMaterials = getEmailMaterialsForOption(opt);
-      html += '<div class="ep-sec-label">Materials Needed:</div>';
-      html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(optMaterials) + '</div>';
-    }
-  } else {
-    // Multiple options — show ALL with Accepted / Not Accepted status
-    if (selectedIdxs.length === 0) {
-      html += '<div class="ep-sec-value" style="color:#c62828;font-weight:600">No options selected — check at least one option above.</div>';
-    }
-    // Only the accepted options are in the email (Dec 1 2026): not-accepted options are left out entirely
-    const inFinal = emailIncludedInFinal(selectedIdxs), accIdx = emailAcceptedIdxs(selectedIdxs), combine = accIdx.length > 1;
-    accIdx.forEach(idx => {
-      const opt = options[idx];
-      html += '<div class="ep-option-block"><h4>' + escHtml(opt.name) + ' — ' + fmt(getOptionCustomerPrice(opt)) + ' <span style="background:#2e7d32;color:#fff;padding:2px 8px;border-radius:4px;font-size:.8rem;font-weight:600;margin-left:8px">ACCEPTED</span></h4>';
-      const inc = emailIncludesLine(opt, inFinal);
-      if (inc) html += '<div class="ep-sec-value" style="font-size:.85rem;color:#555">' + escHtml(inc) + '</div>';
-      if (!combine) {
-        html += '<div class="ep-sec-label" style="margin-top:14px">Materials Needed:</div>';
-        html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(getEmailMaterialsForOption(opt)) + '</div>';
-      }
-      html += '</div>';
-    });
-    if (combine) {
-      html += '<div class="ep-sec-label" style="margin-top:14px">Materials Needed (all accepted options combined):</div>';
-      html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(getEmailMaterialsCombined(accIdx.map(i => options[i]))) + '</div>';
-    }
-  }
+  const EM = emailModel();
+  if (!EM.acc.length) html += '<div class="ep-sec-value" style="color:#c62828;font-weight:600">No options selected — check at least one option above.</div>';
+  else { html += '<div class="ep-sec-label">Materials Needed:</div>'; html += '<div class="ep-sec-value" style="white-space:pre-line">' + escHtml(EM.mats) + '</div>'; }
 
   html += '<hr>';
   html += '<div class="ep-detail-grid">';
   html += detailRow('Estimator', estimator);
-  html += detailRow('Service Address', address);
-  if (options.length <= 1) {
-    const singlePrice = selectedIdxs.length === 1 ? fmt(getOptionCustomerPrice(options[selectedIdxs[0]])) : '$0.00';
-    html += '<div class="ep-detail-row"><span class="ep-detail-label">Total Amount</span><span class="ep-detail-value ep-amount">' + singlePrice + '</span></div>';
+  html += detailRow('Service Address', fixAddressCase(address));
+  if (!EM.multi) {
+    html += '<div class="ep-detail-row"><span class="ep-detail-label">Total Amount</span><span class="ep-detail-value ep-amount">' + fmt(EM.acc.length ? EM.total : 0) + '</span></div>';
   } else {
-    let grandTotal = 0;
-    const acc = emailAcceptedIdxs(selectedIdxs);
-    acc.forEach(idx => {
-      const optPrice = Math.round(getOptionCustomerPrice(options[idx]) * 100) / 100; grandTotal += optPrice;
-      html += '<div class="ep-detail-row"><span class="ep-detail-label">' + escHtml(options[idx].name) + '</span><span class="ep-detail-value ep-amount">' + fmt(optPrice) + '</span></div>';
+    EM.prices.forEach(x => {
+      html += '<div class="ep-detail-row"><span class="ep-detail-label">' + escHtml(x.name) + '</span><span class="ep-detail-value ep-amount">' + fmt(x.price) + ' <span style="background:#2e7d32;color:#fff;padding:1px 7px;border-radius:4px;font-size:.72rem;font-weight:600;margin-left:6px;vertical-align:middle">✅ ACCEPTED</span></span></div>';
+      if (x.inc) html += '<div class="ep-detail-row"><span class="ep-detail-label" style="font-weight:400;font-size:.82rem;color:#555">' + escHtml(x.inc) + '</span><span></span></div>';
     });
-    html += '<div class="ep-detail-row" style="border-top:2px solid var(--navy);margin-top:4px;padding-top:6px"><span class="ep-detail-label" style="font-weight:800">Accepted Total</span><span class="ep-detail-value ep-amount" style="font-size:1.25rem">' + fmt(grandTotal) + '</span></div>';
+    html += '<div class="ep-detail-row" style="border-top:2px solid var(--navy);margin-top:4px;padding-top:6px"><span class="ep-detail-label" style="font-weight:800">Accepted Total</span><span class="ep-detail-value ep-amount" style="font-size:1.25rem">' + fmt(EM.total) + '</span></div>';
   }
   html += detailRow('Installer / Estimated Hours', installerHours);
   html += detailRow('Projected Gross Margin', margin);
   html += detailRow('Lead Source', leadSource);
   html += detailRow('Bonus', bonus);
   html += '</div>';
+
+  if (EM.order.length) {
+    html += '<div class="ep-checklist"><h4>Order Checklist</h4>';
+    EM.order.forEach(o => { const on = !!emailOrderTicks[o.line]; html += '<label class="ep-check-item' + (on ? ' done' : '') + '" style="cursor:pointer"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-orderline="' + escHtml(o.line) + '" onchange="emailOrderTicks[this.dataset.orderline]=this.checked;refreshEmailPreview()" style="margin:0 6px 0 0"> ' + escHtml(o.line + (o.note ? ' ' + o.note : '')) + '</label>'; });
+    html += '</div>';
+  }
 
   html += '<div class="ep-checklist"><h4>Pre-Send Checklist</h4>';
   EMAIL_CHECKLIST.forEach((c, i) => { html += '<div class="ep-check-item' + (emailChecks[i] ? ' done' : '') + '"><div class="ep-check-box"></div> ' + escHtml(c) + '</div>'; });
@@ -4623,46 +4618,21 @@ function copyEmailPlainText() {
   if (notes) {
     text += 'Additional Notes:\n' + notes + '\n\n';
   }
-  const selectedIdxs = getSelectedEmailOptions();
-  const selectedSet = new Set(selectedIdxs);
-  if (options.length <= 1) {
-    // Single option
-    if (selectedIdxs.length === 0) {
-      text += 'No options selected.\n\n';
-    } else {
-      const optMaterials = getEmailMaterialsForOption(options[selectedIdxs[0]]);
-      text += 'Materials Needed:\n' + optMaterials + '\n\n';
-    }
-  } else {
-    // Only the accepted options; a blank line above Materials Needed
-    const inFinalT = emailIncludedInFinal(selectedIdxs), accT = emailAcceptedIdxs(selectedIdxs), combineT = accT.length > 1;
-    accT.forEach(idx => {
-      const opt = options[idx];
-      text += opt.name + ' — ' + fmt(getOptionCustomerPrice(opt)) + '  ✅ ACCEPTED\n';
-      const inc = emailIncludesLine(opt, inFinalT);
-      if (inc) text += inc + '\n';
-      if (!combineT) text += '\nMaterials Needed:\n' + getEmailMaterialsForOption(opt) + '\n\n';
-    });
-    if (combineT) text += '\nMaterials Needed (all accepted options combined):\n' + getEmailMaterialsCombined(accT.map(i => options[i])) + '\n\n';
-  }
+  const EM = emailModel();
+  text += EM.acc.length ? 'Materials Needed:\n' + EM.mats + '\n\n' : 'No options selected.\n\n';
   text += '──────────────────────────────────\n\n';
   text += 'Estimator: ' + estimator + '\n';
-  text += 'Service Address: ' + address + '\n';
-  if (options.length <= 1) {
-    const singlePrice = selectedIdxs.length === 1 ? fmt(getOptionCustomerPrice(options[selectedIdxs[0]])) : '$0.00';
-    text += 'Total Amount: ' + singlePrice + '\n';
-  } else {
-    let grandTotal = 0;
-    emailAcceptedIdxs(selectedIdxs).forEach(idx => {
-      const optPrice = Math.round(getOptionCustomerPrice(options[idx]) * 100) / 100; grandTotal += optPrice;
-      text += options[idx].name + ': ' + fmt(optPrice) + '\n';
-    });
-    text += 'Accepted Total: ' + fmt(grandTotal) + '\n';
+  text += 'Service Address: ' + fixAddressCase(address) + '\n';
+  if (!EM.multi) text += 'Total Amount: ' + fmt(EM.acc.length ? EM.total : 0) + '\n';
+  else {
+    EM.prices.forEach(x => { text += x.name + ': ' + fmt(x.price) + ' ✅ ACCEPTED\n'; if (x.inc) text += x.inc + '\n'; });
+    text += 'Accepted Total: ' + fmt(EM.total) + '\n';
   }
   text += 'Installer / Estimated Hours: ' + installerHours + '\n';
   text += 'Projected Gross Margin: ' + margin + '\n';
   text += 'Lead Source: ' + leadSource + '\n';
-  text += 'Bonus: ' + bonus + '\n\n\n';
+  text += 'Bonus: ' + bonus + '\n\n';
+  if (EM.order.length) text += 'Order Checklist\n' + EM.order.map(o => (emailOrderTicks[o.line] ? '☑ ' : '☐ ') + o.line + (o.note ? ' ' + o.note : '')).join('\n') + '\n\n';
   text += 'Pre-Send Checklist (confirmed by ' + (estimator !== '—' ? estimator : 'the estimator') + ')\n';
   text += EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
 

@@ -3972,6 +3972,24 @@ function emMaterialsCombined(rs, loc) {
   rs.forEach(r => emLines(r).forEach(m => { const k = m.name + '|' + (m.unit || 'each'); const x = by.get(k); if (x) x.qty += num(m.qty); else by.set(k, { name: m.name, unit: m.unit, qty: num(m.qty) }); }));
   return [...by.values()].map(m => `${emQty(m.qty)} ${emUnit(m.unit, m.qty)} ${m.name}`.replace(/\s+/g, ' ').trim() + (typeof kinvNote === 'function' ? kinvNote(m.name, m.qty, m.unit, loc) : '')).join('\n') || 'None listed';
 }
+// Dec 9 2026 (Jacob): the pasted part stays clean — Materials Needed = quantity + item only; stock goes to an Order Checklist
+function emMergedLines(rs) {
+  const by = new Map();
+  rs.forEach(r => emLines(r).forEach(m => { const k = m.name + '|' + (m.unit || 'each'); const x = by.get(k); if (x) x.qty += num(m.qty); else by.set(k, { name: m.name, unit: m.unit, qty: num(m.qty) }); }));
+  return [...by.values()].map(m => ({ ...m, line: `${emQty(m.qty)} ${emUnit(m.unit, m.qty)} ${m.name}`.replace(/\s+/g, ' ').trim() }));
+}
+const emPlain = rs => emMergedLines(rs).map(m => m.line).join('\n') || 'None listed';
+function emOrder(rs, loc) {   // [{line, note}] — tracked items with their stock when inventory has loaded, otherwise every line
+  const on = typeof kinvNote === 'function' && typeof KINV !== 'undefined' && KINV.rows;
+  return emMergedLines(rs).map(m => { let note = on ? kinvNote(m.name, m.qty, m.unit, loc).replace(/^\s*→\s*/, '').trim() : '';
+    if (note) note = '(' + note.replace(/\s*\(([^()]*)\)\s*$/, ', $1') + ')'; return { line: m.line, note }; }).filter(o => !on || o.note);
+}
+const NM_CITIES = ['Albuquerque', 'Rio Rancho', 'Santa Fe', 'Las Cruces', 'Los Lunas', 'Bosque Farms', 'Belen', 'Bernalillo', 'Corrales', 'Placitas', 'Edgewood', 'Moriarty', 'Tijeras', 'Cedar Crest', 'Sandia Park', 'Los Ranchos de Albuquerque', 'Espanola', 'Española', 'Los Alamos', 'White Rock', 'Farmington', 'Alamogordo', 'Roswell', 'Clovis', 'Socorro', 'Grants', 'Gallup', 'Taos', 'Pecos', 'Estancia', 'Peralta', 'Jarales', 'Meadow Lake', 'Tome', 'Veguita', 'Cloudcroft', 'Mesa del Sol'];
+function fixAddressCase(a) {   // "ALbuquerque" → "Albuquerque"
+  let t = String(a || '');
+  NM_CITIES.forEach(c => { t = t.replace(new RegExp('\\b' + c.replace(/ /g, '\\s+') + '\\b', 'gi'), m => m === c ? m : c); });
+  return t.replace(/\b([A-Z])([A-Z])([a-z]{2,})\b/g, (m, a1, a2, r) => a1 + a2.toLowerCase() + r);
+}
 function emMaterials(r) {
   const lines = [...(r.scopeMats || []), ...(r.autoMats || []), ...(r.misc || [])].filter(m => m && m.name && num(m.qty) > 0);
   return lines.map(m => `${emQty(m.qty)} ${emUnit(m.unit, m.qty)} ${m.name}`.replace(/\s+/g, ' ').trim()).join('\n') || 'None listed';   // one per line
@@ -4001,14 +4019,16 @@ function emailCfgForEstimate(e) {
   return {
     key: e, kind: 'estimate',
     subjectName: name,
-    estimator: e.estimator, address: e.address, leadSource: '',
+    estimator: e.estimator, address: fixAddressCase(e.address), leadSource: '',
     projectType: e.projectType === 'commercial' ? (e.construction === 'retrofit' ? 'Commercial (Retrofit)' : 'Commercial (New Construction)') : 'Residential (New Construction)',
     scope: scopeTxt, height: heights.length ? heights.map(h => h + ' ft').join(', ') : '', hours: hrs, bonus, notes: '',
     hoursFor: hrsFor, bonusFor, scopeFor,
     priceLabel: 'Total Amount', showMargin: true,
     options: e.options.map((o, i) => ({ name: o.name, price: res[i].price, margin: res[i].margin, materials: emMaterialsStock(res[i], v2InvLoc(e)), pre: e.options.length === 1 || inc.has(o) })),
     matFor: i => emMaterialsStock(res[i], v2InvLoc(e)),
-    matAll: sel => emMaterialsCombined(sel.map(i => res[i]), v2InvLoc(e)),   // re-run once the stock has loaded (Dec 7 2026)
+    matAll: sel => emMaterialsCombined(sel.map(i => res[i]), v2InvLoc(e)),
+    matPlain: sel => emPlain(sel.map(i => res[i])),
+    orderFor: sel => emOrder(sel.map(i => res[i]), v2InvLoc(e)),   // re-run once the stock has loaded (Dec 7 2026)
     // Accepted total: the Final (Combined) price when the ticked options are the ones included in the Final (shared crew
     // days / trips), otherwise the combined price recomputed for the ticked options, never a plain sum.
     total(sel) {
@@ -4062,7 +4082,7 @@ function openJobEmail() {
   }
   ['scope', 'height', 'hours', 'bonus'].forEach(k => { draft['_auto_' + k] = cfg[k]; });
   draft.sel = cfg.options.map((o, i) => o.pre ? i : -1).filter(i => i >= 0);   // every open starts from the options included in the Final (they may have changed)
-  draft.checks = JOB_EMAIL_CHECKLIST.map(() => false);   // the estimator confirms the checklist every time (Nov 24 2026)
+  draft.checks = JOB_EMAIL_CHECKLIST.map(() => false); draft.orderTicks = {};   // the estimator confirms the checklist every time (Nov 24 2026)
   _email = { cfg, draft };
   const inp = (k, label, type, ph, extra) => `<div class="field ${extra || ''}"><label>${label}</label>${type === 'textarea' ? `<textarea data-em="${k}" rows="3" placeholder="${esc(ph || '')}">${esc(draft[k] || '')}</textarea>` : `<input data-em="${k}" type="${type}" value="${esc(draft[k] || '')}" placeholder="${esc(ph || '')}">`}</div>`;
   modal(`<div class="modal-hd"><h3>✉ New Job Email</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
@@ -4128,21 +4148,17 @@ function refreshJobEmail() {
     <div class="em-k">Ceiling Height:</div><div class="em-v">${esc(draft.height || '—')}</div>`;
   if (draft.notes) h += `<div class="em-k">Additional Notes:</div><div class="em-notes">${esc(draft.notes)}</div>`;
   if (!sel.length) h += `<div class="em-v" style="color:var(--red);font-weight:700;margin-top:8px">No options selected — tick at least one option above.</div>`;
-  if (!many) { if (sel.length) h += `<div class="em-k">Materials Needed:</div><div class="em-v">${esc(cfg.options[0].materials)}</div>`; }
-  else { const comb = sel.length > 1 && cfg.matAll;
-    sel.forEach(i => { const o = cfg.options[i];                 // not-accepted options are left out (Dec 1 2026)
-      h += `<div class="em-optblk"><h4>${esc(o.name)} — ${money(o.price)} <span class="em-st" style="background:#2e7d32">ACCEPTED</span></h4>${comb ? '' : `<div class="em-k" style="margin-top:14px">Materials Needed:</div><div class="em-v">${esc(o.materials)}</div>`}</div>`;
-    });
-    if (comb) h += `<div class="em-k" style="margin-top:14px">Materials Needed (all accepted options combined):</div><div class="em-v">${esc(cfg.matAll(sel))}</div>`;
-  }
+  const mats = !sel.length ? '' : cfg.matPlain ? cfg.matPlain(sel) : cfg.options[sel[0]].materials, order = sel.length && cfg.orderFor ? cfg.orderFor(sel) : [];
+  if (sel.length) h += `<div class="em-k">Materials Needed:</div><div class="em-v">${esc(mats)}</div>`;
 
   h += '<hr>' + (cfg.kind === 'duct' ? row('Job', cfg.subjectName) : row('Estimator', cfg.estimator) + row('Service Address', cfg.address));
   if (!many) h += row(cfg.priceLabel, money(sel.length ? total : 0), 'em-amt');
   else {
-    sel.forEach(i => { const o = cfg.options[i]; h += `<div class="em-row"><b>${esc(o.name)}</b><span class="em-amt">${money(o.price)}</span></div>`; });
+    sel.forEach(i => { const o = cfg.options[i]; h += `<div class="em-row"><b>${esc(o.name)}</b><span class="em-amt">${money(o.price)} <span class="em-st" style="background:#2e7d32">✅ ACCEPTED</span></span></div>`; });
     h += `<div class="em-row" style="border-top:2px solid var(--navy);border-bottom:0"><b>Accepted Total${sel.length > 1 ? ' (combined)' : ''}</b><span class="em-amt">${money(total)}</span></div>`;
   }
   h += row('Installer / Estimated Hours', draft.hours) + (cfg.showMargin ? row('Projected Gross Margin', margin) : '') + row('Lead Source', draft.lead) + row('Bonus', draft.bonus);
+  if (order.length) h += `<div class="em-check"><h4>Order Checklist</h4>${order.map(o => { const on = !!(draft.orderTicks || {})[o.line]; return `<label class="em-ci ${on ? 'done' : ''}" style="cursor:pointer"><input type="checkbox" ${on ? 'checked' : ''} data-orderline="${esc(o.line)}" onchange="(_email.draft.orderTicks = _email.draft.orderTicks || {})[this.dataset.orderline] = this.checked; refreshJobEmail()" style="margin:0 6px 0 0">${esc(o.line + (o.note ? ' ' + o.note : ''))}</label>`; }).join('')}</div>`;
   h += `<div class="em-check"><h4>Pre-Send Checklist</h4>${JOB_EMAIL_CHECKLIST.map((c, i) => `<div class="em-ci ${draft.checks[i] ? 'done' : ''}"><i>${draft.checks[i] ? '✓' : ''}</i>${esc(c)}</div>`).join('')}</div>`;
   $('emBody').innerHTML = h;
   const left = JOB_EMAIL_CHECKLIST.length - draft.checks.filter(Boolean).length, btn = $('emCopyBtn');
@@ -4158,13 +4174,12 @@ function jobEmailText() {
   const L = '──────────────────────────────────';
   let t = `Subject: ${subject}\n${L}\n\nProject Type: ${draft.type}\n\nJob Scope:\n${draft.scope || '—'}\n\nCeiling Height: ${draft.height || '—'}\n\n`;
   if (draft.notes) t += `Additional Notes:\n${draft.notes}\n\n`;
-  if (!many) t += sel.length ? `Materials Needed:\n${cfg.options[0].materials}\n\n` : 'No options selected.\n\n';
-  else if (sel.length > 1 && cfg.matAll) { sel.forEach(i => { const o = cfg.options[i]; t += `${o.name} — ${money(o.price)}  ✅ ACCEPTED\n`; }); t += `\nMaterials Needed (all accepted options combined):\n${cfg.matAll(sel)}\n\n`; }
-  else sel.forEach(i => { const o = cfg.options[i]; t += `${o.name} — ${money(o.price)}  ✅ ACCEPTED\n\nMaterials Needed:\n${o.materials}\n\n`; });
+  const mats = !sel.length ? '' : cfg.matPlain ? cfg.matPlain(sel) : cfg.options[sel[0]].materials, order = sel.length && cfg.orderFor ? cfg.orderFor(sel) : [];
+  t += sel.length ? `Materials Needed:\n${mats}\n\n` : 'No options selected.\n\n';
   t += `${L}\n\n` + (cfg.kind === 'duct' ? `Job: ${cfg.subjectName}\n` : `Estimator: ${cfg.estimator || ''}\nService Address: ${cfg.address || ''}\n`);
   if (!many) t += `${cfg.priceLabel}: ${money(sel.length ? total : 0)}\n`;
-  else { sel.forEach(i => { t += `${cfg.options[i].name}: ${money(cfg.options[i].price)}\n`; }); t += `Accepted Total${sel.length > 1 ? ' (combined)' : ''}: ${money(total)}\n`; }
-  t += `Installer / Estimated Hours: ${draft.hours || ''}\n` + (cfg.showMargin ? `Projected Gross Margin: ${margin}\n` : '') + `Lead Source: ${draft.lead || ''}\nBonus: ${draft.bonus || ''}\n\n\nPre-Send Checklist (confirmed by ${cfg.estimator || 'the estimator'})\n` + JOB_EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
+  else { sel.forEach(i => { t += `${cfg.options[i].name}: ${money(cfg.options[i].price)} ✅ ACCEPTED\n`; }); t += `Accepted Total${sel.length > 1 ? ' (combined)' : ''}: ${money(total)}\n`; }
+  t += `Installer / Estimated Hours: ${draft.hours || ''}\n` + (cfg.showMargin ? `Projected Gross Margin: ${margin}\n` : '') + `Lead Source: ${draft.lead || ''}\nBonus: ${draft.bonus || ''}\n\n` + (order.length ? 'Order Checklist\n' + order.map(o => ((draft.orderTicks || {})[o.line] ? '☑ ' : '☐ ') + o.line + (o.note ? ' ' + o.note : '')).join('\n') + '\n\n' : '') + `Pre-Send Checklist (confirmed by ${cfg.estimator || 'the estimator'})\n` + JOB_EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
   return t;
 }
 function copyJobEmail() {

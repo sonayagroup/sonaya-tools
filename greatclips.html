@@ -290,6 +290,7 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .gm-tile .val{font-size:21px;font-weight:700;margin-top:2px}
 .gm-tile .sub{font-size:11.5px;color:var(--muted)}
 .gm-prior{display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:5px;color:var(--muted);font-weight:500}.gm-prior input{width:auto}
+.ct-nick{font-size:12px;color:var(--muted);margin-top:1px}.ct-nick b{color:var(--ink);font-weight:600}.ct-nick-h{font-weight:500;text-transform:none;letter-spacing:0;color:var(--muted)}.ct-lbl-hint{font-weight:400;color:var(--muted);font-size:12px}
 .gm-chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
 .gm-g{background:#d1fae5;color:#065f46}.gm-a{background:#fef3c7;color:#92400e}.gm-r{background:#fde8e8;color:#9b1c1c}.gm-n{background:#eef2f5;color:#5f716d}
 .gm-tbl{width:100%;border-collapse:collapse;font-size:12.7px}
@@ -1393,7 +1394,7 @@ body.gc-linksonly section.panel,body.gc-linksonly #gcTourBtn,body.gc-linksonly .
     <h3>Staff Contacts <span class="badge" id="ctStaffCount">0</span></h3>
     <div class="card tbl-scroll">
       <table class="ct-tbl" id="ctStaffTbl"><thead><tr>
-        <th>Name</th><th>Role</th><th>Phone</th><th>Email</th><th>Birthday</th><th>Anniversary</th><th class="act-col"></th>
+        <th>Name <span class="ct-nick-h">(legal · goes by)</span></th><th>Role</th><th>Phone</th><th>Email</th><th>Birthday</th><th>Anniversary</th><th class="act-col"></th>
       </tr></thead><tbody></tbody></table>
     </div>
   </div>
@@ -1743,7 +1744,7 @@ function opt(sel,val,txt){const o=document.createElement("option");o.value=val;o
 async function loadBirthdays(){
   try{
     const h={apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY};
-    const r=await fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name,dob,salon_id,role,anniversary",{headers:h});
+    const r=await fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name,nickname,dob,salon_id,role,anniversary",{headers:h});
     if(!r.ok)return;
     const contacts=await r.json();
     const MONTHS={january:0,february:1,march:2,april:3,may:4,june:5,july:6,august:7,september:8,october:9,november:10,december:11};
@@ -1756,11 +1757,11 @@ async function loadBirthdays(){
     contacts.forEach(c=>{
       // Birthdays
       if(c.dob){const p=parseMD(c.dob);if(p){const diff=daysUntil(p.month,p.day);
-        const entry={name:c.name,role:c.role||'',salon:salonNames[String(c.salon_id)]||c.salon_id,dob:c.dob,days:diff};
+        const entry={name:ctGoBy(c),role:c.role||'',salon:salonNames[String(c.salon_id)]||c.salon_id,dob:c.dob,days:diff};
         if(diff===0)todayList.push(entry);else if(diff>0&&diff<=14)upcoming.push(entry);}}
       // Anniversaries
       if(c.anniversary){const p=parseMD(c.anniversary);if(p){const diff=daysUntil(p.month,p.day);const yrs=annivYears(c.anniversary);
-        const entry={name:c.name,role:c.role||'',salon:salonNames[String(c.salon_id)]||c.salon_id,anniversary:c.anniversary,years:yrs,days:diff};
+        const entry={name:ctGoBy(c),role:c.role||'',salon:salonNames[String(c.salon_id)]||c.salon_id,anniversary:c.anniversary,years:yrs,days:diff};
         if(diff===0)annivTodayList.push(entry);else if(diff>0&&diff<=14)annivUpcomingList.push(entry);}}
     });
     upcoming.sort((a,b)=>a.days-b.days);annivUpcomingList.sort((a,b)=>a.days-b.days);
@@ -3247,6 +3248,8 @@ function ctPosRender(){const box=document.getElementById("ctPosBox");if(!box)ret
 document.addEventListener("click",e=>{if(e.target.closest("#ctPosShow")){CT_POS_SHOW=!CT_POS_SHOW;ctPosRender();}
   else if(e.target.closest("#ctPosCopy")){const pw=CT_POS&&CT_POS[String(current)];if(!pw)return;const m=document.getElementById("ctPosMsg");
     (navigator.clipboard?navigator.clipboard.writeText(pw):Promise.reject()).then(()=>{m.textContent="Copied";m.style.color="var(--good)";}).catch(()=>{m.textContent="Couldn’t copy — tap Show and copy it by hand";m.style.color="";}).finally(()=>setTimeout(()=>m.textContent="",2000));}});
+// the name someone goes by: nickname + last name ("JoJo George-Carter"), else the legal name
+function ctGoBy(c){const n=String((c&&c.name)||"").trim(),k=String((c&&c.nickname)||"").trim();if(!k)return n;const p=n.split(/\s+/);return p.length>1?k+" "+p.slice(1).join(" "):k;}
 const CT_SALON_NAMES={'0200':'Nob Hill','0646':'Espanola','0933':'Four Hills','2092':'North Towne','2850':'Southern & 528','3781':'Golf Course','3999':'Carlsbad','5809':'Juan Tabo','6101':'Star Plaza','6110':'Towne Park','6116':'DeVargas','6117':'Coronado','7700':'Entrada','7741':'Las Estancias','8914':'San Isidro'};
 
 async function ctLoad(){
@@ -3268,7 +3271,7 @@ function ctRender(){
   const staff=CT_STAFF.filter(c=>String(c.salon_id)===sid).sort((a,b)=>rolePri(a.role)-rolePri(b.role)||(a.name||'').localeCompare(b.name||''));
   const sb=document.querySelector("#ctStaffTbl tbody");
   sb.innerHTML=staff.length?staff.map(c=>`<tr>
-    <td><b>${esc(c.name)}</b></td><td>${esc(c.role||'')}</td><td>${esc(c.phone||'')}</td>
+    <td><b>${esc(c.name)}</b>${c.nickname?'<div class="ct-nick">goes by <b>'+esc(c.nickname)+'</b></div>':''}</td><td>${esc(c.role||'')}</td><td>${esc(c.phone||'')}</td>
     <td>${c.email?'<a href="mailto:'+esc(c.email)+'">'+esc(c.email)+'</a>':''}</td>
     <td>${esc(fmtDob(c.dob))}</td>
     <td>${esc(c.anniversary||'')}</td>
@@ -3336,7 +3339,8 @@ function ctModal(html){
 // --- Staff CRUD ---
 function ctAddStaff(){
   const m=ctModal(`<h3>Add Staff Contact</h3>
-    <label>Name</label><input id="ctfName">
+    <label>Legal name <span class="ct-lbl-hint">(as on payroll / the POS)</span></label><input id="ctfName" placeholder="e.g. Joseph George-Carter">
+    <label>Nickname <span class="ct-lbl-hint">(the name they go by, optional)</span></label><input id="ctfNick" placeholder="e.g. JoJo">
     <label>Role</label><select id="ctfRole"><option value="">— Select —</option><option>Area Manager</option><option>Salon Manager</option><option>Assistant Manager</option><option>Lead Stylist</option><option>Stylist</option><option>Floater Stylist</option><option>Receptionist</option></select>
     <label>Phone</label><input id="ctfPhone">
     <label>Email</label><input id="ctfEmail">
@@ -3347,7 +3351,7 @@ function ctAddStaff(){
 
 async function ctSaveStaff(btn){
   const bg=btn.closest('.ct-modal-bg');
-  const body={salon_id:current,name:bg.querySelector('#ctfName').value.trim(),role:bg.querySelector('#ctfRole').value,
+  const body={salon_id:current,name:bg.querySelector('#ctfName').value.trim(),nickname:bg.querySelector('#ctfNick').value.trim()||null,role:bg.querySelector('#ctfRole').value,
     phone:normalizePhone(bg.querySelector('#ctfPhone').value.trim()),email:bg.querySelector('#ctfEmail').value.trim(),dob:normDob(bg.querySelector('#ctfDob').value.trim()),anniversary:normAnniv(bg.querySelector('#ctfAnniv').value.trim())};
   if(!body.name){alert("Name is required");return;}
   btn.disabled=true;btn.textContent="Saving…";
@@ -3360,7 +3364,8 @@ async function ctSaveStaff(btn){
 function ctEditStaff(id){
   const c=CT_STAFF.find(x=>x.id===id);if(!c)return;
   const m=ctModal(`<h3>Edit Staff Contact</h3>
-    <label>Name</label><input id="ctfName" value="${esc(c.name)}">
+    <label>Legal name <span class="ct-lbl-hint">(as on payroll / the POS)</span></label><input id="ctfName" value="${esc(c.name)}">
+    <label>Nickname <span class="ct-lbl-hint">(the name they go by, optional)</span></label><input id="ctfNick" value="${esc(c.nickname||'')}">
     <label>Role</label><select id="ctfRole">${['Area Manager','Salon Manager','Assistant Manager','Lead Stylist','Stylist','Floater Stylist','Receptionist'].map(r=>`<option${(c.role||'')===r?' selected':''}>${r}</option>`).join('')}</select>
     <label>Phone</label><input id="ctfPhone" value="${esc(c.phone||'')}">
     <label>Email</label><input id="ctfEmail" value="${esc(c.email||'')}">
@@ -3371,7 +3376,7 @@ function ctEditStaff(id){
 
 async function ctUpdateStaff(id,btn){
   const bg=btn.closest('.ct-modal-bg');
-  const body={name:bg.querySelector('#ctfName').value.trim(),role:bg.querySelector('#ctfRole').value,
+  const body={name:bg.querySelector('#ctfName').value.trim(),nickname:bg.querySelector('#ctfNick').value.trim()||null,role:bg.querySelector('#ctfRole').value,
     phone:normalizePhone(bg.querySelector('#ctfPhone').value.trim()),email:bg.querySelector('#ctfEmail').value.trim(),dob:normDob(bg.querySelector('#ctfDob').value.trim()),anniversary:normAnniv(bg.querySelector('#ctfAnniv').value.trim())};
   if(!body.name){alert("Name is required");return;}
   btn.disabled=true;btn.textContent="Saving…";
@@ -3919,8 +3924,8 @@ function gmFirstLast(n){const p=String(n||"").split(",");return p.length>1?(p[1]
 function gmContactHire(name){const p=String(name).split(",");if(p.length<2)return null;
   const last=p[0].trim().toLowerCase().replace(/\s*-\s*/g,"-"),first=(p[1].trim().split(" ")[0]||"").toLowerCase();if(!first)return null;
   const today=gmToday();const M={january:1,february:2,march:3,april:4,may:5,june:6,july:7,august:8,september:9,october:10,november:11,december:12};
-  for(const c of GM.contacts){const cn=String(c.name||"").toLowerCase().replace(/\s+/g," ").trim().replace(/\s*-\s*/g,"-");
-    if(!(cn.startsWith(first+" ")&&cn.endsWith(" "+last)))continue;
+  for(const c of GM.contacts){const cn=String(c.name||"").toLowerCase().replace(/\s+/g," ").trim().replace(/\s*-\s*/g,"-"),nk=String(c.nickname||"").toLowerCase().trim();
+    if(!((cn.startsWith(first+" ")||(nk&&nk===first))&&cn.endsWith(" "+last)))continue;
     const m=String(c.anniversary||"").match(/^(\w+)\s+(\d{1,2}),?\s+(\d{4})/);if(!m||!M[m[1].toLowerCase()])continue;
     const iso=m[3]+"-"+String(M[m[1].toLowerCase()]).padStart(2,"0")+"-"+String(+m[2]).padStart(2,"0");
     if(iso<=today)return iso;}
@@ -3941,7 +3946,7 @@ function gmLoad(force){
     gmGetAll("gc_coaching_log?select=*&deleted=eq.false&order=session_date.desc,id.desc"),
     gmGet("gc_stylist_profile?select=*"),
     gmGetAll("gc_manager_tasks?select=*&order=period_date.desc,id.desc"),
-    gmGet("salon_contacts?select=name,salon_id,role,anniversary").catch(()=>[]),
+    gmGet("salon_contacts?select=name,nickname,salon_id,role,anniversary").catch(()=>[]),
     gmGet("rpc/gc_checklist_offdays?p_from=2026-10-01&p_to="+gmAdd(gmToday(),1)).catch(()=>[])
   ]).then(([l,p,t,ct,off])=>{GM.log=l||[];GM.prof=p||[];GM.tasks=t||[];GM.contacts=ct||[];GM.off=new Set((off||[]).map(r=>String(r.salon_id)+"|"+r.date));GM.loaded=true;
     try{if($("#recap")&&$("#recap").classList.contains("active"))renderRecap();}catch(e){}
@@ -3960,9 +3965,9 @@ function gcLev1(a,b){if(a===b)return true;if(Math.abs(a.length-b.length)>1||Math
 function gcInContacts(name,sid){const C=(typeof GM!=="undefined"&&GM.contacts)||[];if(!C.length)return true; // contacts not loaded: don't hide anyone
   const p=String(name).toLowerCase().split(",");if(p.length<2)return true;const ln=p[0].split(/[\s-]+/).filter(Boolean),fn=p[1].trim().split(/\s+/);const f=fn[0]||"",m=fn[1]||"";
   return C.some(c=>{if(!/stylist|manager/i.test(c.role||"Stylist"))return false;const t=String(c.name||"").toLowerCase().replace(/[^a-z\s-]/g,"").trim().split(/\s+/);if(t.length<2)return false;
-    const cf=t[0],cl=t.slice(1).join(" ").split(/[\s-]+/);const sameSalon=String(c.salon_id)===String(sid);
-    const lastOk=ln.some(a=>cl.some(b=>gcLev1(a,b)));if(lastOk&&(cf[0]===f[0]||(m&&cf[0]===m[0])||sameSalon))return true;
-    return sameSalon&&cf===f;});}
+    const cf=t[0],cl=t.slice(1).join(" ").split(/[\s-]+/);const sameSalon=String(c.salon_id)===String(sid);const nk=String(c.nickname||"").toLowerCase().trim();
+    const lastOk=ln.some(a=>cl.some(b=>gcLev1(a,b)));if(lastOk&&(cf[0]===f[0]||(nk&&nk[0]===f[0])||(m&&cf[0]===m[0])||sameSalon))return true;
+    return sameSalon&&(cf===f||nk===f);});}
 function gmAmKeys(){const s=new Set();try{Object.keys(AM_DEF).forEach(n=>{const p=n.trim().split(/\s+/);s.add(gmKey(p.slice(1).join(" ")+", "+p[0]));});}catch(e){}return s;}
 function gmHours(asOf){asOf=asOf||gmToday();const from=gmAdd(asOf,-30);const hrs={},names={};
   const add=(sid,n,h)=>{if(!n||/product refunds/i.test(n)||!(h>0))return;const k=gmKey(n);if(!names[k]||n.length>names[k].length)names[k]=n;(hrs[k]=hrs[k]||{})[sid]=(hrs[k][sid]||0)+h;};
@@ -5842,7 +5847,7 @@ async function lvStylists(sid){if(LV.names[sid])return LV.names[sid];const since
       if(Object.values(m).some(twin))return;}
     m[k]=nm;});
   LV.names[sid]=Object.values(m).sort((a,b)=>a.localeCompare(b));return LV.names[sid];}
-async function lvContacts(){if(GM.contacts&&GM.contacts.length)return;try{const r=await fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name,salon_id,role,anniversary",{headers:supaHeaders()});if(r.ok)GM.contacts=await r.json();}catch(e){}}
+async function lvContacts(){if(GM.contacts&&GM.contacts.length)return;try{const r=await fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name,nickname,salon_id,role,anniversary",{headers:supaHeaders()});if(r.ok)GM.contacts=await r.json();}catch(e){}}
 async function lvWorked(name,from,to){const r=await fetch(SUPA_URL+"/rest/v1/daily_stylist?select=date,floor_hrs,admin_hrs,close_hrs&stylist_name=eq."+encodeURIComponent(name)+"&date=gte."+from+"&date=lte."+to+"&limit=2000",{headers:supaHeaders()});
   return r.ok?await r.json():[];}
 function lvHrs(x){return (+x.floor_hrs||0)+(+x.admin_hrs||0)+(+x.close_hrs||0);}
@@ -6850,9 +6855,11 @@ function mkLev(a,b){if(a===b)return 0;const m=a.length,n=b.length;let p=Array.fr
 function mkSameName(a,b){const x=mkNameKey(a),y=mkNameKey(b);if(x===y)return true;const [xl,xf]=x.split(","),[yl,yf]=y.split(",");return !!xf&&xf===yf&&mkLev(xl,yl)<=2;} // tolerate typos like Moralas/Morales
 // Contact list = who still works for us. Contacts are "First Last"; reports use "Last, First". Match on first name
 // plus any last-name word (typo-tolerant), so "Lujan, Selena" ↔ "Selena Lujan" and two-word last names still match.
-function mkRosterKeys(list){return (list||[]).map(c=>{const n=String(c.name||"").toLowerCase().replace(/[^a-z, \-']/g," ").trim();
-  if(n.includes(",")){const [l,f]=n.split(",");return {f:(f||"").trim().split(/\s+/)[0],l:l.trim().split(/[\s\-]+/)};}
-  const t=n.split(/\s+/).filter(Boolean);return {f:t[0]||"",l:t.slice(1).join(" ").split(/[\s\-]+/).filter(Boolean)};});}
+function mkRosterKeys(list){return (list||[]).flatMap(c=>{const n=String(c.name||"").toLowerCase().replace(/[^a-z, \-']/g," ").trim();let k;
+  if(n.includes(",")){const [l,f]=n.split(",");k={f:(f||"").trim().split(/\s+/)[0],l:l.trim().split(/[\s\-]+/)};}
+  else{const t=n.split(/\s+/).filter(Boolean);k={f:t[0]||"",l:t.slice(1).join(" ").split(/[\s\-]+/).filter(Boolean)};}
+  const nk=String(c.nickname||"").toLowerCase().replace(/[^a-z\-']/g," ").trim().split(/\s+/)[0]||""; // nickname = the first name they go by
+  return nk&&nk!==k.f?[k,{f:nk,l:k.l}]:[k];});}
 // Same person, different name on the reports (legal name / maiden name) → the name they go by in Contacts
 const MK_ALIAS={"villalobos,karen":"Devlyn Villalobos","cano,maria":"Yesica Cano","ramirez,jhoanna":"Sophie Ramirez","ramos,gloria":"Janeth Ramos","russell,olga":"Olga Shvai"};
 function mkOnRoster(keys,name){if(!keys||!keys.length)return true; // no contact list loaded → don't filter
@@ -7057,7 +7064,7 @@ async function mkCtx(wk){MK.ctx=MK.ctx||{};if(MK.ctx[wk])return MK.ctx[wk];
     fetch(SUPA_URL+"/rest/v1/daily_salon?select=date,salon_id,cust,cust_growth_pct,cph,wait_over15_pct,payroll_pct,avg_hc&date=gte."+from+"&date=lte."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
     fetch(SUPA_URL+"/rest/v1/weekly_epp?select=salon_id,stylist_name,avg_hc,floor_hrs&week_ending=eq."+wk,{headers:h}).then(r=>r.ok?r.json():[]),
     fetch(SUPA_URL+"/rest/v1/gc_coaching_log?select=salon_id,stylist_name,session_date,kind,focus,commitment,reach,notes,follow_up&deleted=not.is.true&session_date=gte."+c0.toISOString().slice(0,10)+"&order=session_date.desc",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[]),
-    fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[])]);
+    fetch(SUPA_URL+"/rest/v1/salon_contacts?select=name,nickname",{headers:h}).then(r=>r.ok?r.json():[]).catch(()=>[])]);
   const by=(a)=>{const m={};a.forEach(x=>{(m[x.salon_id]=m[x.salon_id]||[]).push(x);});return m;};
   MK.ctx[wk]={days:by(ds),epp:by(ep),coach:by(co||[]),roster:mkRosterKeys(ct||[]),prevRank:mkRankMap(mkPrevWk(wk))};return MK.ctx[wk];}
 function mkNoteFor(wk,sid){const c=MK.ctx&&MK.ctx[wk];const r=mkWeek(wk).rows.find(x=>x.salon_id===sid);

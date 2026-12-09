@@ -1718,7 +1718,7 @@ function renderHealth() {
     <details class="fh-how"><summary>How the score works</summary><div>
       <b>Job audits + PPE</b> (last 10 business days): at least one completed audit on every day with ServiceMinder install jobs (25%); every job on the list audited or marked “Couldn’t Reach” within 2 business days (20%, target 90%); every installer who worked an install job audited at least once (15%); a PPE check for every installer on a completed audit (15%); PPE items OK (5%, target 95%).<br>
       <b>Equipment maintenance</b> (right now): every active piece of equipment has a next service date (10%); nothing more than 7 days past its service date (10%).<br>
-      <b>Inventory + safety</b> (from January 2027): for ABQ and LC, the monthly count finished, every vehicle / trailer must-have checklist answered and every fire extinguisher checked — all by the 5th (15%).<br>
+      <b>Inventory + safety</b> (from January 2027): for ABQ and LC, the monthly count finished, every vehicle / trailer must-have checklist answered and every fire extinguisher checked — all by the 5th (15%); the CO detector in every truck, rig and trailer tested in the last 90 days and passing (5%).<br>
       Today’s and the next business day’s ServiceMinder install jobs are added to the Job Audits list automatically. Mark and Ricardo get a summary at 4 pm each weekday and a scorecard Monday morning (Jacob and Pranav copied) — set under Settings → Edit Employee.
     </div></details>`;
 }
@@ -1754,7 +1754,7 @@ const INV_VIEWS = [['count', 'Count'], ['materials', 'Insulation Materials'], ['
 const inv = { loc: null, month: null, view: 'count', open: {}, onlyFlags: false, loaded: false, busy: false, error: null,
   sections: [], items: [], count: null, lines: {}, details: [], checklist: {}, prev: {}, ext: {}, eyewash: {}, transfers: [],
   hist: null, histSec: null, other: null, editing: false, confirm: null, timers: {}, extOpen: null, editOpen: {}, xfer: {},
-  mat: { mode: 'stock', rows: null, moves: null, err: null, loc: null } };
+  mat: { mode: 'stock', rows: null, moves: null, err: null, loc: null }, co: {}, coHist: {}, coOpen: null, coExtra: [] };
 
 const invLS = { get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} } };
 function invMonthOf(iso) { return iso.slice(0, 7) + '-01'; }
@@ -1799,11 +1799,12 @@ async function invLoad() {
     const secs = await sbSelect('fo_inv_sections', `location=eq.${loc}&active=eq.true&order=sort.asc,name.asc`);
     if (!secs.length && !invLS.get('fo_inv_loc') && loc === 'ABQ') { inv.loc = 'LC'; return invLoad(); }
     const ids = secs.map(s => s.id);
-    const [items, counts, ext, eye] = await Promise.all([
+    const [items, counts, ext, eye, co] = await Promise.all([
       ids.length ? sbSelect('fo_inv_items', `section_id=in.(${ids.join(',')})&active=eq.true`) : [],
       sbSelect('fo_inv_counts', `location=eq.${loc}&month=in.(${month},${prevM})`),
       sbSelect('fo_inv_ext_checks', `location=eq.${loc}&month=eq.${month}`),
       sbSelect('fo_inv_eyewash', `location=eq.${loc}`),
+      sbSelect('fo_inv_co_checks', `location=eq.${loc}&order=checked_on.desc,created_at.desc&limit=400`).catch(() => []),
     ]);
     inv.sections = secs; inv.items = items.sort(invSort);
     inv.count = counts.find(c => c.month === month) || null;
@@ -1820,6 +1821,7 @@ async function invLoad() {
     inv.prev = {}; plines.forEach(l => { if (l.on_hand != null) inv.prev[l.item_id] = Number(l.on_hand); });
     inv.ext = {}; ext.forEach(e => { inv.ext[e.place] = e; });
     inv.eyewash = {}; eye.forEach(e => { inv.eyewash[e.place] = e; });
+    inv.co = {}; inv.coHist = {}; (co || []).slice().sort((a, b) => String(b.checked_on).localeCompare(String(a.checked_on)) || String(b.created_at || '').localeCompare(String(a.created_at || ''))).forEach(c => { (inv.coHist[c.place] = inv.coHist[c.place] || []).push(c); if (!inv.co[c.place]) inv.co[c.place] = c; });
     inv.hist = null; inv.other = null; inv.editing = false; inv.confirm = null;
     inv.loaded = true;
   } catch (e) { inv.error = e.message || String(e); }
@@ -1990,7 +1992,7 @@ function invRender() {
       <div class="inv-seg" role="group" aria-label="Location">${['ABQ', 'LC'].map(l => `<button type="button" class="${inv.loc === l ? 'on' : ''}" onclick="invSetLoc('${l}')">${l}</button>`).join('')}</div>
       <div class="inv-month"><button type="button" aria-label="Previous month" onclick="invShiftMonth(-1)">‹</button><span>${invMonthLabel(inv.month || cm)}</span><button type="button" aria-label="Next month" onclick="invShiftMonth(1)" ${inv.month >= cm ? 'disabled' : ''}>›</button></div>
     </div>
-    <div class="inv-views" role="tablist">${INV_VIEWS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${inv.view === k}" class="${inv.view === k ? 'on' : ''}" onclick="invSetView('${k}')">${l}${k === 'count' && T && (T.flags + T.noes) ? `<b>${T.flags + T.noes}</b>` : ''}${k === 'order' && T && T.order ? ` (${T.order})` : ''}</button>`).join('')}</div>`;
+    <div class="inv-views" role="tablist">${INV_VIEWS.map(([k, l]) => `<button type="button" role="tab" aria-selected="${inv.view === k}" class="${inv.view === k ? 'on' : ''}" onclick="invSetView('${k}')">${l}${k === 'count' && T && (T.flags + T.noes) ? `<b>${T.flags + T.noes}</b>` : ''}${k === 'order' && T && T.order ? ` (${T.order})` : ''}${k === 'safety' && inv.loaded && invCoBadCount() ? `<b>${invCoBadCount()}</b>` : ''}</button>`).join('')}</div>`;
   if (inv.busy && !inv.loaded) { root.innerHTML = top + `<div class="card"><div class="inv-empty">Loading inventory…</div></div>`; return; }
   if (inv.error) { root.innerHTML = top + `<div class="card"><div class="inv-empty">Couldn’t load inventory (${esc(inv.error)}). <button class="btn small" onclick="invLoad()">Try again</button></div></div>`; return; }
   if (!inv.sections.length && inv.view !== 'edit' && inv.view !== 'transfers' && inv.view !== 'materials') {
@@ -2236,6 +2238,7 @@ function invSafetyHtml() {
   }).join('');
   return `<div class="card" style="padding:0;overflow:hidden"><div style="padding:14px 14px 6px"><div class="row-flex"><div><h2>Fire extinguishers — ${invMonthLabel(inv.month)}</h2><p class="sub" style="margin:2px 0 0">Check every extinguisher on the 1st: office, warehouse, every vehicle and trailer. ${done} of ${places.length} done.</p></div></div></div>${extRows}
       <div style="padding:10px 14px;display:flex;gap:6px"><input id="invNewPlace" placeholder="Add another place (e.g. Shop)" style="font-size:16px"><button class="btn small" onclick="const v=document.getElementById('invNewPlace').value.trim();if(v){inv.extraPlaces=(inv.extraPlaces||[]).concat(v);invRender();}">Add</button></div></div>
+    ${invCoHtml()}
     <div class="card" style="padding:0;overflow:hidden"><div style="padding:14px 14px 6px"><h2>Eye wash bottles</h2><p class="sub" style="margin:2px 0 0">Check every bottle once a year and replace any that are expired. Enter the expiration date on the bottle.</p></div>${eyeRows}
       <div style="padding:10px 14px"><label class="field" for="invWho" style="margin-top:0">Your name (used for “Checked today”)</label><input id="invWho" style="max-width:260px;font-size:16px" value="${esc(who)}" onchange="invLS.set('fo_inv_who',this.value.trim())"></div></div>`;
 }
@@ -2622,6 +2625,75 @@ function invMatActivityHtml() {
 async function invMoveDel(id) {
   try { await sbDelete('fo_inv_moves', id); inv.confirm = null; inv.mat.rows = null; await invMatLoad(); showToast('Removed'); }
   catch (e) { showToast('Couldn’t remove — check your connection'); }
+}
+
+
+/* ============================== CO DETECTORS (2026-12-09, per Pranav) ==============================
+   Carbon monoxide detectors in the trucks / rigs / trailers are tested every 90 days (Safety checks tab). Every test is its
+   own row in fo_inv_co_checks (history kept); the newest row per place is its status. "No CO detector in this one" (na) takes
+   a vehicle off the list. A failed test emails Mark, Ricardo and Jacob (notify_inv_alerts). Counts in Field Ops Health from 1/2027. */
+const INV_CO_DAYS = 90;
+const INV_CO_CRIT = ['Test button sounds the alarm', 'Battery good — no low-battery chirp (replaced if in doubt)', 'Not past its replace-by / end-of-life date', 'Mounted securely, vents clear of dust or covers'];
+function invCoPlaces() {
+  const set = inv.sections.filter(s => s.kind === 'vehicle' || s.kind === 'trailer').map(s => s.name);
+  Object.keys(inv.co || {}).concat(inv.coExtra || []).forEach(p => { if (!set.includes(p)) set.push(p); });
+  return set;
+}
+function invCoDue(c) { return c && c.checked_on && c.result !== 'na' ? addDaysISO(c.checked_on, INV_CO_DAYS) : null; }
+function invCoStatus(c) {
+  const today = localTodayISO();
+  if (!c) return ['warn', 'Not tested yet', true];
+  if (c.result === 'na') return ['', 'No CO detector', false];
+  if (c.result === 'fail') return ['bad', 'Failed ' + fmtDate(c.checked_on) + ' — fix & re-test', true];
+  const due = invCoDue(c);
+  if (due < today) return ['bad', 'Overdue — was due ' + fmtDate(due), true];
+  if (due <= addDaysISO(today, 14)) return ['warn', 'Test due ' + fmtDate(due), false];
+  return ['done', 'OK · next test ' + fmtDate(due), false];
+}
+function invCoBadCount() { return invCoPlaces().filter(p => invCoStatus(inv.co[p])[2]).length; }
+function invCoHtml() {
+  const places = invCoPlaces(), who = invWho();
+  const rows = places.map(p => {
+    const c = inv.co[p], [cls, txt] = invCoStatus(c), open = inv.coOpen === p, pj = invJs(p);
+    let form = '';
+    if (open) {
+      const failed = new Set(c && c.result === 'fail' ? c.failed || [] : []);
+      const hist = (inv.coHist[p] || []).slice(0, 4);
+      form = `<div class="inv-ext-b">${INV_CO_CRIT.map((k, i) => `<label class="inv-crit"><input type="checkbox" id="cc-${i}" ${c && c.result === 'fail' && !failed.has(k) ? 'checked' : ''}> ${esc(k)}</label>`).join('')}
+        <div class="inv-form2"><div><label class="field" for="ci">Initials</label><input id="ci" maxlength="6" autocomplete="off" value="${esc((who ? who.split(/\s+/).map(w => w[0]).join('').toUpperCase() : ''))}"></div>
+          <div><label class="field" for="cd">Date tested</label><input id="cd" type="date" value="${esc(localTodayISO())}"></div></div>
+        <div class="inv-form2"><div><label class="field" for="cr">Replace-by date on the detector</label><input id="cr" type="date" value="${esc((c && c.replace_by) || '')}"></div>
+          <div><label class="field" for="cn">Notes</label><input id="cn" type="text" placeholder="What’s wrong, battery replaced, …"></div></div>
+        <div class="inv-btns"><button class="btn primary" onclick="invSaveCo(${pj},'pass')">✓ Pass</button><button class="btn bad" onclick="invSaveCo(${pj},'fail')">✗ Fail — report it</button>
+          <button class="btn" onclick="invSaveCo(${pj},'na')">No CO detector in this one</button><button class="btn" onclick="inv.coOpen=null;invRender()">Cancel</button></div>
+        <p class="inv-note" style="margin-top:8px">Hold the test button until it sounds. Next test is due ${INV_CO_DAYS} days after the date tested. A fail emails Mark, Ricardo and Jacob right away.</p>
+        ${hist.length ? `<div class="inv-note" style="margin-top:6px"><b>Earlier tests:</b> ${hist.map(h => `${fmtDate(h.checked_on)} ${h.result === 'pass' ? 'pass' : h.result === 'fail' ? '<span style="color:var(--status-critical);font-weight:700">fail</span>' : 'no detector'}${h.initials ? ' (' + esc(h.initials) + ')' : ''}`).join(' · ')}</div>` : ''}</div>`;
+    }
+    return `<div class="inv-ext"><button type="button" class="inv-ext-h" aria-expanded="${open}" onclick="inv.coOpen=${open ? 'null' : pj};invRender()"><span class="inv-sec-name">${esc(p)}${c && c.result === 'fail' && (c.failed || []).length ? `<small>Failed: ${esc(c.failed.join(', '))}</small>` : c && c.initials && c.result !== 'na' ? `<small>Last tested by ${esc(c.initials)}</small>` : ''}</span><span class="inv-pill ${cls}">${txt}</span><span class="inv-chev">›</span></button>${form}</div>`;
+  }).join('');
+  const active = places.filter(p => !(inv.co[p] && inv.co[p].result === 'na'));
+  const ok = active.filter(p => invCoStatus(inv.co[p])[0] === 'done').length, bad = invCoBadCount();
+  return `<div class="card" style="padding:0;overflow:hidden"><div style="padding:14px 14px 6px"><h2>Carbon monoxide detectors — every ${INV_CO_DAYS} days</h2>
+      <p class="sub" style="margin:2px 0 0">Test the CO detector in every truck, rig and trailer. ${ok} of ${active.length} up to date${bad ? ` · <b style="color:var(--status-critical)">${bad} need${bad === 1 ? 's' : ''} a test</b>` : ''}.</p></div>${rows || '<div class="inv-empty">No vehicles or trailers on this location’s list yet.</div>'}
+    <div style="padding:10px 14px;display:flex;gap:6px"><input id="invNewCo" placeholder="Add another rig or vehicle" style="font-size:16px"><button class="btn small" onclick="const v=document.getElementById('invNewCo').value.trim();if(v){inv.coExtra=(inv.coExtra||[]).concat(v);invRender();}">Add</button></div></div>`;
+}
+async function invSaveCo(place, result) {
+  const crit = INV_CO_CRIT.filter((c, i) => !document.getElementById('cc-' + i).checked);
+  const notes = document.getElementById('cn').value.trim();
+  if (result === 'pass' && crit.length) { showToast('Every item has to check out to pass — otherwise use Fail'); return; }
+  if (result === 'fail' && !crit.length && !notes) { showToast('Uncheck what failed or add a note'); return; }
+  const initials = document.getElementById('ci').value.trim(), on = document.getElementById('cd').value || localTodayISO();
+  if (!initials) { document.getElementById('ci').focus(); showToast('Add your initials'); return; }
+  try {
+    const r = await sbInsert('fo_inv_co_checks', { location: inv.loc, place, result, failed: result === 'fail' ? crit : [], initials, checked_on: on,
+      replace_by: document.getElementById('cr').value || null, notes: notes || null });
+    const row = r[0]; inv.coHist[place] = [row].concat(inv.coHist[place] || []);
+    inv.co[place] = inv.coHist[place].slice().sort((a, b) => String(b.checked_on).localeCompare(String(a.checked_on)) || String(b.created_at || '').localeCompare(String(a.created_at || '')))[0];
+    inv.coOpen = null;
+    if (result === 'fail') { notify('inv_co_fail', row.id); showToast('Saved — Mark, Ricardo and Jacob are being emailed'); }
+    else showToast(result === 'na' ? `${place} marked as having no CO detector` : `Saved — next test due ${fmtDate(addDaysISO(on, INV_CO_DAYS))}`);
+    invRender(); if (typeof refreshHealthSoon === 'function') refreshHealthSoon();
+  } catch (e) { console.error(e); showToast('Couldn’t save — check your connection'); }
 }
 
 document.querySelector('nav.tabs button[data-tab="inventory"]').addEventListener('click', invOpen);

@@ -289,6 +289,7 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .gm-tile .lbl{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:600}
 .gm-tile .val{font-size:21px;font-weight:700;margin-top:2px}
 .gm-tile .sub{font-size:11.5px;color:var(--muted)}
+.gm-prior{display:flex;gap:6px;align-items:center;font-size:12.5px;margin-top:5px;color:var(--muted);font-weight:500}.gm-prior input{width:auto}
 .gm-chip{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:600;white-space:nowrap}
 .gm-g{background:#d1fae5;color:#065f46}.gm-a{background:#fef3c7;color:#92400e}.gm-r{background:#fde8e8;color:#9b1c1c}.gm-n{background:#eef2f5;color:#5f716d}
 .gm-tbl{width:100%;border-collapse:collapse;font-size:12.7px}
@@ -4006,8 +4007,12 @@ function gmRecapLic(sid){const r=(recaps||[]).filter(x=>String(x.salonId)===Stri
 function gmChip(cls,txt,title){return '<span class="gm-chip '+cls+'"'+(title?' title="'+esc(title)+'"':'')+'>'+esc(txt)+'</span>';}
 function gmAgeChip(ev,today){if(!ev)return gmGrace(today)?gmChip("gm-n","Not started"):gmChip("gm-r","Never");const a=gmDiff(ev.date,today);
   const cls=a<=21?"gm-g":a<=30?"gm-a":"gm-r";return gmChip(cls,(a<=0?"Today":a+" day"+(a===1?"":"s"))+(ev.src==="recap"?" · recap":""),"Last on "+fmtDate(ev.date)+(ev.src==="recap"?" (from weekly recap)":""));}
+// Completion value for a profile: the date, or "prior" = completed before the dashboard / at another location, date unknown
+// (only allowed for people hired before GM_LAUNCH; anyone hired since needs a real date).
+function gmDoneVal(p,f){p=p||{};const d=p[f==="academy"?"great_academy_done":"checklist_done"];if(d)return d;return p[f==="academy"?"academy_prior":"checklist_prior"]?"prior":null;}
 function gmTrainChip(doneDate,hire,dueDays,today){
-  if(doneDate){const late=hire&&doneDate>gmAdd(hire,dueDays);return gmChip(late?"gm-a":"gm-g",(late?"Done late ":"Done ")+gmShort(doneDate));}
+  if(doneDate==="prior")return gmChip("gm-g","Done · prior");
+  if(doneDate){const late=hire&&hire>=GM_LAUNCH&&doneDate>gmAdd(hire,dueDays); /* only hires since the dashboard started are judged on timing */return gmChip(late?"gm-a":"gm-g",(late?"Done late ":"Done ")+gmShort(doneDate));}
   if(!hire)return gmChip("gm-n","No hire date");
   const due=gmAdd(hire,dueDays);
   if(today<=due)return gmChip("gm-a","Due "+gmShort(due));
@@ -4035,8 +4040,8 @@ function gmScore(sid,today){today=today||gmToday();const R=gmRoster(sid,today);i
     if(!ok&&today<=due)return;pd++;if(ok)pn++;});
   c.pri=pd?pn/pd:null;
   let tn=0,td=0;R.forEach(s=>{const h=gmHire(s);if(!h||gmDiff(h.date,today)>90)return;const p=gmProfile(s.key)||{};
-    [["checklist_done",7],["great_academy_done",30]].forEach(([f,dd])=>{const due=gmAdd(h.date,dd);
-      if(p[f]){td++;if(p[f]<=due)tn++;}else if(today>due){td++;}});});
+    [["checklist",7],["academy",30]].forEach(([f,dd])=>{const due=gmAdd(h.date,dd),v=gmDoneVal(p,f);
+      if(v){td++;if(v==="prior"||v<=due)tn++;}else if(today>due){td++;}});});
   c.train=td?tn/td:null;
   // weekly rhythm: last 4 completed weeks
   const curWe=gmWeekEnd(today);let rp=0,rd=0;
@@ -4119,7 +4124,7 @@ function gmBoard(host){const sid=current,today=gmToday();const R=gmRoster(sid,to
   const sc=gmScore(sid,today);
   const qcN=rows.filter(r=>r.qc&&gmDiff(r.qc.date,today)<=30).length,rcN=rows.filter(r=>r.rc&&gmDiff(r.rc.date,today)<=30).length;
   const priN=rows.filter(r=>r.flagged&&!r.coachedSinceFlag).length;
-  const trainOver=rows.filter(r=>{const h=r.hire;if(!h||gmDiff(h.date,today)>90)return false;return (!r.prof.checklist_done&&today>gmAdd(h.date,7))||(!r.prof.great_academy_done&&today>gmAdd(h.date,30));}).length;
+  const trainOver=rows.filter(r=>{const h=r.hire;if(!h||gmDiff(h.date,today)>90)return false;return (!gmDoneVal(r.prof,"checklist")&&today>gmAdd(h.date,7))||(!gmDoneVal(r.prof,"academy")&&today>gmAdd(h.date,30));}).length;
   let h='';
   h+=gmCompBanner(sc);
   h+=gmTodayCard(sid,rows,today);
@@ -4140,8 +4145,8 @@ function gmBoard(host){const sid=current,today=gmToday();const R=gmRoster(sid,to
       +'<td data-l="Log"><span class="gm-logbtns"><button class="gm-mini" data-act="log" data-key="'+k+'" data-kind="qc">+ QC</button><button class="gm-mini" data-act="log" data-key="'+k+'" data-kind="reach">+ REACH</button></span></td>'
       +'<td class="wrap" data-l="Standards">'+stdCell+'</td>'
       +'<td data-l="Last QC">'+gmAgeChip(r.qc,today)+'</td><td data-l="Last REACH">'+gmAgeChip(r.rc,today)+'</td>'
-      +'<td class="gm-click" data-l="Checklist" data-act="prof" data-key="'+k+'">'+gmTrainChip(r.prof.checklist_done,hire,7,today)+'</td>'
-      +'<td class="gm-click" data-l="Great Academy" data-act="prof" data-key="'+k+'">'+gmTrainChip(r.prof.great_academy_done,hire,30,today)+'</td>'
+      +'<td class="gm-click" data-l="Checklist" data-act="prof" data-key="'+k+'">'+gmTrainChip(gmDoneVal(r.prof,"checklist"),hire,7,today)+'</td>'
+      +'<td class="gm-click" data-l="Great Academy" data-act="prof" data-key="'+k+'">'+gmTrainChip(gmDoneVal(r.prof,"academy"),hire,30,today)+'</td>'
       +'<td data-l="Last training">'+(r.tr?gmChip("gm-g",GM_KINDS[r.tr.kind].replace("Training · ","")+" · "+gmShort(r.tr.date)):gmChip("gm-n","None logged"))+'</td></tr>';});
   h+='</tbody></table></div></div>';
   h+='<div class="legend-note gm-legend"><b>Key:</b> '+gmChip("gm-g","Green")+' done in the last 21 days · '+gmChip("gm-a","Amber")+' due soon (22–30 days) or needs a date · '+gmChip("gm-r","Red")+' over 30 days, never, or overdue · '+gmChip("gm-n","Grey")+' not started yet or not tracked. <b>Coach</b> = out of standard on haircut time or returns and not coached since. Tap a stylist’s name for their history, a training cell to record dates.</div>';
@@ -4272,16 +4277,22 @@ async function gmDelete(id){const btn=document.querySelector('[data-act="del"]')
 function gmProfForm(key){const sid=current;const st=gmRosterAll(sid).find(s=>s.key===key)||{key,name:key};const p=gmProfile(key)||{};const hire=gmHire(st);
   let h='<h3>'+esc(st.name)+' · training record</h3><div class="gm-form">'
     +'<div class="gm-f"><label>Hire date</label><input type="date" id="gmPHire" value="'+esc(p.hire_date||"")+'"><span class="hint">'+(hire&&hire.src==="contacts"?"From Contacts: "+fmtDate(hire.date)+". Enter a date only to correct it.":"")+'</span></div>'
-    +'<div class="gm-f"><label>Training checklist signed off</label><span style="display:flex;gap:6px"><input type="date" id="gmPCheck" value="'+esc(p.checklist_done||"")+'"><button type="button" class="gm-btn2" data-today="gmPCheck">Done today</button></span><span class="hint">Due within 7 days of hire'+(hire?" ("+fmtDate(gmAdd(hire.date,7))+")":"")+'</span></div>'
-    +'<div class="gm-f"><label>Great Academy completed</label><span style="display:flex;gap:6px"><input type="date" id="gmPAcad" value="'+esc(p.great_academy_done||"")+'"><button type="button" class="gm-btn2" data-today="gmPAcad">Done today</button></span><span class="hint">Due within 30 days of hire'+(hire?" ("+fmtDate(gmAdd(hire.date,30))+")":"")+'</span></div>'
+    +'<div class="gm-f"><label>Training checklist signed off</label><span style="display:flex;gap:6px"><input type="date" id="gmPCheck" value="'+esc(p.checklist_done||"")+'"><button type="button" class="gm-btn2" data-today="gmPCheck">Done today</button></span><label class="gm-prior"><input type="checkbox" id="gmPCheckPrior"'+(p.checklist_prior&&!p.checklist_done?" checked":"")+'> Completed before the dashboard / at another salon — date unknown</label><span class="hint">Due within 7 days of hire'+(hire?" ("+fmtDate(gmAdd(hire.date,7))+")":"")+'</span></div>'
+    +'<div class="gm-f"><label>Great Academy completed</label><span style="display:flex;gap:6px"><input type="date" id="gmPAcad" value="'+esc(p.great_academy_done||"")+'"><button type="button" class="gm-btn2" data-today="gmPAcad">Done today</button></span><label class="gm-prior"><input type="checkbox" id="gmPAcadPrior"'+(p.academy_prior&&!p.great_academy_done?" checked":"")+'> Completed before the dashboard / at another salon — date unknown</label><span class="hint">Due within 30 days of hire'+(hire?" ("+fmtDate(gmAdd(hire.date,30))+")":"")+'. If they did it at another salon, enter that date if you know it.</span></div>'
     +'<div class="gm-f"><label>Status</label><select id="gmPInact"><option value="0">Active</option><option value="1"'+(p.inactive?" selected":"")+'>No longer with us (hide from board)</option></select></div>'
     +'<div class="gm-f full"><label>Notes</label><textarea id="gmPNotes">'+esc(p.notes||"")+'</textarea></div>'
     +gmWhoFields("gmP")+'</div>'
     +'<div class="gm-actions"><span class="gm-err" id="gmPErr"></span><button class="gm-cancel" data-act="close">Cancel</button><button class="btn" id="gmPSave">Save</button></div>';
   gmModal(h);document.querySelectorAll("#gmBg [data-today]").forEach(b=>b.onclick=()=>{$("#"+b.dataset.today).value=gmToday();});
+  // "date unknown" is only for people hired before the dashboard started (GM_LAUNCH); new hires need a real date
+  const priorOk=()=>{const hd=$("#gmPHire").value||(hire&&hire.date)||"";return !hd||hd<GM_LAUNCH;};
+  const syncPrior=()=>{const ok=priorOk();[["gmPCheckPrior","gmPCheck"],["gmPAcadPrior","gmPAcad"]].forEach(([c,d])=>{const cb=$("#"+c),di=$("#"+d);const wrap=cb.closest(".gm-prior");
+      wrap.style.display=ok||cb.checked?"":"none";if(cb.checked&&di.value)cb.checked=false;di.disabled=cb.checked;});};
+  ["gmPHire","gmPCheck","gmPAcad","gmPCheckPrior","gmPAcadPrior"].forEach(id=>{const e=$("#"+id);if(e){e.addEventListener("change",syncPrior);e.addEventListener("input",syncPrior);}});syncPrior();
   $("#gmPSave").onclick=async()=>{const err=$("#gmPErr");const who=$("#gmPWho").value.trim(),role=$("#gmPRole").value;if(!who){err.textContent="Enter your name in Logged by.";return;}
+    if(!priorOk()&&($("#gmPCheckPrior").checked||$("#gmPAcadPrior").checked)){err.textContent="Hired on or after "+fmtDate(GM_LAUNCH)+": enter the date it was completed (it can be a date at their previous salon).";return;}
     const body={stylist_name:p.stylist_name||st.name,home_salon:p.home_salon||null,hire_date:$("#gmPHire").value||null,checklist_done:$("#gmPCheck").value||null,
-      great_academy_done:$("#gmPAcad").value||null,inactive:$("#gmPInact").value==="1",notes:$("#gmPNotes").value.trim(),updated_by:who+" ("+role+")",updated_at:new Date().toISOString()};
+      great_academy_done:$("#gmPAcad").value||null,academy_prior:!$("#gmPAcad").value&&$("#gmPAcadPrior").checked,checklist_prior:!$("#gmPCheck").value&&$("#gmPCheckPrior").checked,inactive:$("#gmPInact").value==="1",notes:$("#gmPNotes").value.trim(),updated_by:who+" ("+role+")",updated_at:new Date().toISOString()};
     try{gmSetWho(who,role);const res=await gmPost("gc_stylist_profile",body,"?on_conflict=stylist_name","resolution=merge-duplicates,return=representation");
       GM.prof=GM.prof.filter(x=>x.stylist_name!==body.stylist_name);GM.prof.push((res&&res[0])||body);gmClose();renderManager();gmToast("Training record saved for "+gmFirstLast(body.stylist_name));}
     catch(e){err.textContent=e.message;}};}
@@ -4301,9 +4312,10 @@ function gmTimeline(key){const sid=current;const st=gmRosterAll(sid).find(s=>s.k
   if(hire)items.push({d:hire.date,dot:"t",t:"Hired",s:"Training checklist due "+fmtDate(gmAdd(hire.date,7))+", Great Academy due "+fmtDate(gmAdd(hire.date,30))+"."});
   if(p.checklist_done)items.push({d:p.checklist_done,dot:"t",t:"Training checklist signed off",s:""});
   if(p.great_academy_done)items.push({d:p.great_academy_done,dot:"t",t:"Great Academy completed",s:""});
+  else if(p.academy_prior)items.push({d:"",dot:"t",t:"Great Academy completed before the dashboard",s:"Date unknown."});
   items.sort((a,b)=>b.d.localeCompare(a.d));
   let h='<h3>'+esc(st.name)+' · history</h3><div class="recap-bar" style="margin-top:0"><button class="btn" data-act="log" data-key="'+esc(key)+'">+ Log a conversation</button><button class="gm-btn2" data-act="prof" data-key="'+esc(key)+'">Training record</button></div>';
-  h+=items.length?'<ul class="gm-tl">'+items.map(i=>'<li><span class="d">'+fmtDate(i.d)+'</span><span class="dot '+i.dot+'"></span><span class="e"><b>'+esc(i.t)+'</b>'+(i.s?'<span>'+esc(i.s)+'</span>':'')+(i.id?' <button class="gm-link" data-act="view" data-id="'+esc(i.id)+'">View</button>':'')+'</span></li>').join("")+'</ul>':'<div class="oos-neutral">No history yet.</div>';
+  h+=items.length?'<ul class="gm-tl">'+items.map(i=>'<li><span class="d">'+(i.d?fmtDate(i.d):"Before")+'</span><span class="dot '+i.dot+'"></span><span class="e"><b>'+esc(i.t)+'</b>'+(i.s?'<span>'+esc(i.s)+'</span>':'')+(i.id?' <button class="gm-link" data-act="view" data-id="'+esc(i.id)+'">View</button>':'')+'</span></li>').join("")+'</ul>':'<div class="oos-neutral">No history yet.</div>';
   h+='<div class="gm-actions"><button class="btn" data-act="close">Close</button></div>';gmModal(h);}
 
 // ---- Daily Five (checked each shift) ----

@@ -1131,6 +1131,26 @@ body.of-touring { overflow-x: hidden; }
 .yoy-note { font-size: 12px; color: var(--text-muted); margin: 8px 2px 24px; line-height: 1.5; }
 .yoy-table-wrap { overflow-x: auto; }
 
+/* ---- 2026-12-09 bug test fixes ---- */
+/* signed-in name was dark grey on the navy header (unreadable in light mode) */
+.current-user-badge { color: rgba(255,255,255,0.82); }
+/* dark mode: white text on the lime brand color was ~1.7:1 — use near-black text on lime buttons/toggles */
+:root[data-theme="dark"] .crm-btn-primary, :root[data-theme="dark"] .crm-add-deal-btn, :root[data-theme="dark"] .view-toggle button.active,
+:root[data-theme="dark"] .apply-btn, :root[data-theme="dark"] .qotd-btn.primary, :root[data-theme="dark"] .su-btn.primary,
+:root[data-theme="dark"] .login-submit-btn, :root[data-theme="dark"] .of-wait-form .of-seg button.on { color: #111; }
+/* the Stand-up / L10 step bar stuck at top:0 — underneath the sticky header + tab bar, so it vanished when you scrolled */
+.su-bar { top: 112px; }
+@media (max-width: 640px) {
+  /* phone: the wrapped header is ~100px tall and covered the sticky tab bar; let the header scroll away and keep the tabs */
+  .app-header { position: static; }
+  .tab-bar { top: 0; }
+  .su-bar { position: static; }
+  /* period pickers (7D … Custom) pushed the Sales page wider than the screen */
+  .view-toggle { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .view-toggle::-webkit-scrollbar { display: none; }
+  .view-toggle button { flex: 0 0 auto; padding: 6px 12px; }
+}
+
 /* ---- L10 meeting (2026-12-09) ---- */
 #l10Root { padding-bottom: 40px; }
 .l10-nav { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
@@ -1208,7 +1228,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
 .l10-opp-b { display: flex; gap: 4px; flex: 0 0 auto; }
 .l10-ids { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 1000px) { .l10-ids { grid-template-columns: 1fr; } }
-.l10-ids-d { position: sticky; top: 92px; }
+.l10-ids-d { position: static; }
 .l10-ids-d h3 { text-transform: none; letter-spacing: 0; font-size: 16px; color: var(--text-primary); }
 .l10-issue { display: flex; gap: 10px; align-items: flex-start; padding: 9px 8px; border-bottom: 1px solid var(--border); border-radius: var(--radius-sm); cursor: pointer; }
 .l10-issue.sel { background: var(--brand-teal-light); }
@@ -1234,6 +1254,14 @@ button.su-chip:hover { border-color: var(--brand-teal); }
   .l10-opp-b { width: 100%; }
 }
 [data-theme="dark"] .l10-pill.on, [data-theme="dark"] .l10-pri button.on, [data-theme="dark"] .l10-rate button.on, [data-theme="dark"] .l10-st.done.on { color: #111; }
+
+.l10-info { cursor: help; border-bottom: 1px dotted var(--text-muted); }
+.l10-sc .l10-nm { min-width: 200px; }
+.l10-sc td:first-child { min-width: 210px; }
+@media (min-width: 700px) {
+  .l10-sc tr:not(.l10-cat) > :first-child { position: sticky; left: 0; z-index: 1; background: var(--surface-card); box-shadow: 1px 0 0 var(--gridline); }
+}
+@media (max-width: 620px) { .l10-sc td:first-child { min-width: 150px; } .l10-sc .l10-nm { min-width: 140px; } }
 </style>
 </head>
 <body>
@@ -2491,9 +2519,10 @@ document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
 /* ---------------- Helpers ---------------- */
 const fmtMoney = v => '$' + Math.round(v).toLocaleString('en-US');
 const fmtMoneyCompact = v => {
-  if (Math.abs(v) >= 1000000) return '$' + (v / 1000000).toFixed(1) + 'M';
-  if (Math.abs(v) >= 1000) return '$' + (v / 1000).toFixed(1) + 'K';
-  return '$' + Math.round(v);
+  const sg = v < 0 ? '-' : ''; const a = Math.abs(v);
+  if (a >= 1000000) return sg + '$' + (a / 1000000).toFixed(1) + 'M';
+  if (a >= 1000) return sg + '$' + (a / 1000).toFixed(1) + 'K';
+  return sg + '$' + Math.round(a);
 };
 const fmtPct = v => v.toFixed(1) + '%';
 const catColor = i => getComputedStyle(document.documentElement).getPropertyValue('--cat-' + (i + 1)).trim();
@@ -3164,19 +3193,19 @@ function renderSalesTab() {
     kpiTile('Estimates Sent', cohort ? cohort.cohortSize : '—'),
     kpiTile('Close Rate', cohort && cohort.closeRate != null ? fmtPct(cohort.closeRate * 100) : '—',
       cohort ? cohort.overall.won + ' won of ' + cohort.cohortSize + ' sent (' + (cohort.overall.won + cohort.overall.lost) + ' decided)' : null),
-    kpiTile('Revenue (' + rangeLabel + ')', fmtMoneyCompact(totalPeriodRevenue)),
-    kpiTile('Avg Deal Size', totalPeriodInvoices ? fmtMoney(totalPeriodRevenue / totalPeriodInvoices) : '—', totalPeriodInvoices + ' invoices'),
+    kpiTile('Revenue (' + rangeLabel + ')', salesRangeData.loading ? '…' : fmtMoneyCompact(totalPeriodRevenue)),
+    kpiTile('Avg Deal Size', salesRangeData.loading ? '…' : totalPeriodInvoices ? fmtMoney(totalPeriodRevenue / totalPeriodInvoices) : '—', salesRangeData.loading ? 'loading…' : totalPeriodInvoices + ' invoices'),
   ].join('');
 
   document.getElementById('chartSalesSourceSubtitle').textContent = rangeLabel + ' — invoiced revenue attributed to source';
   renderBarChart('chartSalesSource', validatedSources.length
     ? validatedSources.map((s, i) => ({ label: s.source.split(' ')[0], value: s.revenue, color: `var(--cat-${(i % 8) + 1})` }))
-    : [{ label: 'No data', value: 0, color: 'var(--cat-1)' }]);
+    : [{ label: salesRangeData.loading ? 'Loading…' : 'No data', value: 0, color: 'var(--cat-1)' }]);
 
   document.getElementById('chartSalesRepsSubtitle').textContent = rangeLabel;
   renderBarChart('chartSalesReps', validatedReps.length
     ? validatedReps.map((rp, i) => ({ label: rp.name.split(' ')[0], value: rp.revenue, color: `var(--cat-${(i % 8) + 1})` }))
-    : [{ label: 'No data', value: 0, color: 'var(--cat-1)' }]);
+    : [{ label: salesRangeData.loading ? 'Loading…' : 'No data', value: 0, color: 'var(--cat-1)' }]);
 
   // Merge validated (revenue/invoices/avg deal size) with unvalidated (estimates sent/close rate) by
   // source name — both sides run through the same normalizeLeadSource() server-side, so names match.
@@ -7321,7 +7350,7 @@ function l10Opportunities() {
     const ra = a && l10Red(m, a.value), rb = b && l10Red(m, b.value);
     if (ra) add({ key: `score:${m.id}:${rw}`, area: m.category, sev: rb ? 1 : 2, owner: m.owner,
       title: `${m.name}: ${l10Fmt(m, a.value)} vs goal ${m.goal_dir === '<=' ? '≤' : '≥'} ${l10Fmt(m, m.goal)}${rb ? ' — 2+ weeks off track' : ''}`,
-      detail: `${m.note || ''}${b && b.value != null ? ` Week before: ${l10Fmt(m, b.value)}.` : ''}` });
+      detail: [b && b.value != null ? `Week before: ${l10Fmt(m, b.value)}` : '', m.owner ? `Owner: ${m.owner}` : ''].filter(Boolean).join(' · ') });
   }
   // 2. aging open estimates
   if (S.P) {
@@ -7572,11 +7601,11 @@ function l10ScorecardHtml(manage) {
       if (manage && (!x.key || L10.edit[x.id + '|' + w])) return `<td class="l10-c ${cls}"><input id="l10Sc_${x.id.slice(0, 8)}_${w}" class="l10-cell-in" value="${s && s.value != null ? Number(s.value) : ''}" onchange="l10ScoreSet('${x.id}','${w}',this.value)" title="${l10E(title)}"></td>`;
       return `<td class="l10-c ${cls} ${w === rw ? 'cur' : ''}" title="${l10E(title)}" ${manage ? `ondblclick="L10.edit['${x.id}|${w}']=1;l10Render()"` : ''}>${s ? l10Fmt(x, s.value) : '—'}${s && s.source === 'manual' && x.key ? '<sup>✎</sup>' : ''}</td>`; }).join('');
     const cur = L10.scores.get(x.id + '|' + rw), red = cur && l10Red(x, cur.value);
-    if (manage) return `<tr class="${x.active ? '' : 'l10-off'}"><td><input class="l10-in l10-nm" value="${l10E(x.name)}" onchange="l10MeasSet('${x.id}',{name:this.value.trim()||${l10J(x.name)}})"><div class="su-item-meta">${x.key ? 'Automatic' : 'Typed in each week'}${x.note ? ' · ' + l10E(x.note) : ''}</div></td>
+    if (manage) return `<tr class="${x.active ? '' : 'l10-off'}"><td><input class="l10-in l10-nm" value="${l10E(x.name)}" title="${l10E(x.note || x.name)}" onchange="l10MeasSet('${x.id}',{name:this.value.trim()||${l10J(x.name)}})"><div class="su-item-meta">${x.key ? 'Automatic' : 'Typed in each week'}${x.note ? ` <span class="l10-info" title="${l10E(x.note)}">ⓘ how it’s counted</span>` : ''}</div></td>
       <td><select class="l10-in l10-sel" onchange="l10MeasSet('${x.id}',{owner:this.value||null})"><option value="">—</option>${l10People().map(p => `<option ${p === x.owner ? 'selected' : ''}>${l10E(p)}</option>`).join('')}</select></td>
       <td class="l10-goal"><select class="l10-in l10-dir" onchange="l10MeasSet('${x.id}',{goal_dir:this.value})"><option ${x.goal_dir === '>=' ? 'selected' : ''} value=">=">≥</option><option ${x.goal_dir === '<=' ? 'selected' : ''} value="<=">≤</option></select><input class="l10-in l10-gl" value="${x.goal == null ? '' : Number(x.goal)}" placeholder="set" onchange="l10MeasSet('${x.id}',{goal:this.value.trim()===''?null:Number(this.value)})"></td>${cells}
       <td><button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="l10MeasSet('${x.id}',{active:${!x.active}})">${x.active ? 'Hide' : 'Show'}</button></td></tr>`;
-    return `<tr><td><b>${l10E(x.name)}</b></td><td>${l10E(x.owner || '—')}</td><td class="l10-goal-t">${x.goal == null ? '<span class="su-item-meta">no goal</span>' : (x.goal_dir === '<=' ? '≤ ' : '≥ ') + l10Fmt(x, x.goal)}</td>${cells}
+    return `<tr><td><b title="${l10E(x.note || '')}">${l10E(x.name)}</b></td><td>${l10E(x.owner || '—')}</td><td class="l10-goal-t">${x.goal == null ? '<span class="su-item-meta">no goal</span>' : (x.goal_dir === '<=' ? '≤ ' : '≥ ') + l10Fmt(x, x.goal)}</td>${cells}
       <td>${red ? `<button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="l10IssueQuick(${l10J(x.name + ' off track: ' + l10Fmt(x, cur.value) + ' vs goal ' + l10Fmt(x, x.goal))},${l10J(x.note || '')},${l10J(x.owner || '')})">→ Issue</button>` : ''}</td></tr>`;
   }).join('')).join('');
   const add = manage ? `<div class="su-sub" style="margin-top:16px">Add a measurable you type in each week</div><div class="l10-addrow"><input id="l10MsN" class="l10-in" placeholder="e.g. Google reviews" style="flex:2"><select id="l10MsC" class="l10-in l10-sel">${L10_CATS.map(c => `<option>${c}</option>`).join('')}</select>${l10OwnerSel('l10MsO', '', 'Owner')}<select id="l10MsU" class="l10-in l10-sel"><option value="#">#</option><option value="$">$</option><option value="%">%</option><option value="score">score</option></select><select id="l10MsD" class="l10-in l10-sel"><option value=">=">≥</option><option value="<=">≤</option></select><input id="l10MsG" class="l10-in" placeholder="Goal" style="width:90px"><button class="crm-btn crm-btn-primary" onclick="l10MeasAdd()">Add</button></div>

@@ -578,6 +578,8 @@ body.kd-admin hr.total-job-cost-row, body.kd-admin #costBreakdown:hover hr.total
   font-weight: 700; cursor: pointer; font-family: inherit; border: none;
 }
 .ep-btn-copy { background: var(--green); color: var(--navy); flex: 1; }
+.ep-req { color: #c62828; font-weight: 800; }
+#emailOverlay .ep-missing { border-color: #c62828 !important; background: #fff5f5; }
 .ep-btn-copy:hover { background: var(--green-bright); }
 .ep-btn-plain { background: var(--surface); color: var(--navy); border: 1px solid var(--border) !important; }
 .ep-btn-plain:hover { background: var(--surface-3); }
@@ -798,10 +800,10 @@ body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab
           </div>
         </div>
         <div class="ep-row">
-          <div class="ep-field" style="flex:2"><label>Job Scope</label><textarea id="epJobScope" placeholder="Describe the work being done..." oninput="refreshEmailPreview()"></textarea></div>
+          <div class="ep-field" style="flex:2"><label>Job Scope <span class="ep-req">*</span></label><textarea id="epJobScope" placeholder="Describe the work being done..." oninput="refreshEmailPreview()"></textarea></div>
         </div>
         <div class="ep-row">
-          <div class="ep-field"><label>Ceiling Height</label><input type="text" id="epCeilingHeight" placeholder="e.g. 8 ft" oninput="refreshEmailPreview()"></div>
+          <div class="ep-field"><label>Ceiling Height <span class="ep-req">*</span></label><input type="text" id="epCeilingHeight" placeholder="e.g. 8 ft, or N/A" oninput="refreshEmailPreview()"></div>
           <div class="ep-field"><label>Installer / Est. Hours</label><input type="text" id="epInstallerHours" placeholder="e.g. 8 hrs" oninput="refreshEmailPreview()"></div>
         </div>
         <div class="ep-row">
@@ -4307,11 +4309,17 @@ function openEmailPanel() {
 }
 const EMAIL_CHECKLIST = ['Notes & pictures added to customer profile in ServiceMinder', 'Tax rate verified on proposal in ServiceMinder', 'Job amount on proposal matches approved scope in ServiceMinder as well as email'];
 let emailChecks = EMAIL_CHECKLIST.map(() => false);
+// Job Scope and Ceiling Height must be filled (or N/A) before the email can be copied (Dec 10 2026, Jacob)
+function emailMissingFields() {
+  const miss = [['epJobScope', 'Job Scope'], ['epCeilingHeight', 'Ceiling Height']].filter(([id]) => !($(id).value || '').trim());
+  ['epJobScope', 'epCeilingHeight'].forEach(id => $(id).classList.toggle('ep-missing', miss.some(m => m[0] === id)));
+  return miss.map(m => m[1]);
+}
 function updateEmailGate() {
-  const left = emailChecks.filter(c => !c).length;
-  document.querySelectorAll('#emailOverlay .ep-gated').forEach(b => { b.disabled = left > 0; b.title = left ? 'Check every item in the pre-send checklist first' : ''; });
-  $('epGate').classList.toggle('ok', !left);
-  $('epGateWhy').textContent = left ? `Check ${left === EMAIL_CHECKLIST.length ? 'all ' + left + ' items' : left + ' more item' + (left > 1 ? 's' : '')} to generate the email.` : '✓ All confirmed — you can copy the email.';
+  const miss = emailMissingFields(), left = emailChecks.filter(c => !c).length, block = left > 0 || miss.length > 0;
+  document.querySelectorAll('#emailOverlay .ep-gated').forEach(b => { b.disabled = block; b.title = miss.length ? 'Fill in ' + miss.join(' and ') + ' (or N/A) first' : left ? 'Check every item in the pre-send checklist first' : ''; });
+  $('epGate').classList.toggle('ok', !block);
+  $('epGateWhy').textContent = miss.length ? '⚠ ' + miss.join(' and ') + (miss.length > 1 ? ' are required — enter them' : ' is required — enter it') + ', or N/A.' : left ? `Check ${left === EMAIL_CHECKLIST.length ? 'all ' + left + ' items' : left + ' more item' + (left > 1 ? 's' : '')} to generate the email.` : '✓ All confirmed — you can copy the email.';
 }
 
 function autoJobScope() {   // fills Job Scope only while it's blank or still the untouched suggestion
@@ -4343,6 +4351,13 @@ function emailMaterialsCombinedRaw(opts) {
 // Materials Needed has quantity + item only; each accepted option's price + ACCEPTED sits once, in the pricing lines; stock levels
 // move to an "Order Checklist" (tick boxes) just before the Pre-Send Checklist.
 let emailOrderTicks = {};
+// Batts in the email as the crew orders them (Dec 10 2026, Jacob): 'R-21 Kraft 16"' → "R21X16 K" (R-value X on-center, K/UF/RW).
+// Widths are the batt widths: 15"/15.25"/16" fit 16″ o.c., 23"/24" fit 24″ o.c. Safe & Sound is left as named.
+function battCode(line) {
+  return String(line).replace(/R-(\d+(?:\.\d+)?) (Kraft|Unfaced|Rockwool)( HD)? (\d+(?:\.\d+)?)"(?:[^\S\n]*—[^\n]*)?/g, (m, r, f, hd, w) =>
+    'R' + r + 'X' + (parseFloat(w) >= 20 ? 24 : 16) + ' ' + ({ Kraft: 'K', Unfaced: 'UF', Rockwool: 'RW' })[f] + (hd ? ' HD' : ''));   // "— 128 sf" / "— not in current price list" dropped
+}
+
 const NM_CITIES = ['Albuquerque', 'Rio Rancho', 'Santa Fe', 'Las Cruces', 'Los Lunas', 'Bosque Farms', 'Belen', 'Bernalillo', 'Corrales', 'Placitas', 'Edgewood', 'Moriarty', 'Tijeras', 'Cedar Crest', 'Sandia Park', 'Los Ranchos de Albuquerque', 'Espanola', 'Española', 'Los Alamos', 'White Rock', 'Farmington', 'Alamogordo', 'Roswell', 'Clovis', 'Socorro', 'Grants', 'Gallup', 'Taos', 'Pecos', 'Estancia', 'Peralta', 'Jarales', 'Meadow Lake', 'Tome', 'Veguita', 'Cloudcroft'];
 function fixAddressCase(a) {   // "ALbuquerque" → "Albuquerque" (known NM towns, any capitalization) and "ALL caps typos" like "RIo" → "Rio"
   let t = String(a || '');
@@ -4360,8 +4375,9 @@ function emailModel() {
     if (stockOn) { const a = v1AnnotateMats(line); note = a.slice(line.length).replace(/^\s*→\s*/, '').trim(); if (note) note = '(' + note.replace(/\s*\(([^()]*)\)\s*$/, ', $1') + ')'; }
     return { line, note };
   }).filter(o => !stockOn || o.note);
+  order.forEach(o => { o.show = battCode(o.line); });
   const prices = acc.map(i => ({ name: options[i].name, price: Math.round(getOptionCustomerPrice(options[i]) * 100) / 100, inc: multi ? emailIncludesLine(options[i], inFinal) : '' }));
-  return { sel, multi, acc, mats, order, prices, total: prices.reduce((a, x) => a + x.price, 0) };
+  return { sel, multi, acc, mats: battCode(mats), order, prices, total: prices.reduce((a, x) => a + x.price, 0) };
 }
 function emailMaterialsRaw(opt) {
   const p = optPrefixFor(opt);
@@ -4564,7 +4580,7 @@ function refreshEmailPreview() {
 
   if (EM.order.length) {
     html += '<div class="ep-checklist"><h4>Order Checklist</h4>';
-    EM.order.forEach(o => { const on = !!emailOrderTicks[o.line]; html += '<label class="ep-check-item' + (on ? ' done' : '') + '" style="cursor:pointer"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-orderline="' + escHtml(o.line) + '" onchange="emailOrderTicks[this.dataset.orderline]=this.checked;refreshEmailPreview()" style="margin:0 6px 0 0"> ' + escHtml(o.line + (o.note ? ' ' + o.note : '')) + '</label>'; });
+    EM.order.forEach(o => { const on = !!emailOrderTicks[o.line]; html += '<label class="ep-check-item' + (on ? ' done' : '') + '" style="cursor:pointer"><input type="checkbox" ' + (on ? 'checked' : '') + ' data-orderline="' + escHtml(o.line) + '" onchange="emailOrderTicks[this.dataset.orderline]=this.checked;refreshEmailPreview()" style="margin:0 6px 0 0"> ' + escHtml(o.show + (o.note ? ' ' + o.note : '')) + '</label>'; });
     html += '</div>';
   }
 
@@ -4582,6 +4598,7 @@ function detailRow(label, value) {
 
 
 function copyEmailPlainText() {
+  { const miss = emailMissingFields(); if (miss.length) { showToast(miss.join(' and ') + (miss.length > 1 ? ' are required — enter them' : ' is required — enter it') + ', or N/A.', 'error'); return; } }
   if (emailChecks.some(c => !c)) { showToast('Check every item in the pre-send checklist first', 'error'); return; }
   const custName = $('custName').value || '—';
   const address = $('address').value || '—';
@@ -4632,7 +4649,7 @@ function copyEmailPlainText() {
   text += 'Projected Gross Margin: ' + margin + '\n';
   text += 'Lead Source: ' + leadSource + '\n';
   text += 'Bonus: ' + bonus + '\n\n';
-  if (EM.order.length) text += 'Order Checklist\n' + EM.order.map(o => (emailOrderTicks[o.line] ? '☑ ' : '☐ ') + o.line + (o.note ? ' ' + o.note : '')).join('\n') + '\n\n';
+  if (EM.order.length) text += 'Order Checklist\n' + EM.order.map(o => (emailOrderTicks[o.line] ? '☑ ' : '☐ ') + o.show + (o.note ? ' ' + o.note : '')).join('\n') + '\n\n';
   text += 'Pre-Send Checklist (confirmed by ' + (estimator !== '—' ? estimator : 'the estimator') + ')\n';
   text += EMAIL_CHECKLIST.map(c => '☑ ' + c).join('\n');
 

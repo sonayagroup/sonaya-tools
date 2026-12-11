@@ -532,6 +532,14 @@
     <div class="footer-stat">
       <div><div class="fs-label">MTD Close Rate</div><div class="fs-value" id="mtdCloseRate">—</div></div>
     </div>
+    <!-- Commercial Bids YTD (2026-12-11, per Pranav): goal $30M bid a year, 15% won. See refreshCommercialBids(). -->
+    <div class="footer-stat">
+      <div>
+        <div class="fs-label">Commercial Bids YTD</div>
+        <div class="fs-value" id="cbYtdValue">—</div>
+        <div class="fs-sub"><span id="cbYtdGoal">goal $30M a year</span> · won <span id="cbYtdWin">—</span> <span style="opacity:.75">(goal 15%)</span></div>
+      </div>
+    </div>
     <div class="ticker-wrap">
       <div class="ticker-tag">Recent Wins</div>
       <div class="ticker-track" id="tickerTrack"><span>Loading recent activity…</span></div>
@@ -1566,6 +1574,46 @@
   }
 
   // ---- slow refresh: full proposal history -> close rate / estimates sent ----
+  // ---- Commercial Bids YTD (2026-12-11, per Pranav) ----
+  // ServiceMinder proposals whose Service is B2B or Commercial (New Installation / Retrofit), sent this year, Voided left
+  // out; value = Subtotal, like every other proposal number here. Service types come from sm_proposal_services (kept
+  // current by the koala-sm-services edge function), joined on proposal id. Same rule as the dashboard's Commercial Bids.
+  const CB_GOAL_YEAR = 30000000, CB_WIN_GOAL = 0.15;
+  const CB_SERVICES = ['B2B New Installation', 'B2B Retrofit', 'Commercial New Installation', 'Commercial Retrofit'];
+  const CB_WON = new Set(['Accepted', 'Scheduled', 'Invoiced', 'Complete']);
+  let cbServiceMap = null, cbServiceAt = 0;
+  async function refreshCommercialBids() {
+    if (!allProposalsCache) return;
+    if (!cbServiceMap || Date.now() - cbServiceAt > 30 * 60 * 1000) {
+      const map = new Map(), inList = encodeURIComponent(`(${CB_SERVICES.map(x => `"${x}"`).join(',')})`);
+      for (let off = 0; off < 50000; off += 1000) {
+        const rows = await fetchJSON(restUrl('sm_proposal_services', `select=proposal_id,service&service=in.${inList}&order=proposal_id&limit=1000&offset=${off}`), { headers: REST_HEADERS });
+        rows.forEach(r => map.set(String(r.proposal_id), r.service));
+        if (rows.length < 1000) break;
+      }
+      cbServiceMap = map; cbServiceAt = Date.now();
+    }
+    const todayISO = todayLocalISO(), year = todayISO.slice(0, 4);
+    let total = 0, won = 0;
+    for (const p of allProposalsCache) {
+      const [value, status, , , , sent, , id] = p;
+      if (status === 'Voided' || !cbServiceMap.has(String(id))) continue;
+      const d = parseSMDate(sent); if (!d || String(d.getFullYear()) !== year) continue;
+      const v = Number(value) || 0; total += v; if (CB_WON.has(status)) won += v;
+    }
+    const y = Number(year), yearDays = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365;
+    const dayOfYear = Math.round((new Date(todayISO + 'T12:00:00Z') - new Date(year + '-01-01T12:00:00Z')) / 864e5) + 1;
+    const goalToDate = CB_GOAL_YEAR * dayOfYear / yearDays;
+    const short = n => n >= 1e6 ? '$' + (n / 1e6).toFixed(1) + 'M' : '$' + Math.round(n / 1000) + 'K';
+    const valEl = document.getElementById('cbYtdValue');
+    valEl.textContent = short(total);
+    valEl.style.color = total >= goalToDate ? 'var(--status-good)' : total >= goalToDate * 0.85 ? '' : 'var(--status-critical)';
+    document.getElementById('cbYtdGoal').textContent = `of ${short(goalToDate)} goal to date (${short(CB_GOAL_YEAR)}/yr)`;
+    const winEl = document.getElementById('cbYtdWin');
+    winEl.textContent = total ? fmtPct(won / total) : '—';
+    winEl.style.color = total && won / total >= CB_WIN_GOAL ? 'var(--status-good)' : '';
+  }
+
   async function refreshFunnel() {
     const todayISO = todayLocalISO();
     const weekStart = mondayOf(todayISO);
@@ -1595,6 +1643,7 @@
       if (s.sent) { mtdSent += s.sent; mtdWon += s.won; }
     });
     document.getElementById('mtdCloseRate').textContent = mtdSent ? fmtPct(mtdWon / mtdSent) : '—';
+    refreshCommercialBids().catch(e => console.warn('commercial bids failed', e));
 
     // ---- Frank Emanuel (commercial) close rate / bids sent / open pipeline ----
     const frankStats = repFunnelStats('Frank Emanuel', monthStart);

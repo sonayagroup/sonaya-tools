@@ -581,6 +581,7 @@ body {
 .crm-temp-pick button[data-t="hot"][aria-pressed="true"] { background: var(--temp-hot-bg); border-color: var(--temp-hot); color: var(--temp-hot); }
 .crm-temp-pick button[data-t="warm"][aria-pressed="true"] { background: var(--status-warn-bg); border-color: var(--status-warn); color: var(--status-warn); }
 .crm-temp-pick button[data-t="cold"][aria-pressed="true"] { background: var(--temp-cold-bg); border-color: var(--temp-cold); color: var(--temp-cold); }
+.crm-card-permit { font-size: 12px; color: var(--text-secondary); margin: -4px 0 9px; line-height: 1.35; }
 .crm-card-contact { font-size: 12.5px; color: var(--text-secondary); margin: -4px 0 9px; overflow-wrap: anywhere; }
 .crm-card-contact a { color: var(--brand-teal); font-weight: 600; text-decoration: none; }
 .crm-quick { display: inline-flex; gap: 4px; flex: 0 0 auto; }
@@ -1646,6 +1647,9 @@ button.su-chip:hover { border-color: var(--brand-teal); }
       </div>
       <button type="button" class="crm-view-archived" onclick="openCrmArchivedModal()">View archived deals</button>
     </div>
+
+    <div class="section-title">Newly Issued Permits <span class="section-title-sub">— new homes and new commercial buildings permitted in unincorporated Bernalillo County, added every night. Call the builder (the buttons log it and move the card); drag to Plans Received when plans come in, or to Not Pursued. Untouched cards archive after 60 days.</span></div>
+    <div class="crm-board" id="crmPermitRow"></div>
 
     <div class="section-title">Prospecting Pipeline <span class="section-title-sub">— building the relationship, before plans arrive</span></div>
     <div class="crm-board" id="crmProspectRow"></div>
@@ -4227,14 +4231,20 @@ const CRM_PROSPECT_OUTCOMES = ['Prospecting On Hold', 'Dead Prospecting List', '
 const CRM_ESTIMATE_ACTIVE = ['Plans Received', 'Takeoff In Process', 'Estimate Completed'];
 const CRM_ESTIMATE_OUTCOMES = ['Estimate Lost', 'Estimate Won'];
 const CRM_ACTIVE_STAGES = new Set([...CRM_PROSPECT_ACTIVE, ...CRM_ESTIMATE_ACTIVE]);
-const CRM_ALL_STAGES = [...CRM_PROSPECT_ACTIVE, ...CRM_PROSPECT_OUTCOMES, ...CRM_ESTIMATE_ACTIVE, ...CRM_ESTIMATE_OUTCOMES];
+// Newly Issued Permits (12/11/2026, per Pranav): new residential + commercial building permits, added nightly by the
+// koala-permits edge function (Bernalillo County). Kept OUT of CRM_ACTIVE_STAGES on purpose: no Follow-Ups panel,
+// no Estimator Health, no 2-2-1 credit. Plans in hand -> drag the card to Plans Received.
+const CRM_PERMIT_ACTIVE = ['New Permit', 'Permit – Builder Contacted'];
+const CRM_PERMIT_OUTCOMES = ['Permit – Not Pursued'];
+const CRM_PERMIT_STAGES = new Set([...CRM_PERMIT_ACTIVE, ...CRM_PERMIT_OUTCOMES]);
+const CRM_ALL_STAGES = [...CRM_PROSPECT_ACTIVE, ...CRM_PROSPECT_OUTCOMES, ...CRM_ESTIMATE_ACTIVE, ...CRM_ESTIMATE_OUTCOMES, ...CRM_PERMIT_ACTIVE, ...CRM_PERMIT_OUTCOMES];
 // Closed/terminal stages a deal can never go stale in — mirrors TERMINAL_STAGES in koala-sales-tv.html
 // and koala-crm-followup-reminder (the daily stale-deal email), both of which intentionally do NOT
 // exclude 'Prospecting On Hold': an on-hold deal is still open, just paused, so it's still eligible to
 // be flagged stale if nobody's touched it in 90+ days (arguably more concerning, not less). Reconciled
 // 2026-09-29 — this file's Stale 90+ Days KPI previously used CRM_ACTIVE_STAGES instead, which excluded
 // On Hold deals and was the 2-vs-1 outlier of the three systems that all claim to share this rule.
-const CRM_TERMINAL_STAGES = new Set([...CRM_PROSPECT_OUTCOMES.filter(s => s !== 'Prospecting On Hold'), ...CRM_ESTIMATE_OUTCOMES]);
+const CRM_TERMINAL_STAGES = new Set([...CRM_PROSPECT_OUTCOMES.filter(s => s !== 'Prospecting On Hold'), ...CRM_ESTIMATE_OUTCOMES, ...CRM_PERMIT_OUTCOMES]);
 const CRM_STAGE_META = {
   'Prospecting List':        { accent: 'var(--cat-1)' },
   'Prospecting 1st Contact': { accent: 'var(--cat-1)' },
@@ -4248,6 +4258,9 @@ const CRM_STAGE_META = {
   'Estimate Completed':      { accent: 'var(--cat-4)' },
   'Estimate Lost':           { accent: 'var(--status-critical)', bg: 'var(--status-critical-bg)' },
   'Estimate Won':            { accent: 'var(--status-good)', bg: 'var(--status-good-bg)' },
+  'New Permit':              { accent: 'var(--cat-7)' },
+  'Permit – Builder Contacted': { accent: 'var(--cat-7)' },
+  'Permit – Not Pursued':    { accent: 'var(--status-critical)', bg: 'var(--status-critical-bg)' },
 };
 
 let crmDeals = [];
@@ -4801,6 +4814,7 @@ function crmHandleMarketFilterChange() {
 function renderCrmBoards() {
   const filtered = crmSearchFilteredDeals();
   const groups = crmDealsByStage(filtered);
+  if (document.getElementById('crmPermitRow')) renderPipelineBoard('crmPermitRow', CRM_PERMIT_ACTIVE, CRM_PERMIT_OUTCOMES, groups);
   renderPipelineBoard('crmProspectRow', CRM_PROSPECT_ACTIVE, CRM_PROSPECT_OUTCOMES, groups);
   renderPipelineBoard('crmEstimateRow', CRM_ESTIMATE_ACTIVE, CRM_ESTIMATE_OUTCOMES, groups);
   const status = document.getElementById('crmSearchStatus');
@@ -4873,6 +4887,10 @@ function crmQuickOpen(id, kind, btn, mode) {
     sub = `Moves to ${kind === 'won' ? 'Estimate Won' : 'Estimate Lost'}; follow-ups stop.`;
     go = kind === 'won' ? 'Mark won' : 'Mark lost'; if (kind === 'lost') goCls = 'go lost';
     ph = kind === 'won' ? 'Notes (optional)' : 'Why was it lost? (optional — price, timing, went with someone else…)';
+  } else if (mode === 'permit') {
+    title = `Log ${kind === 'email' ? 'an email' : 'a ' + CRM_QUICK[kind].verb} to the builder — ${d.name}`;
+    sub = `${d.stage === 'New Permit' ? 'Moves to Builder Contacted · ' : ''}next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_PERMIT_FOLLOWUP_DAYS)))} (${CRM_PERMIT_FOLLOWUP_DAYS} days).`;
+    go = `Log ${CRM_QUICK[kind].verb}`;
   } else if (mode === 'est') {
     title = `${kind === 'call' ? 'Log a call' : 'Log an email'} — ${d.name}`;
     sub = `Next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS)))} (${CRM_EST_FOLLOWUP_DAYS} days).`;
@@ -4916,7 +4934,7 @@ function crmQuickOpen(id, kind, btn, mode) {
     document.getElementById('crmQuickPopSub').textContent = crmTempSub(crmTempNext(d.stage, crmQuickTemp), day);
     ta.focus();
   });
-  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else crmQuickTouch(id, kind, btn, note, crmQuickTemp); };
+  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else if (mode === 'permit') crmPermitTouch(id, kind, note); else crmQuickTouch(id, kind, btn, note, crmQuickTemp); };
   goBtn.onclick = submit;
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } if (e.key === 'Escape') crmQuickClose(); });
   ta.focus();
@@ -4952,6 +4970,33 @@ async function crmQuickTouch(id, kind, btn, note, temp) {
   } catch (e) {
     crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
     document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = false; });
+  }
+}
+// Newly Issued Permits (12/11/2026): call / email / visit the builder -> Builder Contacted, next follow-up in 7 days. Undo restores it.
+// Logged as "… builder (permit)", so it is not a prospecting touch (permit cards are leads, not prospects).
+const CRM_PERMIT_FOLLOWUP_DAYS = 7;
+function crmPermitQuickHtml(d) {
+  if (!CRM_PERMIT_ACTIVE.includes(d.stage)) return '';
+  return `<div class="crm-quick" onclick="event.stopPropagation()" ondragstart="event.stopPropagation()">${Object.keys(CRM_QUICK).map(k => `<button type="button" draggable="false" title="${CRM_QUICK[k].label} the builder — ${d.stage === 'New Permit' ? 'moves to Builder Contacted, ' : ''}next follow-up in ${CRM_PERMIT_FOLLOWUP_DAYS} days" aria-label="${CRM_QUICK[k].label} the builder for ${crmEsc(d.name)}" class="qk" onclick="crmQuickOpen('${d.id}','${k}',this,'permit')">${CRM_QSVG[k]}</button>`).join('')}</div>`;
+}
+async function crmPermitTouch(id, kind, note) {
+  const d = crmDeals.find(x => x.id === id);
+  if (!d || !CRM_PERMIT_ACTIVE.includes(d.stage)) return;
+  const to = 'Permit – Builder Contacted', q = CRM_QUICK[kind], nowIso = new Date().toISOString();
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, last_activity_at: d.last_activity_at || null };
+  const fu = crmBizDate(suAddDays(localTodayISO(), CRM_PERMIT_FOLLOWUP_DAYS));
+  const inStage = crmDeals.filter(x => x.stage === to && x.id !== id);
+  const actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
+  const detail = `${q.icon} ${q.label} builder (permit) — ${d.stage === to ? 'still Builder Contacted' : 'New Permit → Builder Contacted'} · next follow-up ${suShort(fu)}${note ? ' — ' + note : ''}`;
+  try {
+    await crmUpdateDeal(id, Object.assign({ stage: to, next_followup_date: fu, updated_at: nowIso, last_activity_at: nowIso }, d.stage === to ? {} : { position: inStage.length ? Math.max(...inStage.map(x => Number(x.position) || 0)) + 1 : 0 }));
+    const res = await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' }, body: JSON.stringify({ deal_id: id, actor, action: 'note', detail }) });
+    const act = res.ok ? (await res.json())[0] : null;
+    crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
+    crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · Builder Contacted · next follow-up ${new Date(fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(fu)}</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
+    await renderCrmTab();
+  } catch (e) {
+    crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
   }
 }
 // Estimate Completed (12/1/2026): followed up -> next follow-up in 14 days; Won / Lost close the deal. Undo restores it.
@@ -5063,12 +5108,13 @@ function crmCardHtml(d) {
     ${crmTempChip(d) ? `<div style="margin-bottom:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">${d.market ? crmMarketBadge(d.market) : ''}${crmTempChip(d)}</div>` : marketHtml}
     <div class="crm-card-name">${crmEsc(d.name)}${notesIcon}</div>
     ${crmContactHtml(d)}
+    ${CRM_PERMIT_STAGES.has(d.stage) && d.notes ? `<div class="crm-card-permit">${crmEsc(d.notes.split('\n')[0].slice(0, 140))}</div>` : ''}
     ${valueHtml}
     <div class="crm-card-meta">
       ${crmAvatarRow(d.reps)}
       <div class="crm-badge-row">${followup}${due}${age}</div>
     </div>
-    ${crmQuickHtml(d)}${crmEstQuickHtml(d)}
+    ${crmQuickHtml(d)}${crmEstQuickHtml(d)}${crmPermitQuickHtml(d)}
   </div>`;
 }
 function crmColumn(stageName, deals) {
@@ -5555,6 +5601,7 @@ async function renderCrmTab() {
   const repProspect = {}, repEstimate = {};
   crmDeals.forEach(d => {
     const isProspect = CRM_PROSPECT_ACTIVE.includes(d.stage) || CRM_PROSPECT_OUTCOMES.includes(d.stage);
+    if (CRM_PERMIT_STAGES.has(d.stage)) return;
     (d.reps || []).forEach(m => {
       if (EXCLUDED_REPS.has(m)) return;
       if (isProspect) repProspect[m] = (repProspect[m] || 0) + 1;
@@ -10489,7 +10536,7 @@ function pdActKind(detail) {
   const hits = [
     ['email', /\b(e-?mail(ed|s|ing)?)\b/i],
     ['call', /\b(call(ed|ing)?|phoned?|voice ?mail|left (a )?(message|vm)|spoke (with|to)|talked (with|to))\b/i],
-    ['visit', /\b(visit(ed)?|stopped (by|in)|dropped (off|by)|in[- ]person|met (with|at)|walk-?in|site visit|drove by)\b/i],
+    ['visit', /\b(visit(ed)?|stopped (by|in)|dropped (off|by)|in[- ]person|met (with|at)|walk-?in|site visit|drove by|sw[ui]ng by|went (to|by|out to))\b/i],
   ].map(([k, re]) => { const m = re.exec(s); return m ? [k, m.index] : null; }).filter(Boolean).sort((a, b) => a[1] - b[1]);
   return hits.length ? hits[0][0] : 'other';
 }
@@ -10507,8 +10554,10 @@ function pdExisting(rep, day, src) {
     if (!(PD_PROSPECT_STAGES.has(d.stage) || /Prospect|(?:List|1st Contact|2nd Contact|3rd Contact|On Hold) →|still (?:1st|2nd|3rd) Contact/.test(a.detail || ''))) continue;
     if (d.created_at && pdLocalDay(d.created_at) === day) continue;   // a new contact's card, not an existing prospect
     if (/^2-2-1\b/.test(String(a.detail || '').trim())) continue;     // old "2-2-1 call: …" notes mirror a 2-2-1 entry — counting both doubled it
-    const kind = pdActKind(a.detail), prev = seen.get(d.id);
-    if (!prev || (prev.kind === 'other' && kind !== 'other')) seen.set(d.id, { d, kind, at: a.created_at, detail: a.detail });
+    // 12/11/2026: a call / email / visit BUTTON entry decides the kind; words in a typed note only when no button was used
+    // that day (Mike's 🚶 visit on 12/9 was being read as a call because his note on the same card said "spoke with").
+    const kind = pdActKind(a.detail), btn = /^(📞|✉|🚶)/.test(String(a.detail || '').trim()), rank = btn ? 2 : kind !== 'other' ? 1 : 0, prev = seen.get(d.id);
+    if (!prev || rank > prev.rank) seen.set(d.id, { d, kind, rank, at: a.created_at, detail: a.detail });
   }
   return [...seen.values()];
 }

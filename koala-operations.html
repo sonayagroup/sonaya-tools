@@ -1155,6 +1155,10 @@ body.of-touring { overflow-x: hidden; }
 .cb-list { margin-top: 4px; }
 .cb-list summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--brand-teal); padding: 6px 0; }
 .cb-name { white-space: normal; min-width: 160px; }
+.cb-sub { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 4px 0 8px; }
+.cb-click { cursor: pointer; }
+.cb-click:hover td { background: var(--brand-teal-light); }
+.cb-late { color: var(--status-critical); font-weight: 600; }
 .cb-st.won { color: var(--status-good); font-weight: 600; }
 .cb-st.lost { color: var(--text-muted); }
 @media (max-width: 900px) { .cb-grid { grid-template-columns: 1fr; } }
@@ -1504,7 +1508,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
     <div class="section-title" id="nmTitle">On the Books — Next Month <span class="section-title-sub">— install jobs on the ServiceMinder calendar for next month, valued at their accepted proposal</span></div>
     <div class="callout-row" id="nmRow"></div>
 
-    <div class="section-title">Commercial Bids <span class="section-title-sub">— ServiceMinder proposals whose service is B2B or Commercial (New Installation or Retrofit), by the date each was sent (voided ones left out). Goal: bid $30M a year and win 15% of it.</span></div>
+    <div class="section-title">Commercial Bids <span class="section-title-sub">— ServiceMinder proposals whose service is B2B or Commercial (New Installation or Retrofit), by the date each was sent (voided ones left out). Goal: bid $30M a year and win 15% of it. Below the period tiles: bids still open, and upcoming bids in the CRM not sent yet.</span></div>
     <div class="cb-root" id="cbSalesRoot"></div>
 
     <div class="section-title">Leads &amp; Sales Performance by Period <span class="section-title-sub">— Revenue, Invoices, and Avg Deal Size are checked to the penny against ServiceMinder's own reports. Estimates Sent and Close Rate are computed here from a raw proposals pull, cohorted by the date each estimate was sent, and reflect that cohort's status as of today.</span></div>
@@ -8563,7 +8567,7 @@ const CB_GOAL_YEAR = 30000000, CB_WIN_GOAL = 0.15;
 const CB_SERVICES = ['B2B New Installation', 'B2B Retrofit', 'Commercial New Installation', 'Commercial Retrofit'];
 const CB_WON = new Set(['Accepted', 'Scheduled', 'Invoiced', 'Complete']);
 const CB_LOST = new Set(['Declined', 'Expired']);
-let cb = { range: 'ytd', from: '', to: '', svc: null, svcAt: 0, svcLoading: false, svcErr: null, props: null, propsLoading: false, propsErr: null, series: {} };
+let cb = { range: 'ytd', from: '', to: '', svc: null, svcAt: 0, svcLoading: false, svcErr: null, props: null, propsLoading: false, propsErr: null, series: {}, dealsLoading: false, dealsAt: 0 };
 
 function cbE(s) { return crmEsc(s == null ? '' : String(s)); }
 function cbAddDays(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
@@ -8697,6 +8701,49 @@ function cbListHtml(s) {
     ${rows.map(b => `<tr><td>${cbShort(b.sent)}</td><td class="cb-name">${cbE(b.name)}</td><td>${cbE(b.owner)}</td><td>${/New/.test(b.svc) ? 'New construction' : 'Retrofit'}</td><td>${fmtMoney(b.value)}</td><td><span class="cb-st ${b.won ? 'won' : b.lost ? 'lost' : ''}">${b.won ? '✓ ' : b.lost ? '✕ ' : ''}${cbE(b.status)}</span></td></tr>`).join('')}
     </tbody></table></div></details>`;
 }
+// Open bids (12/11/2026, per Pranav — "future bids, not closed"): commercial proposals still Open in ServiceMinder,
+// whatever date they were sent — a live snapshot, so the period buttons don't apply.
+function cbOpenBids(props) {
+  const today = localTodayISO(), out = [];
+  for (const p of props) {
+    const [value, status, , owner, , sent, name, id] = p;
+    if (status !== 'Open') continue;
+    const svc = cb.svc.get(String(id)); if (!svc) continue;
+    const d = parseSMDate(sent), iso = d ? isoDate(d) : null;
+    out.push({ value: Number(value) || 0, owner: cbRep(owner), sent: iso, age: iso ? cbDays(iso, today) - 1 : null, name, svc });
+  }
+  return out.sort((a, b) => b.value - a.value);
+}
+// Upcoming bids: estimating deals in the CRM that haven't been sent yet (Plans Received / Takeoff In Process), by bid due date.
+function cbUpcoming() {
+  const deals = (typeof crmDeals !== 'undefined' && crmDeals.length) ? crmDeals : null;
+  if (!deals) {
+    if (!cb.dealsLoading && Date.now() - cb.dealsAt > 60000) {
+      cb.dealsLoading = true; cb.dealsAt = Date.now();
+      crmFetchDeals().then(rows => { if (!crmDeals.length) { crmDeals = rows; crmLoaded = true; } }).catch(() => {}).finally(() => { cb.dealsLoading = false; cbRender(); });
+    }
+    return null;
+  }
+  return deals.filter(d => !d.archived && ['Plans Received', 'Takeoff In Process'].includes(d.stage))
+    .sort((a, b) => (a.due_date || '9999').localeCompare(b.due_date || '9999') || String(a.name).localeCompare(String(b.name)));
+}
+function cbFutureTiles(open, up) {
+  const today = localTodayISO(), openV = open.reduce((t, b) => t + b.value, 0), old = open.filter(b => b.age != null && b.age > 30);
+  const upDue = up ? up.filter(d => d.due_date && d.due_date >= today) : [], upLate = up ? up.filter(d => d.due_date && d.due_date < today && !d.due_complete) : [];
+  const nextDue = upDue[0];
+  return `<div class="kpi-summary cb-tiles">
+    ${kpiTile('Open bids — awaiting a decision', fmtMoneyCompact(openV), `${open.length} bid${open.length === 1 ? '' : 's'}${old.length ? ` · ${old.length} sent 30+ days ago (${fmtMoneyCompact(old.reduce((t, b) => t + b.value, 0))})` : ''}`, 'neutral')}
+    ${kpiTile('Upcoming bids — not sent yet', up ? String(up.length) : '…', !up ? 'loading the CRM…' : `${upDue.length} due ahead${nextDue ? ` · next ${cbShort(nextDue.due_date)}` : ''}${upLate.length ? ` · ${upLate.length} past due` : ''} · Plans Received + Takeoff In Process`, upLate.length ? 'bad' : 'neutral')}
+  </div>`;
+}
+function cbFutureLists(open, up) {
+  const today = localTodayISO();
+  const openRows = open.map(b => `<tr><td class="cb-name">${cbE(b.name)}</td><td>${cbE(b.owner)}</td><td>${/New/.test(b.svc) ? 'New construction' : 'Retrofit'}</td><td>${b.sent ? cbShort(b.sent) : '—'}${b.age != null ? ` <span class="cb-muted">(${b.age}d)</span>` : ''}</td><td>${fmtMoney(b.value)}</td></tr>`).join('');
+  const upRows = (up || []).map(d => { const late = d.due_date && d.due_date < today && !d.due_complete;
+    return `<tr class="cb-click" onclick="openCrmDealModal('${d.id}')"><td class="cb-name">${cbE(d.name)}</td><td>${cbE((d.reps || []).map(r => EXCLUDED_REPS.has(r) ? 'Other' : r).join(', ') || 'Unassigned')}</td><td>${cbE(d.stage)}</td><td${late ? ' class="cb-late"' : ''}>${d.due_date ? cbShort(d.due_date) + (late ? ' — past due' : '') : '—'}</td></tr>`; }).join('');
+  return `<details class="cb-list cb-open-list"><summary>Open bids awaiting a decision (${open.length}) — largest first</summary>${open.length ? `<div class="store-table-wrap"><table class="store-table"><thead><tr><th>Customer</th><th>Rep</th><th>Type</th><th>Sent (days ago)</th><th>Value</th></tr></thead><tbody>${openRows}</tbody></table></div>` : '<div class="cb-muted">None open.</div>'}</details>
+    <details class="cb-list cb-up-list"><summary>Upcoming bids not sent yet (${up ? up.length : '…'}) — soonest due first</summary>${up && up.length ? `<div class="store-table-wrap"><table class="store-table"><thead><tr><th>Project</th><th>Rep</th><th>Stage</th><th>Bid due</th></tr></thead><tbody>${upRows}</tbody></table></div><div class="cb-muted" style="margin-top:6px">Tap a row to open the deal. No $ amounts yet — the value is set when the estimate is sent.</div>` : `<div class="cb-muted">${up ? 'Nothing in Plans Received or Takeoff In Process.' : 'Loading…'}</div>`}</details>`;
+}
 function cbRender() {
   const roots = [['cbSalesRoot', false], ['cbCrmRoot', true]].map(([id, compact]) => [document.getElementById(id), compact, id]).filter(r => r[0]);
   if (!roots.length) return;
@@ -8712,13 +8759,14 @@ function cbRender() {
       body = `<div class="cb-muted cb-wait">Service types are still syncing from ServiceMinder — check back in a few minutes.</div>`;
     } else {
       const rg = cbRange(), s = cbCompute(props, rg.from, rg.to);
-      body = cbTiles(s, rg) + (compact
+      const open = cbOpenBids(props), up = cbUpcoming();
+      body = cbTiles(s, rg) + `<div class="cb-sub">Still ahead — open bids and bids not sent yet (right now, not tied to the period above)</div>` + cbFutureTiles(open, up) + (compact
         ? `<div class="cb-muted">B2B and Commercial (new installation + retrofit) proposals sent ${cbE(rg.label)}. <a href="#" onclick="document.querySelector('.tab-btn[data-tab=&quot;sales&quot;]').click();setTimeout(()=>{const r=document.getElementById('cbSalesRoot');if(r)r.scrollIntoView({block:'start'});},300);return false;">Reps and every bid on Sales Performance ›</a></div>`
-        : `${cbRepsHtml(s)}${cbListHtml(s)}`);
+        : `${cbRepsHtml(s)}${cbFutureLists(open, up)}${cbListHtml(s)}`);
     }
-    const openList = root.querySelector('details.cb-list[open]');
+    const openLists = [...root.querySelectorAll('details.cb-list[open]')].map(d => d.className);
     root.innerHTML = cbToolbar(id) + body;
-    if (openList) { const d = root.querySelector('details.cb-list'); if (d) d.open = true; }
+    openLists.forEach(c => { const d = root.querySelector('details.' + c.trim().split(/\s+/).join('.')); if (d) d.open = true; });
     if (keep) { const el = document.getElementById(keep); if (el) el.focus(); }
   }
 }

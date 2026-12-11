@@ -7881,6 +7881,7 @@ function trMyName() { return currentUser ? currentUser.name : ''; }
 
 // ---------- access ----------
 async function trCheckAccess() {
+  if (TR.me && TR.me.user_id !== currentUser.id) Object.assign(TR, { role: null, me: null, loaded: false, view: 'home', who: null, work: {}, users: null, lesson: null, quiz: null, review: null, sim: null, ask: null, edit: null, qedit: null, drawer: false });
   try {
     const { data, error } = await sbClient.from('train_members').select('user_id,name,role,active,started_on').eq('user_id', currentUser.id).maybeSingle();
     TR.role = !error && data && data.active ? data.role : null; TR.me = TR.role ? data : null;
@@ -8005,7 +8006,7 @@ function trStuck(uid) { // same lesson's quiz failed twice or more
 
 // ---------- markdown (escaped first; a small, safe subset) ----------
 function trInline(s) {
-  return s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])_([^_]+)_(?=[\s).,;:]|$)/g, '$1<i>$2</i>')
+  return s.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/(^|[\s(])_([^_]+)_(?=[\s).,;:]|$)/g, '$1<i>$2</i>').replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,;:]|$)/g, '$1<i>$2</i>')
     .replace(/\[([^\]]+)\]\(((?:https?:\/\/|#)[^)\s]+)\)/g, (m, t, u) => `<a href="${u}" ${u[0] === '#' ? '' : 'target="_blank" rel="noopener"'}>${t}</a>`);
 }
 function trMd(md) {
@@ -8062,7 +8063,7 @@ function trDiagram(k) {
 }
 
 // ---------- shell ----------
-function trOpen() { if (!TR.loaded) trLoad(); else { trRender(); trLoad(true); } }
+function trOpen() { trRender(); trLoad(TR.loaded); }
 function trGo(view, extra) { Object.assign(TR, { view }, extra || {}); trRender(); const r = document.getElementById('trRoot'); if (r) r.scrollIntoView({ block: 'start' }); window.scrollTo(0, 0); }
 function trShowTab() { const b = document.getElementById('trTabBtn'); if (b) b.click(); }
 function trOpenLesson(id) { trShowTab(); trGo('lesson', { lesson: id, quiz: null, edit: null }); }
@@ -8070,7 +8071,9 @@ function trRender() {
   const root = document.getElementById('trRoot'); if (!root || !TR.role) return;
   if (!TR.loaded) { root.innerHTML = TR.err ? `<div class="connection-banner"><span class="banner-icon">&#9888;</span><span>Couldn’t load Training (${trE(TR.err)}). <a href="#" onclick="trLoad();return false;">Try again</a></span></div>` : `<div class="connection-banner"><span class="banner-icon">&#9432;</span><span>Loading Training…</span></div>`; return; }
   const a = document.activeElement, keep = a && root.contains(a) && a.id && /INPUT|TEXTAREA|SELECT/.test(a.tagName) ? { id: a.id, s: a.selectionStart, e: a.selectionEnd } : null;
-  const uid = trIsMgr() ? TR.who : currentUser.id, rv = uid ? trReviewItems(uid).filter(x => x.isDue).length : 0;
+  // background reloads re-render this page; keep whatever the person has typed or picked so far
+  const typed = {}; root.querySelectorAll('input[id],textarea[id],select[id]').forEach(el => { if (el.type === 'checkbox' || el.type === 'radio') return; if (el.tagName === 'SELECT' ? el.value !== '' && el.value !== (el.querySelector('option[selected]') || {}).value : el.value !== el.defaultValue) typed[el.id] = el.value; });
+  const rv = trReviewItems(currentUser.id).filter(x => x.isDue).length;
   const pending = TR.asks.filter(x => x.escalated_at && !x.answer).length;
   const views = [['home', 'Home'], ['lessons', 'Lessons'], ['sims', 'Practice calls'], ['checklist', '4-week checklist'], ['questions', 'Questions & answers']];
   if (trIsMgr()) views.push(['manager', `Manager view${pending ? ' (' + pending + ')' : ''}`]);
@@ -8088,6 +8091,7 @@ function trRender() {
     else if (TR.view === 'manager' && trIsMgr()) body = trManagerHtml();
   } catch (e) { body = `<div class="tr-warn">Something went wrong showing this page: ${trE(e.message)}</div>`; }
   root.innerHTML = trAskHtml() + nav + body;
+  for (const [id, v] of Object.entries(typed)) { const el = document.getElementById(id); if (el && root.contains(el)) el.value = v; }
   if (keep) { const el = document.getElementById(keep.id); if (el) { el.focus(); try { el.setSelectionRange(keep.s, keep.e); } catch (e) { } } }
 }
 
@@ -8204,7 +8208,7 @@ function trLessonHtml() {
 async function trMarkRead(id) { try { await trSetProg(currentUser.id, 'lesson:' + id, { status: 'passed' }); trToast('Marked as read'); } catch (e) { } trRender(); }
 function trQuizHtml(l, qs, st) {
   const z = TR.quiz && TR.quiz.lesson === l.id ? TR.quiz : null;
-  const mgrTools = trIsMgr() ? `<div class="tr-btnrow"><button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="TR.qedit={lesson:${trJ(l.id)},id:null};trRender()">+ Add question</button></div>${TR.qedit && TR.qedit.lesson === l.id ? trQEditHtml(l) : ''}` : '';
+  const mgrTools = trIsMgr() ? `<div class="tr-btnrow"><button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="trQeReset();TR.qedit={lesson:${trJ(l.id)},id:null};trRender()">+ Add question</button></div>${TR.qedit && TR.qedit.lesson === l.id ? trQEditHtml(l) : ''}` : '';
   if (!qs.length) return `<h3 class="tr-h">Check your understanding</h3><div class="su-item-meta">No questions yet.</div>${mgrTools}`;
   const graded = z && z.graded;
   const head = `<h3 class="tr-h">Check your understanding <span class="su-h-sub">${qs.length} questions · ${TR_PASS}% to pass${st.s === 'passed' && !z ? ` · you passed with ${Math.round(st.score)}%` : ''}</span></h3>`;
@@ -8243,7 +8247,7 @@ function trReviewHtml() {
     <div class="tr-btnrow">${z.graded ? `<button class="crm-btn crm-btn-primary" onclick="TR.review=null;trGo('home')">Done</button>` : `<button class="crm-btn crm-btn-primary" onclick="trGradeReview()">Check my answers</button>`}</div></div>`;
 }
 async function trGradeReview() {
-  const z = TR.review; const qs = z.order.map(id => TR.questions.find(q => q.id === id)).filter(Boolean);
+  const z = TR.review; if (!z) return; const qs = z.order.map(id => TR.questions.find(q => q.id === id)).filter(Boolean);
   if (qs.some(q => z.picks[q.id] == null)) { trToast('Answer every question first'); return; }
   z.graded = true; const rows = qs.map(q => ({ user_id: currentUser.id, question_id: q.id, correct: z.picks[q.id] === q.answer, mode: 'review' }));
   const { error } = await sbClient.from('train_attempts').insert(rows);
@@ -8334,7 +8338,7 @@ function trManagerHtml() {
   const t = trTrainees(), who = TR.members.find(m => m.user_id === TR.who && m.role === 'trainee');
   const pending = TR.asks.filter(a => a.escalated_at && !a.answer), recent = TR.asks.slice(0, 12);
   if (!TR.users && !TR.usersLoading && currentUser.role === 'admin') trLoadUsers();
-  const users = TR.users || [];
+  const users = TR.users || [], newsL = (document.getElementById('trNewsL') || {}).value || '';
   let detail = '';
   if (who) {
     const uid = who.user_id, ql = trQuizLessons(), w = TR.work[uid] || {}, weak = trWeakSpots(uid), stuck = trStuck(uid);
@@ -8360,7 +8364,7 @@ function trManagerHtml() {
       ${currentUser.role === 'admin' ? (TR.usersLoading ? '<div class="su-item-meta">Loading logins…</div>' : '') : '<div class="su-item-meta">Only Pranav or Jacob (admins) can add a trainee.</div>'}</div>
     ${detail}
     <div class="su-panel" style="margin-top:16px"><h3>Post a “What’s new”</h3><div class="su-item-meta">For a change the Office Manager must not miss (a new rebate amount, a new rule). Optionally attach a quiz question to check they read it.</div>
-      <div class="tr-addrow"><input id="trNewsN" class="tr-in" placeholder="What changed?" style="flex:2"><select id="trNewsL" class="tr-in tr-sel" onchange="trRender()"><option value="">Lesson (optional)</option>${TR.lessons.map(l => `<option value="${trE(l.id)}">${trE(l.title)}</option>`).join('')}</select><select id="trNewsQ" class="tr-in tr-sel"><option value="">Check question (optional)</option>${TR.questions.map(q => `<option value="${trE(q.id)}">${trE(q.prompt.slice(0, 70))}</option>`).join('')}</select><button class="crm-btn crm-btn-primary crm-btn-xs" onclick="trPostNews()">Post</button></div></div>
+      <div class="tr-addrow"><input id="trNewsN" class="tr-in" placeholder="What changed?" style="flex:2"><select id="trNewsL" class="tr-in tr-sel" onchange="trRender()"><option value="">Lesson (optional)</option>${TR.lessons.map(l => `<option value="${trE(l.id)}">${trE(l.title)}</option>`).join('')}</select><select id="trNewsQ" class="tr-in tr-sel"><option value="">Check question (optional)</option>${TR.questions.filter(q => !newsL || q.lesson_id === newsL).map(q => `<option value="${trE(q.id)}">${trE(q.prompt.slice(0, 70))}</option>`).join('')}</select><button class="crm-btn crm-btn-primary crm-btn-xs" onclick="trPostNews()">Post</button></div></div>
     <div class="su-panel" style="margin-top:16px"><h3>Recent questions asked</h3>${recent.map(a => `<div class="tr-qa"><b>${trE(a.question)}</b><div class="su-item-meta">${trE(a.asked_by || '')} · ${trShort(a.created_at)} · ${a.found === false ? 'guide had no answer' : 'answered by the guide'}${a.helpful === true ? ' · 👍' : a.helpful === false ? ' · asked a manager' : ''}${a.answer ? ' · answered by ' + trE(a.answered_by || '') : ''}</div></div>`).join('') || '<div class="su-item-meta">None yet.</div>'}</div>`;
 }
 async function trAnswer(id) {
@@ -8378,7 +8382,7 @@ async function trAddTrainee() {
   const u = (TR.users || []).find(x => x.id === id); if (!u) return;
   const { data, error } = await sbClient.from('train_members').insert({ user_id: id, name: u.name.split(' ')[0], role: 'trainee', started_on: d }).select();
   if (error) { trToast('Couldn’t add — ' + error.message); return; }
-  TR.members.push(data[0]); TR.who = id; trLoadWork(); trToast(u.name + ' added'); trRender();
+  TR.members.push(data[0]); TR.who = id; document.getElementById('trNewT').value = ''; trLoadWork(); trToast(u.name + ' added'); trRender();
 }
 async function trToggleTrainee(id) {
   const m = TR.members.find(x => x.user_id === id); if (!m) return;
@@ -8391,7 +8395,7 @@ async function trPostNews() {
   const row = { note, lesson_id: (document.getElementById('trNewsL') || {}).value || null, question_id: (document.getElementById('trNewsQ') || {}).value || null, created_by: trMyName() };
   const { data, error } = await sbClient.from('train_updates').insert(row).select();
   if (error) { trToast('Couldn’t post — ' + error.message); return; }
-  TR.updates.unshift(data[0]); trToast('Posted'); trRender();
+  TR.updates.unshift(data[0]); ['trNewsN', 'trNewsL', 'trNewsQ'].forEach(k => { const el = document.getElementById(k); if (el) el.value = ''; }); trToast('Posted'); trRender();
 }
 
 // ---------- editing (managers) ----------
@@ -8411,7 +8415,7 @@ async function trSaveLesson(id) {
   if (note) { const r = await sbClient.from('train_updates').insert({ note, lesson_id: id, created_by: trMyName() }).select(); if (!r.error) TR.updates.unshift(r.data[0]); }
   TR.edit = null; trToast('Lesson saved'); trRender();
 }
-function trQRowMgr(q) { return `<div class="tr-qm"><span>${trE(q.prompt)}</span><span class="su-item-meta">✓ ${trE(q.options[q.answer] || '')}</span><button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="TR.qedit={lesson:${trJ(q.lesson_id)},id:${trJ(q.id)}};trRender()">Edit</button></div>`; }
+function trQRowMgr(q) { return `<div class="tr-qm"><span>${trE(q.prompt)}</span><span class="su-item-meta">✓ ${trE(q.options[q.answer] || '')}</span><button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="trQeReset();TR.qedit={lesson:${trJ(q.lesson_id)},id:${trJ(q.id)}};trRender()">Edit</button></div>`; }
 function trQEditHtml(l) {
   const q = TR.qedit.id ? TR.questions.find(x => x.id === TR.qedit.id) : { prompt: '', options: ['', '', '', ''], answer: 0, explain: '' };
   return `<div class="tr-qe"><label class="tr-lbl">Question</label><input id="trQeP" class="tr-in" value="${trE(q.prompt)}">
@@ -8419,6 +8423,8 @@ function trQEditHtml(l) {
     <label class="tr-lbl">Why (shown after they answer)</label><input id="trQeX" class="tr-in" value="${trE(q.explain || '')}">
     <div class="tr-btnrow"><button class="crm-btn crm-btn-primary crm-btn-xs" onclick="trSaveQ(${trJ(l.id)})">Save question</button>${TR.qedit.id ? `<button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="trRetireQ(${trJ(TR.qedit.id)})">Remove question</button>` : ''}<button class="crm-btn crm-btn-secondary crm-btn-xs" onclick="TR.qedit=null;trRender()">Cancel</button></div></div>`;
 }
+// switching to another question: drop what was typed for the previous one
+function trQeReset() { document.querySelectorAll('.tr-qe input').forEach(el => { el.value = el.defaultValue; }); }
 async function trSaveQ(lessonId) {
   const raw = [0, 1, 2, 3].map(i => document.getElementById('trQeO' + i).value.trim()), pick = +((document.querySelector('input[name="trQeA"]:checked') || {}).value || 0);
   const options = raw.filter(Boolean), answer = options.indexOf(raw[pick]);

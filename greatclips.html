@@ -1777,7 +1777,7 @@ async function loadBirthdays(){
   }catch(e){console.error('Birthday widget error',e);}
 }
 
-window.onload=()=>{ gcAuthStart(); Promise.all([loadData(),loadGoogleData().catch(e=>{console.error("Google data load failed",e);})]).then(([b])=>gcAuthStart().then(()=>{onBoot(b);loadRecaps();qodRender();qodLoad();loadDailyKpiNotes().then(()=>{try{renderDailyKpiNotes();}catch(e){} try{const rc=$("#recap");if(rc&&rc.classList.contains("active"))renderRecap();}catch(e){}});loadBirthdays();})).catch(e=>$("#emptyBanner").innerHTML='<div class="banner warn">Could not load data from Supabase: '+e.message+'</div>'); };
+window.onload=()=>{ gcAuthStart(); Promise.all([loadData(),loadGoogleData().catch(e=>{console.error("Google data load failed",e);})]).then(([b])=>gcAuthStart().then(()=>{onBoot(b);loadRecaps();qodRender();qodLoad();loadDailyKpiNotes().then(()=>{try{renderDailyKpiNotes();}catch(e){} try{const mg=$("#manager");if(mg&&mg.classList.contains("active")&&typeof renderManager==="function")renderManager();}catch(e){} try{const rc=$("#recap");if(rc&&rc.classList.contains("active"))renderRecap();}catch(e){}});loadBirthdays();})).catch(e=>$("#emptyBanner").innerHTML='<div class="banner warn">Could not load data from Supabase: '+e.message+'</div>'); };
 
 // WEEKS includes every week_ending with any rolled-up data, including the current
 // in-progress GC week (Sat–Fri) whose week_ending Friday hasn't happened yet — that entry
@@ -2838,6 +2838,34 @@ function saveDailyKpiNote(salonId,date){
       return {ok:true};
     });
 }
+// Out-of-standard flags for one salon-day (DAY.SAL row + DAY.STY rows). Shared by the Daily KPI Notes card and the
+// manager checklist, which requires a note on every flag (Daily Five "Review yesterday's flags", from GM_KPI_REQ_START).
+// Stylists with under 1 floor hour (AMs, receptionists, admin-only shifts) aren't flagged; "no break" only on shifts over 6 hrs.
+function dknFlags(s,styRows){
+  const salonFlags=[],styFlags=[];
+  if(s){
+    if(typeof s[6]==="number"&&kpi("payroll",s[6])==="kr")salonFlags.push({metric:"payrollPct",label:"Payroll %",reason:s[6].toFixed(1)+"% (over 40% target)"});
+    if(typeof s[8]==="number"&&kpi("cuts",s[8])==="kr")salonFlags.push({metric:"cutsHr",label:"CPH",reason:s[8].toFixed(1)+" (below 2.0)"});
+    if(typeof s[11]==="number"&&kpi("wait15",s[11])==="kr")salonFlags.push({metric:"waitOver15Pct",label:"Wait >15%",reason:s[11].toFixed(1)+"% (≥19%)"});
+    if(typeof s[14]==="number"&&s[14]<-10)salonFlags.push({metric:"cashOverShort",label:"Cash Short",reason:"−$"+Math.abs(s[14]).toFixed(2)+" short (over $10 threshold)"});
+  }
+  (styRows||[]).forEach(r=>{
+    if(!(typeof r[1]==="number"&&r[1]>=1))return;
+    const hrs=(+r[1]||0)+(+r[12]||0)+(+r[13]||0),reasons=[];
+    if(typeof r[2]==="number"&&kpi("payroll",r[2])==="kr")reasons.push("Payroll "+r[2].toFixed(1)+"% (>41%)");
+    if(typeof r[3]==="number"&&kpi("cuts",r[3])==="kr")reasons.push("CPH "+r[3].toFixed(1)+" (<2.0)");
+    if(typeof r[9]==="number"&&kpi("avghc",r[9])==="kr")reasons.push("Avg HC "+r[9].toFixed(1)+" min (≥19)");
+    if(typeof r[14]==="number"&&r[14]===0&&hrs>6)reasons.push("No unpaid break taken ("+hrs.toFixed(1)+" hrs)");
+    if(typeof r[15]==="number"&&r[15]>0&&r[15]<20)reasons.push("Break only "+r[15]+" min (<20)");
+    if(reasons.length)styFlags.push({name:r[0],reasons});
+  });
+  return {salonFlags,styFlags};}
+// Notes still missing for a salon's data day dd: {need, missing:[labels]} or null when there's no data for that day.
+function dknGap(sid,dd){const D0=(DATA.days||{})[dd];if(!D0)return null;const s=(D0.SAL||[]).find(r=>String(r[0])===String(sid));if(!s)return null;
+  const {salonFlags,styFlags}=dknFlags(s,(D0.STY||{})[sid]||[]);const sv=(typeof dailyKpiNotes!=="undefined"&&dailyKpiNotes[sid+"|"+dd])||{};
+  const k=typeof sv.kpi_flags==="string"?safeParse(sv.kpi_flags):(sv.kpi_flags||{}),t=typeof sv.stylist_flags==="string"?safeParse(sv.stylist_flags):(sv.stylist_flags||{});
+  const miss=salonFlags.filter(f=>!String(k[f.metric]||"").trim()).map(f=>f.label).concat(styFlags.filter(f=>!String(t[f.name]||"").trim()).map(f=>f.name));
+  return {need:salonFlags.length+styFlags.length,missing:miss};}
 function renderDailyKpiNotes(){
   const card=$("#dailyKpiNotesCard"),host=$("#dknFlags");
   if(!card||!host)return;
@@ -2849,25 +2877,7 @@ function renderDailyKpiNotes(){
   const saved=dailyKpiNotes[sid+"|"+dt]||{};
   const kpiSaved=typeof saved.kpi_flags==="string"?safeParse(saved.kpi_flags):(saved.kpi_flags||{});
   const stySaved=typeof saved.stylist_flags==="string"?safeParse(saved.stylist_flags):(saved.stylist_flags||{});
-  // 1. Salon-level KPI flags
-  const salonFlags=[];
-  if(s){
-    if(typeof s[6]==="number"&&kpi("payroll",s[6])==="kr")salonFlags.push({metric:"payrollPct",label:"Payroll %",reason:s[6].toFixed(1)+"% (over 40% target)"});
-    if(typeof s[8]==="number"&&kpi("cuts",s[8])==="kr")salonFlags.push({metric:"cutsHr",label:"CPH",reason:s[8].toFixed(1)+" (below 2.0)"});
-    if(typeof s[11]==="number"&&kpi("wait15",s[11])==="kr")salonFlags.push({metric:"waitOver15Pct",label:"Wait >15%",reason:s[11].toFixed(1)+"% (≥19%)"});
-    if(typeof s[14]==="number"&&s[14]<-10)salonFlags.push({metric:"cashOverShort",label:"Cash Short",reason:"−$"+Math.abs(s[14]).toFixed(2)+" short (over $10 threshold)"});
-  }
-  // 2. Stylist-level flags (daily: payroll, CPH, avg HC, std prod %, unpaid breaks)
-  const styFlags=[];
-  styRows.forEach(r=>{
-    const reasons=[];
-    if(typeof r[2]==="number"&&kpi("payroll",r[2])==="kr")reasons.push("Payroll "+r[2].toFixed(1)+"% (>41%)");
-    if(typeof r[3]==="number"&&kpi("cuts",r[3])==="kr")reasons.push("CPH "+r[3].toFixed(1)+" (<2.0)");
-    if(typeof r[9]==="number"&&kpi("avghc",r[9])==="kr")reasons.push("Avg HC "+r[9].toFixed(1)+" min (≥19)");
-    if(typeof r[14]==="number"&&r[14]===0)reasons.push("No unpaid break taken");
-    if(typeof r[15]==="number"&&r[15]>0&&r[15]<20)reasons.push("Break only "+r[15]+" min (<20)");
-    if(reasons.length)styFlags.push({name:r[0],reasons});
-  });
+  const {salonFlags,styFlags}=dknFlags(s,styRows);
   const totalFlags=salonFlags.length+styFlags.length;
   if(totalFlags===0&&!s&&!styRows.length){card.style.display="none";return;}
   card.style.display="";
@@ -3893,7 +3903,7 @@ const GM_WEEK_ITEMS=[
   {k:"eps_recap",label:"Whiteboard updated with weekly stylist statistics",days:"Sat",due:-6}];
 const GM_DAY_ITEMS=[
   {k:"reps",label:"Post the Daily REPS",hint:"Checks off when you press 📋 Copy message on the Daily REPS tab"},
-  {k:"standup",label:"Review yesterday’s flags, then a 1-minute stand-up with each stylist",hint:"HC time, CPH, product %, avg mins between, payroll %. Use the Development Board for coaching focus."},
+  {k:"standup",label:"Review yesterday’s flags, then a 1-minute stand-up with each stylist",hint:"Write a note for every flag in Salon Detail → Daily KPI Notes (yesterday's date) — required for credit. Then the stand-up: HC time, CPH, product %, avg mins between, payroll %."},
   {k:"cash",label:"Resolve cash over/short",hint:"Rerun End of Day tasks to fix mistakes if needed. Off by more than $5? A note is required."},
   {k:"cleaning",label:"Review the daily cleaning checklist"},
   {k:"email",label:"Check email"}];
@@ -4066,6 +4076,7 @@ function gmItemDone(t,it){return !!t&&(it.type==="date"?!!t.value:!!t.completed)
 function gmItemExc(sid,we,it){return GC_CLOSED.has(gmAdd(we,gmDue(it,we)))&&!gmItemDone(gmTask(sid,"week",we,it.k),it);} // due on a closed day and not done: not scored
 // ---- Checklist accountability (from GM_CHK_START): cash note over $5, REPS via Copy, time-off auto/none, click-through = half credit ----
 const GM_CHK_START="2026-12-05",GM_CASH_NOTE=5,GM_BURST_MS=60000;
+const GM_KPI_REQ_START="2026-12-11"; // from this day, "Review yesterday's flags" only counts once every flag from the day before has a Daily KPI note
 function gmCashPrev(sid,day){const prev=gmAdd(day,-1);const row=(((DATA.days||{})[prev]||{}).SAL||[]).find(r=>String(r[0])===String(sid));return (row&&typeof row[14]==="number")?{d:prev,v:row[14]}:null;}
 function gmCashNeedNote(sid,day){if(day<GM_CHK_START)return false;const c=gmCashPrev(sid,day);return !!c&&Math.abs(c.v)>GM_CASH_NOTE;}
 function gmDayProof(sid,day){const t=gmTask(sid,"day",day,"proof");if(!(t&&t.value))return null;let v=null;try{v=JSON.parse(t.value);}catch(e){}return v&&String(v.standup||"").trim().length>=10&&v.cleaning?v:null;}
@@ -4073,6 +4084,7 @@ function gmDayBurst(sid,day){if(day<GM_CHK_START)return false;const ts=GM_DAY_IT
   return ts.length>=GM_DAY_ITEMS.length-1&&(Math.max(...ts)-Math.min(...ts))<=GM_BURST_MS;} // every manual item checked within one minute
 function gmDayInfo(sid,day,it){const t=gmTask(sid,"day",day,it.k);if(!(t&&t.completed))return {pts:0,why:""};if(day<GM_CHK_START)return {pts:1,why:""};
   if(it.k==="cash"&&gmCashNeedNote(sid,day)&&!String(t.value||"").trim())return {pts:0,why:"note required"};
+  if(it.k==="standup"&&day>=GM_KPI_REQ_START&&typeof dknGap==="function"){const g=dknGap(sid,gmAdd(day,-1));if(g&&g.missing.length)return {pts:0,why:"KPI notes for "+gmShort(gmAdd(day,-1))+" missing: "+g.missing.length+" of "+g.need+" (Salon Detail → Daily KPI Notes)"};}
   if(it.k==="cleaning"&&gmDayBurst(sid,day)){const pf=gmDayProof(sid,day);if(pf&&pf.cleaning==="no")return {pts:0,why:"cleaning not done (per proof)"};}
   if(it.k!=="reps"&&gmDayBurst(sid,day)&&!gmDayProof(sid,day))return {pts:.5,why:"clicked through — add proof"};
   if(t.completed_at&&gmLocalDate(t.completed_at)>day)return {pts:.5,why:"checked after the day"};

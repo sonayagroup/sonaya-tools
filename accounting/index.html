@@ -195,7 +195,7 @@ const coSort = raw => { const l = coList(raw); return l.length ? Math.min(...l) 
 const S = { me: null, todo: [], pending: {}, log: [], runs: [], items: [], sync: null, tab: 'todo', company: '' };
 const GROUPS = [
   { ord: 1, title: 'Questions to answer', hint: 'Pick an answer (or type your own). Claude routes the invoice on its next pass.' },
-  { ord: 2, title: 'Bills to enter in QuickBooks', hint: 'Enter the bill in QuickBooks, then click Done — the PDF files itself into the company folder.' },
+  { ord: 2, title: 'Bills recently entered', hint: 'Entered in QuickBooks. Open the invoice, check it against the note (vendor, amount, category, class), then tick it and click Mark reviewed. Use the top box to select all. Reviewed bills file their PDF into the company folder automatically.' },
   { ord: 3, title: 'Invoice not attached — get it from the link', hint: 'Open the email, download the invoice from its link, forward the PDF to accounting@sonayagroup.com (it files itself), then click Done.' },
   { ord: 5, title: 'Missing or unusually high bills', hint: 'Check with the vendor, then click Done.' },
   { ord: 4, title: 'Answered — waiting for Claude', hint: 'Nothing to do; these clear on the next routing pass.' },
@@ -276,7 +276,10 @@ function renderTodo() {
   if (!rows.length) html += `<div class="card"><h2>Nothing to do right now 🎉</h2><p class="hint">New invoices show up here within about 15 minutes of arriving.</p></div>`;
   GROUPS.forEach(g => {
     const list = rows.filter(r => r.ord === g.ord); if (!list.length) return;
-    html += `<div class="card"><h2>${esc(g.title)} <span class="muted small">(${list.length})</span></h2><p class="hint">${esc(g.hint)}</p><div class="scroll"><table class="tbl"><thead><tr>
+    const rv = g.ord === 2, open2 = list.filter(r => !S.pending[r.key]).length;
+    html += `<div class="card"><h2>${esc(g.title)} <span class="muted small">(${list.length})</span></h2><p class="hint">${esc(g.hint)}</p>`
+      + (rv && open2 ? `<div style="display:flex;gap:10px;align-items:center;margin:0 0 10px"><button class="btn sm good" id="rvBtn" disabled>Mark reviewed</button><span class="muted small" id="rvCount">0 selected</span></div>` : '')
+      + `<div class="scroll"><table class="tbl"><thead><tr>${rv ? `<th style="width:28px">${open2 ? '<input type="checkbox" id="rvAll" title="Select all">' : ''}</th>` : ''}
       <th>Company</th><th>Vendor</th><th>Invoice #</th><th class="n">Amount</th><th>Due</th><th>Invoice</th><th>${g.ord === 1 ? 'Question / answer' : 'Note'}</th><th></th></tr></thead><tbody>`;
     list.forEach(r => {
       const p = S.pending[r.key];
@@ -289,10 +292,11 @@ function renderTodo() {
           <select data-ans="${esc(r.key)}"><option value="">Choose an answer…</option>${ch.map(c => `<option>${esc(c)}</option>`).join('')}<option value="__other">Something else (type it)…</option></select>
           <input data-ans-txt="${esc(r.key)}" class="hidden" placeholder="Type the answer">
           <button class="btn sm primary" data-send="${esc(r.key)}">Send answer</button></div>`;
-      } else if (g.ord !== 4) act = `<button class="btn sm good" data-done="${esc(r.key)}">Done</button>`;
+      } else if (rv) act = `<button class="btn sm good" data-done="${esc(r.key)}">Reviewed</button>`;
+      else if (g.ord !== 4) act = `<button class="btn sm good" data-done="${esc(r.key)}">Done</button>`;
       const third = g.ord === 1 ? `<b>${esc(r.question)}</b>${r.note ? `<div class="muted small">${esc(r.note)}</div>` : ''}` :
         g.ord === 4 ? `${esc(r.question)}<div class="small"><b>A:</b> ${esc(r.answer)}</div>` : `<span class="muted small">${esc(r.note)}</span>`;
-      html += `<tr><td>${esc(coName(r.company))}${coDetail(r.company) ? `<div class="muted small">${esc(coDetail(r.company))}</div>` : ''}</td><td>${esc(r.vendor)}</td><td>${esc(r.invoice_no)}</td><td class="n">${money(r.amount)}</td>
+      html += `<tr>${rv ? `<td>${p ? '' : `<input type="checkbox" data-rv="${esc(r.key)}">`}</td>` : ''}<td>${esc(coName(r.company))}${coDetail(r.company) ? `<div class="muted small">${esc(coDetail(r.company))}</div>` : ''}</td><td>${esc(r.vendor)}</td><td>${esc(r.invoice_no)}</td><td class="n">${money(r.amount)}</td>
         <td${overdue ? ' style="color:#B00020;font-weight:700"' : ''}>${fmtD(r.due)}</td>
         <td>${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">Open</a>` : ''}</td><td style="max-width:420px">${third}</td><td>${act}</td></tr>`;
     });
@@ -306,6 +310,20 @@ function renderTodo() {
     act(k, false, ans);
   });
   $('tab-todo').querySelectorAll('[data-done]').forEach(b => b.onclick = () => act(b.dataset.done, true, null));
+  const boxes = [...$('tab-todo').querySelectorAll('[data-rv]')], all = $('rvAll'), btn = $('rvBtn');
+  const upd = () => { const n = boxes.filter(b => b.checked).length; if (btn) { btn.disabled = !n; btn.textContent = n ? `Mark ${n} reviewed` : 'Mark reviewed'; }
+    if ($('rvCount')) $('rvCount').textContent = `${n} selected`; if (all) { all.checked = n && n === boxes.length; all.indeterminate = n > 0 && n < boxes.length; } };
+  boxes.forEach(b => b.onchange = upd);
+  if (all) all.onchange = () => { boxes.forEach(b => b.checked = all.checked); upd(); };
+  if (btn) btn.onclick = () => actMany(boxes.filter(b => b.checked).map(b => b.dataset.rv));
+}
+async function actMany(keys) {
+  if (!keys.length) return;
+  const rows = keys.map(key => ({ key, done: true, answer: null, created_by: S.me.user_id, created_email: S.me.email }));
+  const { error } = await sb.from('acct_actions').insert(rows);
+  if (error) return toast('Couldn’t save: ' + error.message, 5000);
+  const now = new Date().toISOString(); keys.forEach(key => S.pending[key] = { key, done: true, created_email: S.me.email, created_at: now });
+  toast(`${keys.length} marked reviewed — they file themselves within 15 minutes`); render();
 }
 async function act(key, done, answer) {
   const { error } = await sb.from('acct_actions').insert({ key, done, answer, created_by: S.me.user_id, created_email: S.me.email });

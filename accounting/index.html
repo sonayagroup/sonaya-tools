@@ -231,7 +231,7 @@ const coName = raw => { const l = coList(raw); if (!l.length) return String(raw 
 };
 const coDetail = raw => { const m = String(raw || '').match(/\d+\s+stores?:\s*(.+)$/i); return m ? m[1] : ''; };
 const coSort = raw => { const l = coList(raw); return l.length ? Math.min(...l) : 99; };
-const S = { me: null, todo: [], pending: {}, log: [], runs: [], items: [], hist: [], reviews: [], reviewsOk: false, sync: null, tab: 'todo', company: '' };
+const S = { notes: [], me: null, todo: [], pending: {}, log: [], runs: [], items: [], hist: [], reviews: [], reviewsOk: false, sync: null, tab: 'todo', company: '' };
 const GROUPS = [
   { ord: 1, title: 'Questions to answer', hint: 'Pick an answer (or type your own). Claude routes the invoice on its next pass.' },
   { ord: 2, title: 'In QuickBooks — review & record', hint: 'Already sent to QuickBooks with vendor, category and class filled in — nothing to type. In QuickBooks → Expenses → Bills → For review, check each one and click Record. Then tick them here (top box selects all) and click Mark reviewed; the PDF files itself into the company folder.' },
@@ -271,7 +271,7 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [t, p, l, r, i, s, h, rv] = await Promise.all([
+  const [t, p, l, r, i, s, h, rv, cn] = await Promise.all([
     sb.from('acct_todo').select('*').order('ord').order('due', { nullsFirst: false }),
     sb.from('acct_actions').select('key,done,answer,created_email,created_at').is('applied_at', null),
     sb.from('acct_log').select('*').order('logged_at', { ascending: false }).limit(800),
@@ -280,8 +280,9 @@ async function loadAll() {
     sb.from('acct_sync_status').select('*').eq('id', 1).maybeSingle(),
     sb.from('acct_actions').select('*').order('created_at', { ascending: false }).limit(1000),
     sb.from('acct_reviews').select('*').order('reviewed_at', { ascending: false }).limit(500),
+    sb.from('acct_claude_notes').select('*').order('created_at', { ascending: false }).limit(300),
   ]);
-  S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || []; S.reviewsOk = !rv.error; S.reviews = rv.data || [];
+  S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || []; S.reviewsOk = !rv.error; S.reviews = rv.data || []; S.notes = cn.data || [];
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
   const used = new Set(); [...S.todo.map(x => x.company), ...S.log.map(x => x.entity), ...S.runs.map(x => x.company)].forEach(r => coList(r).forEach(i => used.add(i)));
   const sel = $('selCompany'), cur = S.company;
@@ -343,6 +344,14 @@ function renderReview() {
     <div class="prog"><div class="small muted" style="margin-bottom:4px"><b style="color:var(--ink)">${reviewed} of ${total}</b> companies reviewed today · ${allOpen} open item(s)</div><div class="bar"><i style="width:${Math.round(reviewed / total * 100)}%"></i></div></div>
     <span class="chip ${stale ? 'bad' : 'ok'}" title="Invoice script → dashboard sync">${stale ? '⚠ Invoices not synced ' + ago(sy.last_push) : '● Invoices synced ' + ago(sy.last_push)}</span></div>`;
   if (!S.reviewsOk) html += `<div class="note">Daily sign-off isn’t switched on yet (one database change is waiting for Pranav’s approval). Everything else works.</div>`;
+  // notes from Claude (suggestions / needs help)
+  const notes = (S.notes || []).filter(n => n.status === 'open' && (S.company === '' || !n.company || coList(n.company).includes(Number(S.company))));
+  if (notes.length) {
+    html += `<details class="sec amber" open><summary>From Claude <span class="n">${notes.length}</span><span class="why">things I need help with or could do better — bring these to Pranav</span></summary><div class="secbody">`;
+    notes.forEach(n => html += `<div class="note${n.kind === 'needs_help' ? '' : ' info'}" style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1"><b>${n.kind === 'needs_help' ? '🙋 Needs help' : n.kind === 'learned' ? '📘 Learned' : '💡 Suggestion'}${n.company ? ' · ' + esc(coName(n.company)) : ''}:</b> ${esc(n.title)}<div class="small" style="margin-top:4px">${esc(n.detail || '')}</div><div class="small muted" style="margin-top:4px">${fmtDT(n.created_at)}</div></div>
+      <div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div></div>`);
+    html += `</div></details>`;
+  }
   // company board
   html += `<div class="board">`; let grp = '';
   stats.forEach(s => {
@@ -426,7 +435,12 @@ function wireReview() {
     btn.onclick = () => actMany(boxes.filter(b => b.checked).map(b => b.value), label);
   });
   root.querySelectorAll('[data-res]').forEach(b => b.onclick = () => resolveBank(b.dataset.res));
+  root.querySelectorAll('[data-note]').forEach(b => b.onclick = async () => {
+    const note = b.dataset.st === 'done' ? (prompt_inline_note() || null) : null;
+    const { error } = await sb.from('acct_claude_notes').update({ status: b.dataset.st, handled_by: S.me.user_id, handled_email: S.me.email, handled_at: new Date().toISOString(), handled_note: note }).eq('id', b.dataset.note);
+    if (error) return toast(error.message, 5000); await loadAll(); render(); toast(b.dataset.st === 'done' ? 'Marked done' : 'Dismissed'); });
 }
+function prompt_inline_note() { return null; }
 function nextCompany() {
   const stats = COMPANIES.map((c, i) => ({ i, ...coStats(i) })), sel = S.company === '' ? -1 : Number(S.company);
   const todo = stats.filter(s => !s.rev); const n = todo.find(s => s.i > sel) || todo[0];
@@ -540,6 +554,7 @@ function renderHist() {
       status: a.applied_at ? (a.apply_note || 'applied') + ' · ' + fmtDT(a.applied_at) : 'Waiting to apply (≤15 min)' }); });
   S.log.filter(x => x.entered_by && !/dashboard/i.test(x.entered_by)).forEach(x => ev.push({ when: x.entered_date || x.filed_at || x.logged_at, kind: 'Entered in QuickBooks', who: /claude/i.test(x.entered_by) ? 'Claude (auto)' : x.entered_by,
       company: x.entity, vendor: x.vendor, invoice_no: x.invoice_no, amount: x.amount, detail: x.notes || '', link: x.file_link, status: x.status }));
+  (S.notes || []).filter(n => n.handled_at).forEach(n => ev.push({ when: n.handled_at, kind: n.status === 'done' ? 'Claude note done' : 'Claude note dismissed', who: nm(n.handled_email), company: n.company, vendor: '', invoice_no: '', amount: null, detail: n.title, link: '', status: n.handled_note || '' }));
   (S.reviews || []).forEach(r => ev.push({ when: r.reviewed_at, kind: 'Company reviewed', who: nm(r.reviewed_email), company: r.company, vendor: '', invoice_no: '', amount: null,
       detail: (r.open_count ? r.open_count + ' item(s) still open at sign-off' : 'Nothing open at sign-off') + (r.note ? ' — ' + r.note : ''), link: '', status: 'Daily review ' + r.review_date }));
   (S.items || []).filter(x => x.resolved_at).forEach(x => ev.push({ when: x.resolved_at, kind: 'Bank item resolved', who: nm(x.resolved_email || x.resolved_by), company: x.company, vendor: x.description, invoice_no: x.qbo_ref || '',

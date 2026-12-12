@@ -3175,7 +3175,9 @@ function onActualsBind(el, path) {
 }
 
 // ─── JOB COSTING REPORT (Data tab) ────────────────────────────────────────────
-function renderJobCosting() {
+function renderJobCostingV2Only()   // replaced by 10_jobcost.js (Dec 12 2026)
+{ return renderJobCosting(); }
+function _oldRenderJobCosting() {
   const rows = S.recent.filter(r => r.actual_margin != null);
   const leads = {};
   rows.forEach(r => { if (r.crew_lead && num(r.crew_lead_bonus)) leads[r.crew_lead] = (leads[r.crew_lead] || 0) + num(r.crew_lead_bonus); });
@@ -4356,6 +4358,529 @@ function v2ActInvRender() {
       ${skipped.length ? `<div class="kinv-foot">Not tracked in inventory: ${esc([...new Set(skipped)].join(', '))}.</div>` : ''}`;
   } catch (err) { console.error('actuals inventory', err); }
 }
+
+// ═════════════════════════════════════════════════════════════════════════════
+// JOB COSTING (Dec 12 2026 — Jacob's "Koala Actuals Section Dashboard Build Form", phase 1)
+// One admin-only area (Koala Dashboard admins: Jacob, Mark, Pranav) for every won job — In-Home retrofits (koala_estimates)
+// and Estimator App jobs (koala_v2_estimates). Actuals are TRUE COST only; the estimate is never repriced.
+//   Tables (RLS koala_is_admin): koala_job_actuals (one row per job, data jsonb), koala_crew_roster, koala_true_costs.
+//   Complete → locked, and copied to koala_commission_jobs (source 'actuals') via koala_jc_to_commissions() so the
+//   Commissions payouts use the same numbers (imported 2026 tracker months stay as history).
+// Estimate side: V2 = estResults(est) (Final when there is one); V1 = koala-estimator.html?id=…&costing=1 in a hidden frame →
+// v1CostingSnapshot(). Trip / fuel / per diem / lodging are never part of estimated or actual material.
+// ═════════════════════════════════════════════════════════════════════════════
+const JC = { tab: 'jobs', filter: 'needs', q: '', month: new Date().toISOString().slice(0, 7), loaded: false, admin: null,
+  roster: [], costs: [], rows: [], cands: [], open: null, busy: false, threshold: 5, bonusPct: 5 };
+const JC_TYPES = ['Residential (Retrofit)', 'Residential (New Construction/Remodel)', 'Commercial (Retrofit)', 'Commercial (New Construction/Remodel)', 'Material Sale'];
+(function () { const st = document.createElement('style'); st.textContent = '.jc-h{margin:18px 0 8px;font-size:1rem;color:var(--navy);border-top:1px solid var(--border);padding-top:12px}.jc-h .sub{font-weight:400;font-size:.78rem;color:var(--muted)}'; document.head.appendChild(st); })();
+const JC_ROLES = ['Field Supervisor', 'Crew Lead', 'Installer', 'Helper'];
+const JC_CLOSE = [['smNotes', 'SM notes checked for additional labor'], ['smAmount', 'SM amount matches the estimate proposal'], ['invoiced', 'Customer was invoiced']];
+const jr2 = v => Math.round((num(v) + Number.EPSILON) * 100) / 100;
+
+// ── REST with the signed-in dashboard user (RLS = admins only)
+async function jcReq(method, path, body, prefer) {
+  const s = S.session || await refreshSession();
+  if (!s) throw new Error('Sign in first');
+  const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, { method, headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : method !== 'GET' ? { Prefer: 'return=representation' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const t = await res.text();
+  if (!res.ok) { let m = t; try { m = JSON.parse(t).message || t; } catch { } throw new Error(m.slice(0, 200)); }
+  return t ? JSON.parse(t) : null;
+}
+
+// ── True-cost list helpers
+const jcCost = name => JC.costs.find(c => c.name === name);
+const jcCostOf = (re, fb) => (JC.costs.find(c => re.test(c.name)) || {}).cost ?? fb;
+function jcBattKey(n) {      // 'R-21 Kraft HD 15"' / 'R-19 Unfaced 24" — …' → 'R21X15 K (HD)' / 'R19X24 UF' (the true-cost list's names)
+  const m = String(n).match(/R-(\d+(?:\.\d+)?) (Kraft|Unfaced|Rockwool)( HD)? (\d+(?:\.\d+)?)"/); if (!m) return null;
+  return m[2] === 'Rockwool' ? `R${m[1]}X${m[4]} Rockwool` : `R${m[1]}X${m[4]} ${m[2] === 'Kraft' ? 'K' : 'UF'}${m[3] ? ' (HD)' : ''}`;
+}
+function jcMatchCost(name) {   // estimate material name → true-cost item
+  const n = String(name || '');
+  if (/cellulose/i.test(n) && !/netting|insulweb/i.test(n)) return jcCost('Cellulose (Sanctuary)');
+  if (/jet ?stream|propink|fiberglass (blow|l77)|^fiberglass jet/i.test(n)) return jcCost('Fiberglass (Jet Stream Ultra)');
+  const bk = jcBattKey(n); if (bk) return JC.costs.find(c => c.name === bk) || JC.costs.find(c => c.name.startsWith(bk));
+  if (/safe ?& ?sound/i.test(n)) return JC.costs.find(c => /safe & sound/i.test(c.name) && c.name.includes(/23/.test(n) ? '23' : '15'));
+  const low = n.toLowerCase().replace(/\s+/g, ' ').trim();
+  return JC.costs.find(c => c.name.toLowerCase() === low) || JC.costs.find(c => low.startsWith(c.name.toLowerCase()) || c.name.toLowerCase().startsWith(low));
+}
+function jcRate(name, date) {   // roster rate effective on that date (fixed-rate staff = $0)
+  const p = JC.roster.find(x => x.name === name); if (!p) return { rate: 0, fixed: false, missing: true };
+  if (p.pay_type === 'fixed') return { rate: 0, fixed: true };
+  const h = (p.rate_history || []).filter(x => !date || !x.from || x.from <= date).sort((a, b) => String(b.from).localeCompare(String(a.from)));
+  return { rate: num(h.length ? h[0].rate : p.rate), fixed: false };
+}
+
+// ── Project type from the estimate
+function jcTypeV2(e) {
+  if (e.projectType === 'res_nc') return 'Residential (New Construction/Remodel)';
+  return e.construction === 'retrofit' ? 'Commercial (Retrofit)' : 'Commercial (New Construction/Remodel)';
+}
+
+// ── Estimate snapshots (pulled in as is)
+function jcV2Snapshot(row) {
+  const e = row.data || {}; const QR = estResults(e), q = QR.fin || QR.res[0] || {};
+  const b = (S.builders || []).find(x => x.id === e.builderId);
+  return { source: 'v2', option: QR.fin ? 'Final (Combined)' : (e.options?.[0]?.name || 'Option 1'), customer: [...new Set([(b && b.name) || row.customer_name || e.clientName, e.projectName || row.project_name].filter(Boolean))].join(' — '),
+    address: e.address || row.customer_address || '', estimator: e.estimator || row.estimator_name || '', projectType: jcTypeV2(e),
+    rbf: jr2(q.rbfNet ?? q.revBeforeFees), quotedMargin: num(q.effMargin ?? q.margin), price: jr2(q.price),
+    estLabor: jr2(q.laborTotal), estMaterial: jr2(num(q.matCost) + num(q.miscCost)), estHours: jr2(num(q.C) * num(q.H)), crewSize: num(q.C),
+    crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each' })),
+    spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => ({ type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft) })) };
+}
+function jcV1Snapshot(id) {
+  return new Promise((resolve, reject) => {
+    const f = document.createElement('iframe'); f.style.cssText = 'position:absolute;width:1200px;height:900px;left:-5000px;top:0;visibility:hidden';
+    f.src = 'koala-estimator.html?id=' + encodeURIComponent(id) + '&costing=1'; document.body.appendChild(f);
+    const t0 = Date.now();
+    const poll = setInterval(() => {
+      let w = null; try { w = f.contentWindow; } catch { }
+      if (w && w.__v1Loaded && w.__v1Loaded.id === id && typeof w.v1CostingSnapshot === 'function') {
+        clearInterval(poll);
+        setTimeout(() => { try { const s = w.v1CostingSnapshot(); s.status = w.__v1Loaded.status; f.remove(); resolve(s); } catch (e) { f.remove(); reject(e); } }, 900);
+      } else if (Date.now() - t0 > 30000) { clearInterval(poll); f.remove(); reject(new Error('The In-Home estimate did not load')); }
+    }, 300);
+  });
+}
+
+// ── THE MATH (one place; mirrors the build form). d = actuals data, est = estimate snapshot
+function jcCalc(d, est) {
+  est = est || {}; d = d || {};
+  const H = d.header || {}, threshold = num(JC.threshold || 5);
+  // Material
+  const mats = (d.mats || []).map(m => {
+    if (!m || !m.name) return { ...(m || {}), used: 0, cost: 0 };
+    const roundUp = /^(Blow-in|Batt)$/.test(m.cat || '');
+    const used = roundUp ? Math.ceil(num(m.qty) - 1e-9) : num(m.qty);
+    return { ...m, used, cost: jr2(used * num(m.unit_cost)) };
+  });
+  const sp = d.spf || {}, cc = num(sp.ccGal), oc = num(sp.ocGal);
+  const kits = Math.round((cc + oc) / 96 * 100) / 100;
+  const ccCost = cc * jcCostOf(/^SPF Closed Cell/, 24.5), ocCost = oc * jcCostOf(/^SPF Open Cell/, 20.5), kitCost = kits * jcCostOf(/^SPF Supplies/, 300);
+  const dc = (sp.dc || []).filter(x => num(x.buckets) > 0).map(x => ({ ...x, cost: num(x.buckets) * jcCostOf(new RegExp('^DC-315 ' + (x.color || 'White')), x.color === 'Ice Gray' ? 350.66 : 359.72) }));
+  // Labor — hours per person per day; hours past 8 in a day at 1.5×
+  const byPD = new Map();
+  (d.labor || []).filter(l => l && l.name && num(l.hours) > 0).forEach(l => { const k = l.name + '|' + (l.date || ''); byPD.set(k, (byPD.get(k) || 0) + num(l.hours)); });
+  let laborCost = 0, smHours = 0; const people = new Map(), flags = [];
+  byPD.forEach((h, k) => {
+    const [name, date] = k.split('|'), rt = jcRate(name, date), st = Math.min(8, h), ot = Math.max(0, h - 8);
+    laborCost += st * rt.rate + ot * rt.rate * 1.5; smHours += h;
+    people.set(name, (people.get(name) || 0) + h);
+    if (h > 12) flags.push(`${name} ${date || ''}: ${fmtN(h, 2)} hrs in one day — check the SM start / finish`);
+    if (rt.missing) flags.push(`${name} is not on the crew roster — no pay rate`);
+  });
+  const n95Count = [...people.values()].reduce((a, h) => a + Math.ceil(h / 8 - 1e-9), 0);
+  const n95 = d.n95Auto === false ? 0 : n95Count * jcCostOf(/^N95 Mask$/, 1.44);
+  const crewBonus = num(est.crewBonus);
+  const payrollTax = (laborCost + crewBonus) * 0.10;
+  const actLabor = jr2(laborCost + crewBonus + payrollTax);
+  const sumCat = c => mats.filter(m => (m.cat || 'Misc') === c).reduce((a, m) => a + m.cost, 0);
+  const purchases = (d.purchases || []).reduce((a, p) => a + num(p.amount), 0);
+  const blowIn = sumCat('Blow-in'), batt = sumCat('Batt'), misc = sumCat('Misc') + n95, spf = ccCost + ocCost + kitCost + dc.reduce((a, x) => a + x.cost, 0) + sumCat('SPF');
+  const actMaterial = jr2(blowIn + batt + misc + spf + purchases);
+  // Results
+  const rbf = num(est.rbf), totalJobCost = actLabor + actMaterial, income = rbf - totalJobCost;
+  const actual = rbf ? income / rbf * 100 : null, quoted = est.quotedMargin == null ? null : num(est.quotedMargin);
+  const beat = actual != null && quoted != null ? actual - quoted : null;
+  const marginDiff = beat != null && beat >= threshold - 1e-9 ? beat : 0;
+  const estLabor = num(est.estLabor), estMaterial = num(est.estMaterial);
+  const laborDiff = estLabor - actLabor, matDiff = estMaterial - actMaterial, overShort = laborDiff + matDiff;
+  const callback = H.callback === 'Yes';
+  const leads = (H.crewLeads || []).filter(Boolean);
+  const bonus = !callback && leads.length && beat != null && beat >= threshold - 1e-9 && overShort > 0 ? jr2(overShort * num(JC.bonusPct || 5) / 100) : 0;
+  // Labor variance split
+  const estHours = num(est.estHours), estRate = estHours ? estLabor / estHours : 0, actRate = smHours ? actLabor / smHours : 0;
+  const hoursVar = estHours && smHours ? (estHours - smHours) * estRate : 0, rateVar = estHours && smHours ? (estRate - actRate) * smHours : 0;
+  // Reason + product variance
+  const reason = !(actLabor || actMaterial) ? '' : (laborDiff >= 0 && matDiff >= 0) ? 'Less labor and material used' : (laborDiff < 0 && matDiff < 0) ? 'More labor and material used' : (laborDiff >= 0 ? 'Less labor but more material used' : 'More labor but less material used');
+  const pv = [];
+  const estBags = re => (est.materials || []).filter(m => re.test(m.name) && /bag/.test(m.unit || '')).reduce((a, m) => a + num(m.qty), 0);
+  const usedOf = re => mats.filter(m => re.test(m.name)).reduce((a, m) => a + m.used, 0);
+  [[/cellulose/i, 'bags', /^Cellulose/], [/jet ?stream|fiberglass/i, 'bags', /^Fiberglass \(Jet/]].forEach(([re, u, re2]) => { const c = estBags(re), uu = usedOf(re2); if (c || uu) pv.push(`Called for ${fmtN(c, 2)} ${u} - used ${fmtN(uu, 2)} ${u}`); });
+  const estBatt = (est.materials || []).filter(m => jcBattKey(m.name) || /safe ?& ?sound/i.test(m.name)).reduce((a, m) => a + num(m.qty), 0), usedBatt = mats.filter(m => m.cat === 'Batt').reduce((a, m) => a + m.used, 0);
+  if (estBatt || usedBatt) pv.push(`Called for ${fmtN(estBatt, 2)} batt bags - used ${fmtN(usedBatt, 2)}`);
+  const spfCalled = t => (est.spf || []).filter(x => x.type === t).reduce((a, x) => a + num(x.bdft), 0) / (t === 'cc' ? 48 : 180);
+  if (spfCalled('cc') || cc) pv.push(`CC: called for ${fmtN(spfCalled('cc'), 2)} gal - used ${fmtN(cc, 2)} gal`);
+  if (spfCalled('oc') || oc) pv.push(`OC: called for ${fmtN(spfCalled('oc'), 2)} gal - used ${fmtN(oc, 2)} gal`);
+  // Call back (logged on the original job): margin before / after
+  const cb = d.callbackCost || {}, cbCost = callback ? num(cb.labor) + num(cb.material) : 0;
+  const after = rbf && callback ? (income - cbCost) / rbf * 100 : actual;
+  return { mats, kits, ccCost, ocCost, kitCost, dc, laborCost: jr2(laborCost), payrollTax: jr2(payrollTax), crewBonus, actLabor, smHours: jr2(smHours), n95Count, n95: jr2(n95),
+    blowIn: jr2(blowIn), batt: jr2(batt), misc: jr2(misc), spf: jr2(spf), purchases: jr2(purchases), actMaterial, totalJobCost: jr2(totalJobCost), income: jr2(income),
+    actual, quoted, beat, marginDiff, estLabor, estMaterial, laborDiff: jr2(laborDiff), matDiff: jr2(matDiff), overShort: jr2(overShort), bonus, bonusEach: leads.length ? jr2(bonus / leads.length) : 0,
+    estHours, estRate, actRate, hoursVar: jr2(hoursVar), rateVar: jr2(rateVar), reason, productVariance: pv.join('; ') || 'N/A', cbCost: jr2(cbCost), after, lost: jr2(cbCost), flags, people };
+}
+
+// ── Loading
+async function jcLoad() {
+  const [roster, costs, rows, v1, v2] = await Promise.all([
+    jcReq('GET', 'koala_crew_roster?select=*&order=status,name'), jcReq('GET', 'koala_true_costs?select=*&active=eq.true&order=category,sort'),
+    jcReq('GET', 'koala_job_actuals?select=id,source,estimate_id,status,finished_date,customer,project_type,estimator,add_estimator,crew_leads,callback,rbf,quoted_margin,actual_margin,actual_margin_after_callback,total_job_cost,over_short,crew_lead_bonus,completed_at,completed_by,updated_at,updated_by'),
+    api('GET', 'koala_estimates?status=in.(accepted,completed)&select=id,customer_name,customer_address,estimator_name,status,sm_status,customer_price,updated_at&order=updated_at.desc&limit=1000'),
+    api('GET', 'koala_v2_estimates?status=eq.Won&select=id,project_name,customer_name,customer_address,project_type,estimator_name,status,sm_status,customer_price,updated_at&order=updated_at.desc&limit=1000'),
+  ]);
+  JC.roster = roster || []; JC.costs = (costs || []).map(c => ({ ...c, cost: num(c.cost) })); JC.rows = rows || [];
+  const key = (s, id) => s + ':' + id, byKey = new Map(JC.rows.map(r => [key(r.source, r.estimate_id), r]));
+  JC.cands = [
+    ...(v1 || []).map(e => ({ source: 'v1', id: e.id, name: e.customer_name || '(no name)', address: e.customer_address || '', type: 'Residential (Retrofit)', estimator: e.estimator_name || '', status: e.status, sm: e.sm_status || '', price: e.customer_price, updated: e.updated_at })),
+    ...(v2 || []).map(e => ({ source: 'v2', id: e.id, name: [e.customer_name, e.project_name].filter(Boolean).join(' — ') || '(no name)', address: e.customer_address || '', type: e.project_type === 'res_nc' ? 'Residential (New Construction/Remodel)' : 'Commercial', estimator: e.estimator_name || '', status: e.status, sm: e.sm_status || '', price: e.customer_price, updated: e.updated_at })),
+  ].map(c => ({ ...c, act: byKey.get(key(c.source, c.id)) || null }));
+  JC.loaded = true;
+}
+
+// ── View shell (admin gate)
+async function renderJobCosting() {
+  $('app').innerHTML = `<div class="card"><div class="empty">Loading Job Costing…</div></div>`;
+  await refreshSession();
+  if (!S.session) return jcSignInView();
+  if (JC.admin == null) { try { JC.admin = !!(await jcReq('POST', 'rpc/koala_is_admin', {})); } catch { JC.admin = false; } }
+  if (!JC.admin) { $('app').innerHTML = `<div class="card"><h2>Job Costing</h2><div class="w warn"><span class="ic">🔒</span><span>Job Costing is for Koala Dashboard admins (Jacob, Mark, Pranav). You're signed in as ${esc(S.session.user.email)}.</span></div></div>`; return; }
+  if (!JC.loaded) { try { await jcLoad(); } catch (e) { $('app').innerHTML = `<div class="card"><div class="w error"><span class="ic">⛔</span><span>Couldn't load Job Costing: ${esc(e.message)}</span></div></div>`; return; } }
+  jcRender();
+}
+function jcSignInView() {
+  $('app').innerHTML = `<div class="card" style="max-width:460px;margin:30px auto"><h2>🔒 Job Costing</h2>
+    <p class="small muted">For Koala Dashboard admins. Sign in with your Koala Dashboard login (one time on this device).</p>
+    <div class="field"><label>Email</label><input id="jcEmail" type="email" autocomplete="username"></div>
+    <div class="field" style="margin-top:8px"><label>Password</label><input id="jcPw" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')jcSignIn()"></div>
+    <button class="btn primary" style="margin-top:12px" onclick="jcSignIn()">Sign in</button></div>`;
+}
+async function jcSignIn() {
+  const { error } = await sbClient().auth.signInWithPassword({ email: $('jcEmail').value.trim(), password: $('jcPw').value });
+  if (error) return toast('Sign-in failed: ' + error.message, 'error');
+  JC.admin = null; renderJobCosting();
+}
+function jcTabs() {
+  const t = [['jobs', 'Jobs & actuals'], ['tracking', 'Monthly tracking'], ['callbacks', 'Call backs'], ['roster', 'Crew roster'], ['costs', 'True-cost prices']];
+  return `<div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">${t.map(([k, l]) => `<button class="btn ${JC.tab === k ? 'primary' : ''}" onclick="JC.tab='${k}';JC.open=null;jcRender()">${l}</button>`).join('')}
+    <span class="small muted" style="margin-left:auto">Signed in as ${esc(S.session.user.email)} · <a href="#" onclick="JC.loaded=false;renderJobCosting();return false">↻ Refresh</a></span></div>`;
+}
+function jcRender() {
+  if (JC.open) return jcRenderJob();
+  const body = { jobs: jcJobsHtml, tracking: jcTrackingHtml, callbacks: jcCallbacksHtml, roster: jcRosterHtml, costs: jcCostsHtml }[JC.tab]();
+  $('app').innerHTML = `<div class="card"><h2>Job Costing <span class="sub">post-completion true-cost actuals for every job type · admins only</span></h2>${jcTabs()}${body}</div>`;
+}
+
+// ── Jobs list
+function jcJobsHtml() {
+  const st = c => !c.act ? 'needs' : c.act.status === 'complete' ? 'complete' : 'open';
+  const q = JC.q.toLowerCase();
+  const list = JC.cands.filter(c => JC.filter === 'all' || (JC.filter === 'needs' ? st(c) !== 'complete' : st(c) === 'complete'))
+    .filter(c => !q || (c.name + ' ' + c.address + ' ' + c.estimator).toLowerCase().includes(q));
+  const n = k => JC.cands.filter(c => k === 'needs' ? st(c) !== 'complete' : st(c) === 'complete').length;
+  const pill = c => { const s = st(c); return s === 'complete' ? '<span class="pill Won">Complete</span>' : s === 'open' ? '<span class="pill Sent">In progress</span>' : '<span class="pill Draft">Needs actuals</span>'; };
+  return `<div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap">
+      ${[['needs', `Needs actuals (${n('needs')})`], ['complete', `Complete (${n('complete')})`], ['all', 'All won jobs']].map(([k, l]) => `<button class="btn sm ${JC.filter === k ? 'primary' : ''}" onclick="JC.filter='${k}';jcRender()">${l}</button>`).join('')}
+      <input placeholder="Search customer, address, estimator…" value="${esc(JC.q)}" oninput="JC.q=this.value;clearTimeout(JC._qt);JC._qt=setTimeout(()=>{jcRender();const i=document.querySelector('[data-jcq]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},250)" data-jcq style="flex:1;min-width:200px;padding:7px;border:1px solid var(--border);border-radius:6px"></div>
+    ${list.length ? `<div style="overflow-x:auto"><table class="list"><thead><tr><th>Customer / project</th><th>Type</th><th>Estimator</th><th>Estimate</th><th>Actuals</th><th>Finished</th><th style="text-align:right">Quoted GM</th><th style="text-align:right">Actual GM</th></tr></thead><tbody>
+      ${list.map(c => `<tr class="click" onclick="jcOpen('${c.source}','${c.id}')"><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.address)}</div></td>
+        <td class="small">${esc(c.act?.project_type || c.type)}<div class="muted">${c.source === 'v1' ? 'In-Home Estimator' : 'Estimator App'}</div></td><td class="small">${esc(c.estimator)}</td>
+        <td class="small">${esc(c.status)}${c.sm ? `<div class="muted">SM: ${esc(c.sm)}</div>` : ''}</td><td>${pill(c)}</td><td class="small">${esc(c.act?.finished_date || '')}</td>
+        <td style="text-align:right">${c.act?.quoted_margin != null ? fmtN(num(c.act.quoted_margin), 2) + '%' : '—'}</td>
+        <td style="text-align:right;font-weight:700">${c.act?.actual_margin != null ? fmtN(num(c.act.actual_margin), 2) + '%' : '—'}</td></tr>`).join('')}
+    </tbody></table></div>` : '<div class="empty">Nothing here.</div>'}`;
+}
+
+// ── Open one job
+async function jcOpen(source, id) {
+  const c = JC.cands.find(x => x.source === source && x.id === id) || { source, id };
+  JC.busy = true; $('app').innerHTML = `<div class="card"><div class="empty">Loading ${esc(c.name || 'job')}… (pulling the estimate numbers)</div></div>`;
+  try {
+    let row = (await jcReq('GET', `koala_job_actuals?source=eq.${source}&estimate_id=eq.${id}&select=*`))[0];
+    if (!row) row = { source, estimate_id: id, status: 'open', data: {} };
+    if (!row.data.est) row.data.est = await jcPullEstimate(source, id);
+    const d = row.data;
+    d.header = d.header || { projectType: row.data.est.projectType || c.type || 'Residential (Retrofit)', salesEstimator: row.data.est.estimator || c.estimator || '', addEstimator: '', crewLeads: [], callback: 'No', finished: '', description: '', brand: '' };
+    d.close = d.close || {}; d.mats = d.mats || []; d.spf = d.spf || { ccGal: '', ocGal: '', dc: [] }; d.purchases = d.purchases || []; d.labor = d.labor || []; d.callbackCost = d.callbackCost || {};
+    JC.open = row;
+  } catch (e) { toast('Could not open the job: ' + e.message, 'error'); JC.open = null; }
+  JC.busy = false; jcRender();
+}
+async function jcPullEstimate(source, id) {
+  if (source === 'v1') { const s = await jcV1Snapshot(id); s.projectType = /material sale/i.test(s.option || '') ? 'Material Sale' : 'Residential (Retrofit)'; s.pulledAt = new Date().toISOString(); return s; }
+  const row = (await api('GET', `koala_v2_estimates?id=eq.${id}&select=id,data,customer_name,project_name,customer_address,estimator_name`))[0];
+  if (!row) throw new Error('Estimate not found');
+  const s = jcV2Snapshot(row); s.pulledAt = new Date().toISOString(); return s;
+}
+async function jcRepull() {
+  const r = JC.open; if (!r || r.status === 'complete') return;
+  if (!confirm('Re-pull the estimate numbers (revenue, quoted Gross Margin, estimated labor / material / hours)? Use this only when the estimator revised the estimate or SM proposal.')) return;
+  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id); toast('Estimate numbers updated', 'ok'); } catch (e) { toast(e.message, 'error'); }
+  jcRenderJob();
+}
+
+// ── Job form
+function jcRenderJob() {
+  const r = JC.open, d = r.data, est = d.est || {}, H = d.header, lock = r.status === 'complete';
+  const c = jcCalc(d, est), dis = lock ? 'disabled' : '';
+  const inp = (path, val, attrs = '') => `<input data-jc="${path}" value="${esc(val ?? '')}" ${dis} ${attrs}>`;
+  const active = JC.roster.filter(p => p.status === 'active' || (d.labor || []).some(l => l.name === p.name) || (H.crewLeads || []).includes(p.name));
+  const pOpts = sel => `<option value="">—</option>` + active.map(p => `<option ${p.name === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const pct = v => v == null || !isFinite(v) ? '—' : fmtN(v, 2) + '%';
+  const sgn = v => `<span style="color:${v >= 0 ? 'var(--green-dark)' : 'var(--red)'};font-weight:700">${v >= 0 ? '+' : '−'}${money(Math.abs(v))}</span>`;
+  const costNames = JC.costs.map(x => `<option value="${esc(x.name)}">`).join('');
+  const missing = JC_CLOSE.filter(([k]) => !d.close[k]).length;
+  $('app').innerHTML = `<div class="card">
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" onclick="JC.open=null;JC.loaded=false;renderJobCosting()">← All jobs</button>
+      <h2 style="margin:0">${esc(est.customer || '(no name)')}</h2>${lock ? '<span class="pill Won">Complete · locked</span>' : '<span class="pill Sent">In progress</span>'}
+      <span class="small muted" style="margin-left:auto">${r.source === 'v1' ? 'In-Home Estimator' : 'Estimator App'} · ${esc(est.option || '')}${r.updated_by ? ' · last saved by ' + esc(r.updated_by) : ''}</span></div>
+    <div class="small muted" style="margin:4px 0 12px">${esc(est.address || '')}</div>
+    ${c.flags.length ? c.flags.map(f => `<div class="w warn"><span class="ic">⚠</span><span>${esc(f)}</span></div>`).join('') : ''}
+
+    <h3 class="jc-h">Estimate (pulled in as is — actuals never change it)</h3>
+    <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
+      <div class="stat"><div class="k">Revenue Before Fees</div><div class="v">${money(est.rbf)}</div></div>
+      <div class="stat"><div class="k">Quoted Gross Margin</div><div class="v">${pct(est.quotedMargin)}</div></div>
+      <div class="stat"><div class="k">Est. labor</div><div class="v">${money(est.estLabor)}</div><div class="s">${fmtN(est.estHours, 2)} hrs${num(est.crewBonus) ? ` · crew bonus ${money(est.crewBonus)}` : ''}</div></div>
+      <div class="stat"><div class="k">Est. material</div><div class="v">${money(est.estMaterial)}</div><div class="s">no trip / per diem / lodging</div></div>
+    </div>
+    <details class="small" style="margin:6px 0"><summary>Estimated material quantities</summary><div style="white-space:pre-line;padding:6px 0">${esc((est.materials || []).map(m => `${fmtN(m.qty, 2)} ${m.unit && m.unit !== 'each' ? m.unit + ' ' : ''}${m.name}`).join('\n') || 'None listed')}</div></details>
+    ${lock ? '' : `<button class="btn sm" onclick="jcRepull()">↻ Re-pull estimate numbers</button> <span class="small muted">only when the estimate / SM proposal was revised${est.pulledAt ? ' · pulled ' + new Date(est.pulledAt).toLocaleDateString() : ''}</span>`}
+
+    <h3 class="jc-h">Job header</h3>
+    <div class="grid">
+      <div class="field"><label>Project type</label><select data-jc="header.projectType" ${dis}>${JC_TYPES.map(t => `<option ${t === H.projectType ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <div class="field"><label>Sales estimator</label>${inp('header.salesEstimator', H.salesEstimator)}</div>
+      <div class="field"><label>Additional estimator</label>${inp('header.addEstimator', H.addEstimator, 'placeholder="(none)"')}</div>
+      <div class="field"><label>Date project was finished</label>${inp('header.finished', H.finished, 'type="date"')}</div>
+      <div class="field"><label>Crew lead 1</label><select data-jc="header.crewLeads.0" ${dis}>${pOpts((H.crewLeads || [])[0])}</select></div>
+      <div class="field"><label>Crew lead 2</label><select data-jc="header.crewLeads.1" ${dis}>${pOpts((H.crewLeads || [])[1])}</select></div>
+      <div class="field"><label>Call back</label><select data-jc="header.callback" ${dis}>${['No', 'Yes'].map(v => `<option ${v === H.callback ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+      <div class="field"><label>Product brand used</label>${inp('header.brand', H.brand)}</div>
+      <div class="field span2"><label>Job description</label>${inp('header.description', H.description)}</div>
+    </div>
+
+    <h3 class="jc-h">Material (true cost) <span class="sub">blow-in & batts: opened bags count — partial bags round up</span></h3>
+    ${lock ? '' : `<button class="btn sm" onclick="jcFillMats()">Fill from estimate quantities</button> <span class="small muted">then change each to what the crew reports using</span>`}
+    <datalist id="jcCostList">${costNames}</datalist>
+    <table class="list" style="margin-top:8px"><thead><tr><th>Item</th><th style="width:90px">Used</th><th style="width:70px">Unit</th><th style="text-align:right;width:110px">True cost</th><th style="text-align:right;width:110px">Cost</th><th></th></tr></thead><tbody>
+      ${c.mats.map((m, i) => `<tr><td><input list="jcCostList" data-jc="mats.${i}.name" data-jcr="1" value="${esc(m.name)}" ${dis} style="width:100%"></td><td><input type="number" step="any" data-jc="mats.${i}.qty" value="${esc(d.mats[i].qty)}" ${dis} style="width:80px">${m.used !== num(d.mats[i].qty) ? `<div class="small muted">→ ${m.used}</div>` : ''}</td>
+        <td class="small">${esc(m.unit || '')}</td><td style="text-align:right">${money(m.unit_cost)}</td><td style="text-align:right">${money(m.cost)}</td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('mats',${i})">✕</button>`}</td></tr>`).join('')}
+      ${lock ? '' : `<tr><td colspan="6"><button class="btn sm" onclick="jcAdd('mats')">+ Add material</button></td></tr>`}
+    </tbody></table>
+    <div class="grid" style="margin-top:10px">
+      <div class="field"><label>SPF closed cell — gallons used (A + B, all days)</label>${inp('spf.ccGal', d.spf.ccGal, 'type="number" step="any"')}<div class="small muted">${money(c.ccCost)}</div></div>
+      <div class="field"><label>SPF open cell — gallons used</label>${inp('spf.ocGal', d.spf.ocGal, 'type="number" step="any"')}<div class="small muted">${money(c.ocCost)}</div></div>
+      <div class="field"><label>SPF supplies / PPE kits</label><div style="padding:8px 0"><b>${fmtN(c.kits, 2)}</b> kits = ${money(c.kitCost)}</div><div class="small muted">(CC + OC gal) ÷ 96</div></div>
+      <div class="field"><label>DC-315 White — buckets</label>${inp('spf.dc.0.buckets', (d.spf.dc[0] || {}).buckets, 'type="number" step="any" data-color="White"')}</div>
+      <div class="field"><label>DC-315 Ice Gray — buckets</label>${inp('spf.dc.1.buckets', (d.spf.dc[1] || {}).buckets, 'type="number" step="any" data-color="Ice Gray"')}</div>
+      <div class="field"><label>N95 masks (auto)</label><div style="padding:8px 0"><label class="chk"><input type="checkbox" data-jc="n95Auto" ${d.n95Auto === false ? '' : 'checked'} ${dis}> ${c.n95Count} masks = ${money(c.n95)}</label></div><div class="small muted">1 per person per 8 hrs logged, rounded up per person</div></div>
+    </div>
+    <h4 style="margin:12px 0 4px">Job purchases (receipts)</h4>
+    <table class="list"><tbody>${d.purchases.map((p, i) => `<tr><td><input data-jc="purchases.${i}.desc" value="${esc(p.desc)}" placeholder="Receipt — what / where" ${dis} style="width:100%"></td><td style="width:140px"><input type="number" step="any" data-jc="purchases.${i}.amount" value="${esc(p.amount)}" ${dis} style="width:120px"></td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('purchases',${i})">✕</button>`}</td></tr>`).join('')}
+      ${lock ? '' : `<tr><td colspan="3"><button class="btn sm" onclick="jcAdd('purchases')">+ Add receipt</button></td></tr>`}</tbody></table>
+
+    <h3 class="jc-h">Labor (SM hours × roster rate) <span class="sub">hours past 8 per person per day at 1.5× · fixed-rate staff count hours at $0 · + 10% payroll tax</span></h3>
+    ${lock ? '' : `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
+      <div class="field"><label>Date</label><input type="date" id="jcQDate" value="${esc(H.finished || '')}"></div>
+      <div class="field"><label>Hours each (SM start → finish)</label><input type="number" step="any" id="jcQHrs" style="width:110px"></div>
+      <div class="field" style="flex:1;min-width:260px"><label>Crew on the job</label><div class="row" style="gap:4px;flex-wrap:wrap">${JC.roster.filter(p => p.status === 'active').map(p => `<label class="chk small"><input type="checkbox" data-jcq-p="${esc(p.name)}"> ${esc(p.name)}</label>`).join('')}</div></div>
+      <button class="btn sm" onclick="jcQuickLabor()">+ Add day for crew</button></div>`}
+    <table class="list"><thead><tr><th>Crew member</th><th>Date</th><th style="width:100px">Hours</th><th style="text-align:right">Rate</th><th style="text-align:right">Cost</th><th></th></tr></thead><tbody>
+      ${d.labor.map((l, i) => { const rt = jcRate(l.name, l.date), h = num(l.hours), cst = Math.min(8, h) * rt.rate + Math.max(0, h - 8) * rt.rate * 1.5;
+        return `<tr ${h > 12 ? 'style="background:#fff4e5"' : ''}><td><select data-jc="labor.${i}.name" ${dis}>${pOpts(l.name)}</select></td><td><input type="date" data-jc="labor.${i}.date" value="${esc(l.date)}" ${dis}></td>
+        <td><input type="number" step="any" data-jc="labor.${i}.hours" value="${esc(l.hours)}" ${dis} style="width:80px"></td><td style="text-align:right" class="small">${rt.fixed ? 'fixed ($0)' : money(rt.rate)}</td><td style="text-align:right">${money(cst)}${h > 8 ? `<div class="small muted">${fmtN(h - 8, 2)} OT</div>` : ''}</td>
+        <td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('labor',${i})">✕</button>`}</td></tr>`; }).join('')}
+      ${lock ? '' : `<tr><td colspan="6"><button class="btn sm" onclick="jcAdd('labor')">+ Add one person / day</button></td></tr>`}
+    </tbody></table>
+    <div class="small" style="margin-top:6px">SM hours logged <b>${fmtN(c.smHours, 2)}</b> · labor ${money(c.laborCost)}${c.crewBonus ? ` + crew bonuses ${money(c.crewBonus)} (estimate amount)` : ''} + payroll tax ${money(c.payrollTax)} = <b>${money(c.actLabor)}</b></div>
+
+    ${H.callback === 'Yes' ? `<h3 class="jc-h">Call back cost (logged on this job)</h3><div class="grid">
+      <div class="field"><label>Call-back labor $</label>${inp('callbackCost.labor', d.callbackCost.labor, 'type="number" step="any"')}</div>
+      <div class="field"><label>Call-back material $</label>${inp('callbackCost.material', d.callbackCost.material, 'type="number" step="any"')}</div>
+      <div class="field span2"><label>Notes</label>${inp('callbackCost.notes', d.callbackCost.notes)}</div></div>` : ''}
+
+    <h3 class="jc-h">Results</h3>
+    <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
+      <div class="stat"><div class="k">Total labor cost</div><div class="v">${money(c.actLabor)}</div><div class="s">${sgn(c.laborDiff)} vs est.</div></div>
+      <div class="stat"><div class="k">Total material cost</div><div class="v">${money(c.actMaterial)}</div><div class="s">${sgn(c.matDiff)} vs est.</div></div>
+      <div class="stat"><div class="k">Total job cost</div><div class="v">${money(c.totalJobCost)}</div></div>
+      <div class="stat"><div class="k">Total income on job</div><div class="v">${money(c.income)}</div></div>
+      <div class="stat"><div class="k">Actual Gross Margin</div><div class="v" style="color:${c.beat >= 0 ? 'var(--green-dark)' : 'var(--red)'}">${pct(c.actual)}</div><div class="s">quoted ${pct(c.quoted)}${c.marginDiff ? ` · +${fmtN(c.marginDiff, 2)} pts` : ''}</div></div>
+      <div class="stat"><div class="k">Total over / short</div><div class="v">${sgn(c.overShort)}</div><div class="s">hours ${sgn(c.hoursVar)} · rate ${sgn(c.rateVar)}</div></div>
+      <div class="stat"><div class="k">Crew lead bonus</div><div class="v">${money(c.bonus)}</div><div class="s">${(H.crewLeads || []).filter(Boolean).length > 1 ? `${money(c.bonusEach)} each` : H.callback === 'Yes' ? 'call back — no bonus' : `needs +${JC.threshold} pts and over/short > $0`}</div></div>
+      ${H.callback === 'Yes' ? `<div class="stat"><div class="k">After call back</div><div class="v">${pct(c.after)}</div><div class="s">${money(c.lost)} lost · commission uses before</div></div>` : ''}
+    </div>
+    <div class="small" style="margin-top:8px"><b>Reason for variance:</b> ${esc(c.reason || '—')} · <b>Product variance:</b> ${esc(c.productVariance)}</div>
+    <div class="small muted">Material: blow-in ${money(c.blowIn)} · SPF ${money(c.spf)} · batt ${money(c.batt)} · misc ${money(c.misc)} · purchases ${money(c.purchases)} · Est rate ${money(c.estRate)}/hr vs actual ${money(c.actRate)}/hr</div>
+
+    <h3 class="jc-h">Close-out</h3>
+    ${JC_CLOSE.map(([k, l]) => `<label class="chk" style="display:block;margin:4px 0"><input type="checkbox" data-jc="close.${k}" ${d.close[k] ? 'checked' : ''} ${dis}> ${l}</label>`).join('')}
+    <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+      ${lock ? `<button class="btn" onclick="jcReopen()">Reopen for a correction</button><span class="small muted">Completed ${r.completed_at ? new Date(r.completed_at).toLocaleString() : ''}${r.completed_by ? ' by ' + esc(r.completed_by) : ''}</span>`
+        : `<button class="btn primary" onclick="jcSave(false)">💾 Save</button><button class="btn green" onclick="jcSave(true)" ${missing || !H.finished ? 'disabled' : ''} title="${missing ? 'Tick every close-out item first' : !H.finished ? 'Enter the date the project was finished' : ''}">✓ Mark Complete</button>
+           <span class="small muted">${missing ? `${missing} close-out item${missing > 1 ? 's' : ''} left` : !H.finished ? 'Enter the finished date' : 'Complete locks the job so payouts can’t change after payroll'}</span>`}
+    </div></div>`;
+}
+function jcSet(path, v) {
+  const parts = path.split('.'); let o = JC.open.data;
+  for (let i = 0; i < parts.length - 1; i++) { const k = parts[i]; if (o[k] == null) o[k] = /^\d+$/.test(parts[i + 1]) ? [] : {}; o = o[k]; }
+  o[parts[parts.length - 1]] = v;
+}
+document.addEventListener('change', ev => {
+  const el = ev.target; if (!JC.open || !el.dataset || !el.dataset.jc || JC.open.status === 'complete') return;
+  const p = el.dataset.jc;
+  jcSet(p, el.type === 'checkbox' ? el.checked : el.value);
+  if (/^spf\.dc\.\d+\.buckets$/.test(p)) jcSet(p.replace(/buckets$/, 'color'), el.dataset.color);
+  if (/^mats\.\d+\.name$/.test(p)) { const i = +p.split('.')[1], it = jcCost(el.value) || jcMatchCost(el.value); const m = JC.open.data.mats[i]; if (it) Object.assign(m, { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost }); else Object.assign(m, { cat: 'Misc', unit: 'each', unit_cost: num(m.unit_cost) }); }
+  if (p === 'header.crewLeads.0' || p === 'header.crewLeads.1') JC.open.data.header.crewLeads = (JC.open.data.header.crewLeads || []).map(x => x || '');
+  JC.dirty = true;
+  const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
+});
+function jcAdd(k) { JC.open.data[k].push(k === 'mats' ? { name: '', qty: '', cat: 'Misc', unit: 'each', unit_cost: 0 } : k === 'purchases' ? { desc: '', amount: '' } : { name: '', date: JC.open.data.header.finished || '', hours: '' }); JC.dirty = true; const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
+function jcDel(k, i) { JC.open.data[k].splice(i, 1); JC.dirty = true; const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
+function jcQuickLabor() {
+  const date = $('jcQDate').value, hrs = $('jcQHrs').value, names = [...document.querySelectorAll('[data-jcq-p]:checked')].map(x => x.dataset.jcqP);
+  if (!names.length || !(num(hrs) > 0)) return toast('Pick the crew and enter the hours', 'error');
+  names.forEach(n => JC.open.data.labor.push({ name: n, date, hours: hrs })); JC.dirty = true;
+  const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
+}
+function jcFillMats() {
+  const d = JC.open.data, est = d.est || {}, add = [];
+  (est.materials || []).forEach(m => {
+    if (/per[\s-]*diem|lodging|hotel|trip|fuel/i.test(m.name)) return;
+    const it = jcMatchCost(m.name);
+    if (/N95/i.test(m.name)) return;                                   // N95 masks are counted automatically from hours
+    const ex = add.find(x => it && x.name === it.name);
+    if (ex) { ex.qty = num(ex.qty) + num(m.qty); return; }
+    add.push(it ? { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost, qty: num(m.qty), from: m.name } : { name: m.name, cat: 'Misc', unit: m.unit || 'each', unit_cost: 0, qty: num(m.qty), from: m.name, nomatch: true });
+  });
+  const spfCC = (est.spf || []).filter(x => x.type === 'cc').reduce((a, x) => a + num(x.bdft), 0), spfOC = (est.spf || []).filter(x => x.type === 'oc').reduce((a, x) => a + num(x.bdft), 0);
+  if (spfCC && !num(d.spf.ccGal)) d.spf.ccGal = Math.round(spfCC / 48 * 100) / 100;
+  if (spfOC && !num(d.spf.ocGal)) d.spf.ocGal = Math.round(spfOC / 180 * 100) / 100;
+  d.mats = d.mats.filter(x => x.name).concat(add.filter(a => !d.mats.some(x => x.name === a.name)));
+  const nm = add.filter(a => a.nomatch).map(a => a.name);
+  JC.dirty = true; jcRenderJob();
+  toast(nm.length ? `Added. No true cost found for: ${nm.join(', ')} — pick the matching item` : 'Estimate quantities added — change them to what was used', nm.length ? 'error' : 'ok');
+}
+
+// ── Save / complete / reopen
+async function jcSave(complete) {
+  const r = JC.open, d = r.data, est = d.est || {}, H = d.header, c = jcCalc(d, est);
+  if (complete) {
+    if (JC_CLOSE.some(([k]) => !d.close[k])) return toast('Tick every close-out item first', 'error');
+    if (!H.finished) return toast('Enter the date the project was finished', 'error');
+    if (!c.smHours) return toast('Enter the SM hours for the crew first', 'error');
+  }
+  const who = S.session?.user?.email || '';
+  const rec = { source: r.source, estimate_id: r.estimate_id, data: d, finished_date: H.finished || null, customer: est.customer || '', project_type: H.projectType, estimator: H.salesEstimator || '', add_estimator: H.addEstimator || '',
+    crew_leads: (H.crewLeads || []).filter(Boolean), callback: H.callback === 'Yes', rbf: est.rbf ?? null, quoted_margin: est.quotedMargin ?? null,
+    actual_margin: c.actual != null ? jr2(c.actual) : null, actual_margin_after_callback: c.after != null ? jr2(c.after) : null, total_job_cost: c.totalJobCost, over_short: c.overShort, crew_lead_bonus: c.bonus,
+    status: complete ? 'complete' : 'open', updated_at: new Date().toISOString(), updated_by: who, ...(complete ? { completed_at: new Date().toISOString(), completed_by: who } : {}) };
+  try {
+    const out = await jcReq('POST', 'koala_job_actuals?on_conflict=source,estimate_id', rec, 'resolution=merge-duplicates,return=representation');
+    JC.open = out[0]; JC.dirty = false;
+    if (complete) await jcToCommissions(JC.open, c);
+    toast(complete ? 'Job complete and locked — it now counts in Monthly tracking and Commissions' : 'Saved', 'ok');
+  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+  jcRenderJob();
+}
+const jcFirst = n => String(n || '').trim().split(/\s+/)[0] || '';
+async function jcToCommissions(row, c) {
+  const d = row.data, est = d.est || {}, H = d.header;
+  await jcReq('POST', 'rpc/koala_jc_to_commissions', { p_job: {
+    source_id: row.source + ':' + row.estimate_id, finished_date: H.finished, customer: est.customer, job_description: H.description, project_type: H.projectType,
+    quoted_margin: est.quotedMargin, rbf: est.rbf, est_labor: est.estLabor, actual_labor: c.actLabor, est_material: est.estMaterial, actual_material: c.actMaterial,
+    est_hours: est.estHours, actual_hours: c.smHours, callback: H.callback === 'Yes', crew_lead: (H.crewLeads || []).filter(Boolean).map(jcFirst).join(' & ') || 'No crew lead',
+    estimators: [H.salesEstimator, H.addEstimator].filter(Boolean).map(jcFirst), reason: c.reason, product_variance: c.productVariance, brand_used: H.brand,
+    detail: { hoursVar: c.hoursVar, rateVar: c.rateVar, crewBonus: c.crewBonus, crewLeads: (H.crewLeads || []).filter(Boolean), crewOnJob: [...c.people.keys()], afterCallback: c.after, callbackCost: c.cbCost, actuals_id: row.id } } });
+}
+async function jcReopen() {
+  if (!confirm('Reopen this job for a correction? It stays in this month’s numbers; Mark Complete again when the fix is done.')) return;
+  try { const out = await jcReq('PATCH', `koala_job_actuals?id=eq.${JC.open.id}`, { status: 'open', updated_at: new Date().toISOString(), updated_by: S.session?.user?.email || '' }); JC.open = out[0]; toast('Reopened', 'ok'); }
+  catch (e) { toast(e.message, 'error'); }
+  jcRenderJob();
+}
+
+// ── Monthly tracking (every Complete job in the month of its finished date) + export
+async function jcCompleteRows() { return jcReq('GET', 'koala_job_actuals?status=eq.complete&select=*&order=finished_date'); }
+function jcTrackingHtml() {
+  setTimeout(jcTrackingFill, 0);
+  return `<div class="row" style="gap:8px;margin-bottom:10px"><input type="month" value="${esc(JC.month)}" onchange="JC.month=this.value;jcTrackingFill()"> <button class="btn sm" onclick="jcExport()">⬇ Export month (Excel)</button></div><div id="jcTrack"><div class="empty">Loading…</div></div>`;
+}
+const JC_COLS = ['Date Project Was Finished', 'Customer/Project Name', 'Job Description', 'Project Type', 'Quoted Margin', 'Actual Margin', 'Margin Difference', 'Call Back', 'Crew Lead Bonus', 'Crew Lead', 'Sales Estimator', 'Revenue Before Fees', 'Est Labor', 'Actual Labor', 'Difference in Labor', 'Hours Variance $', 'Rate Variance $', 'Est Material', 'Actual Material', 'Difference in Material', 'Total Over / Short', 'Reason for Variance', 'Product Variance', 'Product Brand Used', 'Labor Hours Estimated', 'Labor Hours Logged in SM', 'Labor Hours Logged in Paychex'];
+function jcRowVals(r) {
+  const d = r.data || {}, est = d.est || {}, H = d.header || {}, c = jcCalc(d, est);
+  return [H.finished, est.customer, H.description, H.projectType, jr2(c.quoted), jr2(c.actual), jr2(c.marginDiff), H.callback, c.bonus, (H.crewLeads || []).filter(Boolean).join(' & ') || 'No crew lead',
+    [H.salesEstimator, H.addEstimator].filter(Boolean).join(' & '), est.rbf, est.estLabor, c.actLabor, c.laborDiff, c.hoursVar, c.rateVar, est.estMaterial, c.actMaterial, c.matDiff, c.overShort, c.reason, c.productVariance, H.brand, est.estHours, c.smHours, ''];
+}
+async function jcTrackingFill() {
+  const el = $('jcTrack'); if (!el) return;
+  try { JC.complete = await jcCompleteRows(); } catch (e) { el.innerHTML = `<div class="w error"><span>${esc(e.message)}</span></div>`; return; }
+  const rows = JC.complete.filter(r => String(r.finished_date || '').startsWith(JC.month));
+  if (!rows.length) { el.innerHTML = '<div class="empty">No Complete jobs finished this month yet.</div>'; return; }
+  const vals = rows.map(jcRowVals), money2 = new Set([8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]), pcts = new Set([4, 5, 6]);
+  const cell = (v, i) => v == null || v === '' ? '' : pcts.has(i) ? fmtN(v, 2) + '%' : money2.has(i) ? money(v) : (i === 24 || i === 25) ? fmtN(v, 2) : esc(v);
+  // summaries: by project type, by crew lead
+  const byType = {}; rows.forEach((r, k) => { const v = vals[k], t = v[3] || '—'; (byType[t] = byType[t] || []).push(v); });
+  const byLead = {}; rows.forEach(r => { const c = jcCalc(r.data, r.data.est); const L = (r.data.header.crewLeads || []).filter(Boolean); L.forEach(n => byLead[n] = (byLead[n] || 0) + c.bonusEach); });
+  el.innerHTML = `<div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));margin-bottom:12px">
+      ${Object.entries(byType).map(([t, vs]) => `<div class="stat"><div class="k">${esc(t)}</div><div class="v">${fmtN(vs.reduce((a, v) => a + num(v[5]), 0) / vs.length, 2)}%</div><div class="s">avg actual GM · ${vs.length} job${vs.length > 1 ? 's' : ''} · RBF ${money(vs.reduce((a, v) => a + num(v[11]), 0))}</div></div>`).join('')}
+      <div class="stat"><div class="k">Crew lead bonuses</div><div class="v">${money(Object.values(byLead).reduce((a, v) => a + v, 0))}</div><div class="s">${Object.entries(byLead).filter(([, v]) => v).map(([n, v]) => esc(n) + ' ' + money(v)).join(' · ') || '—'}</div></div></div>
+    <div style="overflow-x:auto"><table class="list small"><thead><tr>${JC_COLS.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
+      ${vals.map((v, k) => `<tr class="click" onclick="jcOpen('${rows[k].source}','${rows[k].estimate_id}')">${v.map((x, i) => `<td style="white-space:nowrap">${cell(x, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+function jcExport() {
+  const rows = (JC.complete || []).filter(r => String(r.finished_date || '').startsWith(JC.month));
+  const q = v => { const s = v == null ? '' : String(typeof v === 'number' ? jr2(v) : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const csv = [JC_COLS.map(q).join(','), ...rows.map(r => jcRowVals(r).map(q).join(','))].join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `Job Performance Tracking ${JC.month}.csv`; a.click();
+}
+
+// ── Call backs
+function jcCallbacksHtml() {
+  setTimeout(async () => {
+    const el = $('jcCb'); if (!el) return;
+    try { JC.complete = await jcCompleteRows(); } catch (e) { el.innerHTML = esc(e.message); return; }
+    const rows = JC.complete.filter(r => r.callback && String(r.finished_date || '').startsWith(JC.month));
+    el.innerHTML = rows.length ? `<table class="list"><thead><tr><th>Finished</th><th>Customer</th><th>Type</th><th style="text-align:right">GM before</th><th style="text-align:right">GM after</th><th style="text-align:right">Margin lost $</th><th>Notes</th></tr></thead><tbody>
+      ${rows.map(r => { const c = jcCalc(r.data, r.data.est); return `<tr class="click" onclick="jcOpen('${r.source}','${r.estimate_id}')"><td>${esc(r.finished_date)}</td><td>${esc(r.customer)}</td><td class="small">${esc(r.project_type)}</td><td style="text-align:right">${fmtN(c.actual, 2)}%</td><td style="text-align:right">${fmtN(c.after, 2)}%</td><td style="text-align:right">${money(c.lost)}</td><td class="small">${esc((r.data.callbackCost || {}).notes || '')}</td></tr>`; }).join('')}</tbody></table>`
+      : '<div class="empty">No call backs on jobs finished this month.</div>';
+  }, 0);
+  return `<div class="row" style="gap:8px;margin-bottom:10px"><input type="month" value="${esc(JC.month)}" onchange="JC.month=this.value;jcRender()"></div><div id="jcCb"><div class="empty">Loading…</div></div>
+    <div class="small muted" style="margin-top:8px">Call-back cost is logged on the original job. Estimator commission uses the margin before the call back; the crew lead bonus is $0 on any call-back job.</div>`;
+}
+
+// ── Crew roster (one list for estimates and actuals; inactive people keep their old jobs)
+function jcRosterHtml() {
+  return `<table class="list"><thead><tr><th>Name (exactly as in SM / Paychex)</th><th>Role</th><th>Pay type</th><th style="text-align:right">Pay rate</th><th style="text-align:right">OT rate</th><th>Rate effective</th><th>Status</th><th></th></tr></thead><tbody>
+    ${JC.roster.map((p, i) => `<tr ${p.status === 'inactive' ? 'style="opacity:.55"' : ''}><td><input data-jcr-i="${i}" data-f="name" value="${esc(p.name)}"></td>
+      <td><select data-jcr-i="${i}" data-f="role">${JC_ROLES.map(x => `<option ${x === p.role ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
+      <td><select data-jcr-i="${i}" data-f="pay_type"><option value="hourly" ${p.pay_type === 'hourly' ? 'selected' : ''}>Hourly</option><option value="fixed" ${p.pay_type === 'fixed' ? 'selected' : ''}>Fixed rate ($0 on jobs)</option></select></td>
+      <td style="text-align:right"><input type="number" step="0.01" data-jcr-i="${i}" data-f="rate" value="${esc(p.rate)}" style="width:80px" ${p.pay_type === 'fixed' ? 'disabled' : ''}></td><td style="text-align:right">${p.pay_type === 'fixed' ? '—' : money(num(p.rate) * 1.5)}</td>
+      <td><input type="date" data-jcr-i="${i}" data-f="rate_effective" value="${esc(p.rate_effective || '')}"></td>
+      <td><select data-jcr-i="${i}" data-f="status"><option value="active" ${p.status === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive</option></select></td>
+      <td><button class="btn sm" onclick="jcRosterSave(${i})">Save</button></td></tr>`).join('')}
+    <tr><td colspan="8"><button class="btn sm" onclick="JC.roster.push({name:'',role:'Installer',pay_type:'hourly',rate:'',rate_effective:new Date().toISOString().slice(0,10),status:'active',rate_history:[]});jcRender()">+ Add crew member</button></td></tr></tbody></table>
+    <div class="small muted" style="margin-top:8px">A rate change applies from its effective date forward — jobs before that date keep the old rate. People who leave are marked Inactive (never deleted).</div>`;
+}
+document.addEventListener('change', ev => { const el = ev.target; if (el.dataset && el.dataset.jcrI != null) { const p = JC.roster[+el.dataset.jcrI]; p[el.dataset.f] = el.value; p._dirty = true; if (el.dataset.f === 'pay_type') jcRender(); } });
+async function jcRosterSave(i) {
+  const p = JC.roster[i]; if (!p.name.trim()) return toast('Enter the name', 'error');
+  const hist = (p.rate_history || []).slice();
+  if (p.pay_type === 'hourly') { const from = p.rate_effective || new Date().toISOString().slice(0, 10); const ex = hist.find(h => h.from === from); if (ex) ex.rate = num(p.rate); else if (!hist.length || num(hist.sort((a, b) => String(b.from).localeCompare(String(a.from)))[0].rate) !== num(p.rate)) hist.push({ rate: num(p.rate), from }); }
+  const rec = { name: p.name.trim(), role: p.role, pay_type: p.pay_type, rate: p.pay_type === 'fixed' ? 0 : num(p.rate), rate_effective: p.rate_effective || null, status: p.status, rate_history: hist, updated_at: new Date().toISOString(), updated_by: S.session?.user?.email || '' };
+  try { const out = p.id ? await jcReq('PATCH', `koala_crew_roster?id=eq.${p.id}`, rec) : await jcReq('POST', 'koala_crew_roster', rec); JC.roster[i] = out[0]; toast('Saved', 'ok'); }
+  catch (e) { toast(e.message, 'error'); }
+  jcRender();
+}
+
+// ── True-cost price list (actuals never use the estimate's sell price)
+function jcCostsHtml() {
+  const cats = [...new Set(JC.costs.map(c => c.category))];
+  return `<div class="small muted" style="margin-bottom:8px">Unit costs used by actuals. A change applies to materials added from now on; saved jobs keep the cost they were entered at.</div>
+    ${cats.map(cat => `<details ${cat !== 'Misc' ? 'open' : ''}><summary><b>${esc(cat)}</b> (${JC.costs.filter(c => c.category === cat).length})</summary><table class="list small"><tbody>
+      ${JC.costs.map((c, i) => c.category !== cat ? '' : `<tr><td>${esc(c.name)}</td><td>${esc(c.unit)}</td><td style="text-align:right"><input type="number" step="0.01" data-jcc="${i}" value="${esc(c.cost)}" style="width:100px"></td><td><button class="btn sm" onclick="jcCostSave(${i})">Save</button></td></tr>`).join('')}
+    </tbody></table></details>`).join('')}
+    <div class="row" style="gap:6px;margin-top:10px;flex-wrap:wrap"><select id="jcNcCat">${['Blow-in', 'Batt', 'SPF', 'Misc'].map(c => `<option>${c}</option>`).join('')}</select><input id="jcNcName" placeholder="Item name"><input id="jcNcUnit" placeholder="Unit (bag, gal, each)" style="width:140px"><input id="jcNcCost" type="number" step="0.01" placeholder="True cost" style="width:110px"><button class="btn sm" onclick="jcCostAdd()">+ Add item</button></div>`;
+}
+document.addEventListener('change', ev => { const el = ev.target; if (el.dataset && el.dataset.jcc != null) JC.costs[+el.dataset.jcc].cost = num(el.value); });
+async function jcCostSave(i) { const c = JC.costs[i]; try { await jcReq('PATCH', `koala_true_costs?id=eq.${c.id}`, { cost: num(c.cost), updated_at: new Date().toISOString(), updated_by: S.session?.user?.email || '' }); toast('Saved', 'ok'); } catch (e) { toast(e.message, 'error'); } }
+async function jcCostAdd() {
+  const rec = { category: $('jcNcCat').value, name: $('jcNcName').value.trim(), unit: $('jcNcUnit').value.trim() || 'each', cost: num($('jcNcCost').value), sort: 999 };
+  if (!rec.name) return toast('Enter the item name', 'error');
+  try { const out = await jcReq('POST', 'koala_true_costs', rec); JC.costs.push({ ...out[0], cost: num(out[0].cost) }); toast('Added', 'ok'); jcRender(); } catch (e) { toast(e.message, 'error'); }
+}
+window.addEventListener('beforeunload', e => { if (JC.dirty && JC.open && JC.open.status !== 'complete') { e.preventDefault(); e.returnValue = ''; } });
 
 </script>
 </body>

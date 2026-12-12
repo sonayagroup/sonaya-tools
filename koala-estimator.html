@@ -1046,6 +1046,12 @@ body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab
 </div><!-- .app -->
 
 <script>
+// ── Job Costing read-only mode (Dec 12 2026): the Estimator App's Job Costing screen loads koala-estimator.html?id=…&costing=1
+// in a hidden frame to read the estimate's numbers (v1CostingSnapshot). Nothing is ever written from this mode.
+var __COSTING = /[?&]costing=1(&|$)/.test(location.search);
+if (__COSTING) { const _f = window.fetch.bind(window); window.fetch = (u, o) => (o && o.method && String(o.method).toUpperCase() !== 'GET' && !/\/auth\/v1\//.test(String(u))) ? Promise.resolve(new Response('[]', { status: 200, headers: { 'Content-Type': 'application/json' } })) : _f(u, o); }
+</script>
+<script>
 // ════════════════════════════════════════════════════════════════════════════
 // LABOR GUIDELINES (Install Time & Service Guidelines) — per-option calculator
 // Suggests labor from the guidelines and can fill the Labor rows below it.
@@ -3757,7 +3763,7 @@ async function doAutoSave() {
 }
 
 function scheduleAutoSave() {
-  if (_suppressAutoSave) return;
+  if (_suppressAutoSave || __COSTING) return;
   setAutoSaveStatus('unsaved', 'Unsaved');
   clearTimeout(_autoSaveTimer);
   _autoSaveTimer = setTimeout(doAutoSave, 2000);
@@ -4237,6 +4243,7 @@ async function loadEstimateFromUrl() {
     applyQuoteLock();
 
     updateEstimateBadge(est.customer_name);
+    window.__v1Loaded = { id: est.id, status: est.status, at: Date.now() };
     setAutoSaveStatus('saved', 'Saved');
     showToast('Estimate loaded: ' + (est.customer_name || 'Unnamed'), 'success');
   } catch (err) {
@@ -4975,6 +4982,20 @@ loadPricingFromSupabase();
 loadAppSettings();
 KG.loadRules();
 checkAdminView();
+
+// Estimate numbers for Job Costing (Dec 12 2026, Jacob's Actuals build form): the headline option (Final / Combined when there is one).
+// Est labor = labor + payroll tax (crew bonuses included, as on the estimate); est material = blow-in + SPF + batt + misc supplies —
+// trip / fuel, per diem and lodging are left out (billed separately, no margin). RBF / quoted Gross Margin as priced.
+window.v1CostingSnapshot = function () {
+  const opt = headlineOpt(), pr = optionPricing(opt), c = pr.c, p = optPrefixFor(opt);
+  let hours = 0, bonus = 0, crew = 0;
+  opt.rows.labor.forEach(id => { const g = k => parseFloat(document.querySelector(`.${CSS.escape(p)}lb-${k}[data-id="${id}"]`)?.value) || 0; const h = g('hrs') + g('ot'); hours += h; bonus += g('bonus'); if (h > 0) crew++; });
+  const qty = emailMaterialsRaw(opt).split('\n').filter(t => t && t !== 'None listed').map(t => { const m = t.match(/^(\d+(?:\.\d+)?) (bags |bd ft )?(.+)$/); return m ? { qty: parseFloat(m[1]), unit: m[2] ? m[2].trim().replace(/s$/, '') : 'each', name: m[3].trim() } : { qty: 0, unit: '', name: t }; });
+  return { source: 'v1', option: opt.name, customer: $('custName').value || '', address: $('address').value || '', estimator: $('estimator').value || '',
+    rbf: Math.round(pr.revBeforeFees * 100) / 100, quotedMargin: pr.margin, price: pr.total,
+    estLabor: Math.round(c.totalLaborWithTax * 100) / 100, estMaterial: Math.round((c.totalMaterials + c.totalMisc) * 100) / 100,
+    estHours: Math.round(hours * 100) / 100, crewSize: crew, crewBonus: Math.round(bonus * 100) / 100, materials: qty, pricingV };
+};
 
 // Check for estimate ID in URL — re-enables auto-save when done
 loadEstimateFromUrl().then(() => {

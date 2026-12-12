@@ -4537,6 +4537,7 @@ function jcCalc(d, est) {
     if (h > 12) flags.push(`${name} ${date || ''}: ${fmtN(h, 2)} hrs in one day — check the SM start / finish`);
     if (rt.missing) flags.push(`${name} is not on the crew roster — no pay rate`);
   });
+  (d.labor || []).filter(l => l && l.sm && !l.finish).forEach(l => flags.push(`${l.name} ${l.date || ''}: no finish time in ServiceMinder — check the hours`));
   const n95Count = [...people.values()].reduce((a, h) => a + Math.ceil(h / 8 - 1e-9), 0);
   const n95 = d.n95Auto === false ? 0 : n95Count * jcCostOf(/^N95 Mask$/, 1.44);
   const crewBonus = num(est.crewBonus);
@@ -4576,7 +4577,7 @@ function jcCalc(d, est) {
   return { yld, mats, kits, ccCost, ocCost, kitCost, dc, laborCost: jr2(laborCost), payrollTax: jr2(payrollTax), crewBonus, actLabor, smHours: jr2(smHours), n95Count, n95: jr2(n95),
     blowIn: jr2(blowIn), batt: jr2(batt), misc: jr2(misc), spf: jr2(spf), purchases: jr2(purchases), actMaterial, totalJobCost: jr2(totalJobCost), income: jr2(income),
     actual, quoted, beat, marginDiff, estLabor, estMaterial, laborDiff: jr2(laborDiff), matDiff: jr2(matDiff), overShort: jr2(overShort), bonus, bonusEach: leads.length ? jr2(bonus / leads.length) : 0,
-    estHours, estRate, actRate, hoursVar: jr2(hoursVar), rateVar: jr2(rateVar), reason, productVariance: pv.join('; ') || 'N/A', cbCost: jr2(cbCost), after, lost: jr2(cbCost), flags, people };
+    estHours, estRate, actRate, hoursVar: jr2(hoursVar), rateVar: jr2(rateVar), reason, productVariance: pv.join('; ') || 'N/A', cbCost: jr2(cbCost), after, lost: jr2(cbCost), flags: [...new Set(flags)], people };
 }
 
 // ── Loading
@@ -4584,15 +4585,15 @@ async function jcLoad() {
   const [roster, costs, rows, v1, v2] = await Promise.all([
     jcReq('GET', 'koala_crew_roster?select=*&order=status,name'), jcReq('GET', 'koala_true_costs?select=*&active=eq.true&order=category,sort'),
     jcReq('GET', 'koala_job_actuals?select=id,source,estimate_id,status,finished_date,customer,project_type,estimator,add_estimator,crew_leads,callback,rbf,quoted_margin,actual_margin,actual_margin_after_callback,total_job_cost,over_short,crew_lead_bonus,completed_at,completed_by,updated_at,updated_by'),
-    api('GET', 'koala_estimates?status=in.(accepted,completed)&select=id,customer_name,customer_address,estimator_name,status,sm_status,customer_price,updated_at&order=updated_at.desc&limit=1000'),
-    api('GET', 'koala_v2_estimates?status=eq.Won&select=id,project_name,customer_name,customer_address,project_type,estimator_name,status,sm_status,customer_price,updated_at&order=updated_at.desc&limit=1000'),
+    api('GET', 'koala_estimates?status=in.(accepted,completed)&select=id,customer_name,customer_address,estimator_name,status,sm_status,sm_proposal_id,customer_price,updated_at&order=updated_at.desc&limit=1000'),
+    api('GET', 'koala_v2_estimates?status=eq.Won&select=id,project_name,customer_name,customer_address,project_type,estimator_name,status,sm_status,sm_proposal_id,customer_price,updated_at&order=updated_at.desc&limit=1000'),
   ]);
   try { const pm = await jcReq('POST', 'rpc/koala_payout_month', { p_month: null }); const pl = KoalaCommMath.fullPlan(pm && pm.plan); JC.threshold = num(pl.crewLead.minBeatPts); JC.bonusPct = num(pl.crewLead.sharePct); } catch { }   // commission plan = the editable setting
   JC.roster = roster || []; JC.costs = (costs || []).map(c => ({ ...c, cost: num(c.cost) })); JC.rows = rows || [];
   const key = (s, id) => s + ':' + id, byKey = new Map(JC.rows.map(r => [key(r.source, r.estimate_id), r]));
   JC.cands = [
-    ...(v1 || []).map(e => ({ source: 'v1', id: e.id, name: e.customer_name || '(no name)', address: e.customer_address || '', type: 'Residential (Retrofit)', estimator: e.estimator_name || '', status: e.status, sm: e.sm_status || '', price: e.customer_price, updated: e.updated_at })),
-    ...(v2 || []).map(e => ({ source: 'v2', id: e.id, name: [e.customer_name, e.project_name].filter(Boolean).join(' — ') || '(no name)', address: e.customer_address || '', type: e.project_type === 'res_nc' ? 'Residential (New Construction/Remodel)' : 'Commercial', estimator: e.estimator_name || '', status: e.status, sm: e.sm_status || '', price: e.customer_price, updated: e.updated_at })),
+    ...(v1 || []).map(e => ({ source: 'v1', id: e.id, name: e.customer_name || '(no name)', address: e.customer_address || '', type: 'Residential (Retrofit)', estimator: e.estimator_name || '', status: e.status, sm: e.sm_status || '', smProposal: e.sm_proposal_id || null, price: e.customer_price, updated: e.updated_at })),
+    ...(v2 || []).map(e => ({ source: 'v2', id: e.id, name: [e.customer_name, e.project_name].filter(Boolean).join(' — ') || '(no name)', address: e.customer_address || '', type: e.project_type === 'res_nc' ? 'Residential (New Construction/Remodel)' : 'Commercial', estimator: e.estimator_name || '', status: e.status, sm: e.sm_status || '', smProposal: e.sm_proposal_id || null, price: e.customer_price, updated: e.updated_at })),
   ].map(c => ({ ...c, act: byKey.get(key(c.source, c.id)) || null }));
   JC.loaded = true;
 }
@@ -4620,13 +4621,13 @@ async function jcSignIn() {
   JC.admin = null; renderJobCosting();
 }
 function jcTabs() {
-  const t = [['jobs', 'Jobs & actuals'], ['tracking', 'Monthly tracking'], ['callbacks', 'Call backs'], ['roster', 'Crew roster'], ['costs', 'True-cost prices']];
+  const t = [['jobs', 'Jobs & actuals'], ['tracking', 'Monthly tracking'], ['callbacks', 'Call backs'], ['timecheck', 'Time check (Paychex vs SM)'], ['roster', 'Crew roster'], ['costs', 'True-cost prices']];
   return `<div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">${t.map(([k, l]) => `<button class="btn ${JC.tab === k ? 'primary' : ''}" onclick="JC.tab='${k}';JC.open=null;jcRender()">${l}</button>`).join('')}
     <span class="small muted" style="margin-left:auto">Signed in as ${esc(S.session.user.email)} · <a href="#" onclick="JC.loaded=false;renderJobCosting();return false">↻ Refresh</a></span></div>`;
 }
 function jcRender() {
   if (JC.open) return jcRenderJob();
-  const body = { jobs: jcJobsHtml, tracking: jcTrackingHtml, callbacks: jcCallbacksHtml, roster: jcRosterHtml, costs: jcCostsHtml }[JC.tab]();
+  const body = { jobs: jcJobsHtml, tracking: jcTrackingHtml, callbacks: jcCallbacksHtml, timecheck: jcTimecheckHtml, roster: jcRosterHtml, costs: jcCostsHtml }[JC.tab]();
   $('app').innerHTML = `<div class="card"><h2>Job Costing <span class="sub">post-completion true-cost actuals for every job type · admins only</span></h2>${jcTabs()}${body}</div>`;
 }
 
@@ -4661,6 +4662,7 @@ async function jcOpen(source, id) {
     const d = row.data;
     d.header = d.header || { projectType: row.data.est.projectType || c.type || 'Residential (Retrofit)', salesEstimator: row.data.est.estimator || c.estimator || '', addEstimator: '', crewLeads: [], callback: 'No', finished: '', description: '', brand: '' };
     d.close = d.close || {}; d.mats = d.mats || []; d.spf = d.spf || { ccGal: '', ocGal: '', dc: [] }; d.purchases = d.purchases || []; d.labor = d.labor || []; d.callbackCost = d.callbackCost || {};
+    d.sm = d.sm || {}; if (!d.sm.proposalId && c.smProposal) d.sm.proposalId = String(c.smProposal);
     JC.open = row;
   } catch (e) { toast('Could not open the job: ' + e.message, 'error'); JC.open = null; }
   JC.busy = false; jcRender();
@@ -4691,7 +4693,7 @@ function jcRenderJob() {
   const c = jcCalc(d, est), dis = lock ? 'disabled' : '';
   const inp = (path, val, attrs = '') => `<input data-jc="${path}" value="${esc(val ?? '')}" ${dis} ${attrs}>`;
   const active = JC.roster.filter(p => p.status === 'active' || (d.labor || []).some(l => l.name === p.name) || (H.crewLeads || []).includes(p.name));
-  const pOpts = sel => `<option value="">—</option>` + active.map(p => `<option ${p.name === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+  const pOpts = sel => `<option value="">—</option>` + (sel && !active.some(p => p.name === sel) ? `<option selected value="${esc(sel)}">${esc(sel)} (not on roster)</option>` : '') + active.map(p => `<option ${p.name === sel ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   const pct = v => v == null || !isFinite(v) ? '—' : fmtN(v, 2) + '%';
   const sgn = v => `<span style="color:${v >= 0 ? 'var(--green-dark)' : 'var(--red)'};font-weight:700">${v >= 0 ? '+' : '−'}${money(Math.abs(v))}</span>`;
   const costNames = JC.costs.map(x => `<option value="${esc(x.name)}">`).join('');
@@ -4714,6 +4716,7 @@ function jcRenderJob() {
       <div class="stat"><div class="k">Est. material</div><div class="v">${money(est.estMaterial)}</div><div class="s">no trip / per diem / lodging</div></div>
     </div>
     <details class="small" style="margin:6px 0"><summary>Estimated material quantities</summary><div style="white-space:pre-line;padding:6px 0">${esc((est.materials || []).map(m => `${fmtN(m.qty, 2)} ${m.unit && m.unit !== 'each' ? m.unit + ' ' : ''}${m.name}`).join('\n') || 'None listed')}</div></details>
+    <button class="btn sm" onclick="jcPrintChecklist()">🖨 Material checklist (print for the crew)</button>
     ${lock ? '' : `<button class="btn sm" onclick="jcRepull()">↻ Re-pull estimate numbers</button> <span class="small muted">only when the estimate / SM proposal was revised${est.pulledAt ? ' · pulled ' + new Date(est.pulledAt).toLocaleDateString() : ''}</span>`}
 
     <h3 class="jc-h">Job header</h3>
@@ -4749,11 +4752,13 @@ function jcRenderJob() {
       <div class="field"><label>DC-315 sq ft coated</label>${inp('spf.dcSf', d.spf.dcSf, `type="number" step="any" placeholder="${fmtN(c.yld.dcSf, 0)} (estimate)"`)}<div class="small muted">yield ${c.yld.dc == null ? '—' : fmtN(c.yld.dc, 1) + ' sf/gal'} · standard 115 (5-gal buckets)</div></div>` : ''}
       <div class="field"><label>N95 masks (auto)</label><div style="padding:8px 0"><label class="chk"><input type="checkbox" data-jc="n95Auto" ${d.n95Auto === false ? '' : 'checked'} ${dis}> ${c.n95Count} masks = ${money(c.n95)}</label></div><div class="small muted">1 per person per 8 hrs logged, rounded up per person</div></div>
     </div>
-    <h4 style="margin:12px 0 4px">Job purchases (receipts)</h4>
+    <h4 style="margin:12px 0 4px">Job purchases (receipts) <span class="small" style="font-weight:400">· <a href="${jcDriveSearch(est.customer)}" target="_blank" rel="noopener">🔎 Find receipts in Google Drive</a> · <a href="https://drive.google.com/drive/folders/1zM9yrV2bwzEnfkCZLVLFQ60JfLScktAB" target="_blank" rel="noopener">Accounting › Invoices › 2026</a></span></h4>
     <table class="list"><tbody>${d.purchases.map((p, i) => `<tr><td><input data-jc="purchases.${i}.desc" value="${esc(p.desc)}" placeholder="Receipt — what / where" ${dis} style="width:100%"></td><td style="width:140px"><input type="number" step="any" data-jc="purchases.${i}.amount" value="${esc(p.amount)}" ${dis} style="width:120px"></td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('purchases',${i})">✕</button>`}</td></tr>`).join('')}
       ${lock ? '' : `<tr><td colspan="3"><button class="btn sm" onclick="jcAdd('purchases')">+ Add receipt</button></td></tr>`}</tbody></table>
 
     <h3 class="jc-h">Labor (SM hours × roster rate) <span class="sub">hours past 8 per person per day at 1.5× · fixed-rate staff count hours at $0 · + 10% payroll tax</span></h3>
+    ${lock ? '' : `<div class="row" style="gap:8px;align-items:center;margin-bottom:8px"><button class="btn sm primary" onclick="jcSmPick()">⤓ Pull crew hours from ServiceMinder</button>
+      <span class="small muted">${d.sm.proposalId ? 'SM proposal ' + esc(d.sm.proposalId) : 'not linked to an SM proposal — you can search by customer name'}${d.labor.some(l => l.sm) ? ' · ' + d.labor.filter(l => l.sm).length + ' rows from SM' + (d.sm.pulledAt ? ' (' + new Date(d.sm.pulledAt).toLocaleDateString() + ')' : '') : ''}</span></div>`}
     ${lock ? '' : `<div class="row" style="gap:6px;flex-wrap:wrap;align-items:flex-end;margin-bottom:8px">
       <div class="field"><label>Date</label><input type="date" id="jcQDate" value="${esc(H.finished || '')}"></div>
       <div class="field"><label>Hours each (SM start → finish)</label><input type="number" step="any" id="jcQHrs" style="width:110px"></div>
@@ -4761,7 +4766,7 @@ function jcRenderJob() {
       <button class="btn sm" onclick="jcQuickLabor()">+ Add day for crew</button></div>`}
     <table class="list"><thead><tr><th>Crew member</th><th>Date</th><th style="width:100px">Hours</th><th style="text-align:right">Rate</th><th style="text-align:right">Cost</th><th></th></tr></thead><tbody>
       ${d.labor.map((l, i) => { const rt = jcRate(l.name, l.date), h = num(l.hours), cst = Math.min(8, h) * rt.rate + Math.max(0, h - 8) * rt.rate * 1.5;
-        return `<tr ${h > 12 ? 'style="background:#fff4e5"' : ''}><td><select data-jc="labor.${i}.name" ${dis}>${pOpts(l.name)}</select></td><td><input type="date" data-jc="labor.${i}.date" value="${esc(l.date)}" ${dis}></td>
+        return `<tr ${h > 12 ? 'style="background:#fff4e5"' : ''}><td><select data-jc="labor.${i}.name" ${dis}>${pOpts(l.name)}</select></td><td><input type="date" data-jc="labor.${i}.date" value="${esc(l.date)}" ${dis}>${l.sm ? `<div class="small muted" title="ServiceMinder appointment ${esc(l.sm)}">SM ${esc(jcClock(l.start))}–${esc(jcClock(l.finish))}</div>` : ''}</td>
         <td><input type="number" step="any" data-jc="labor.${i}.hours" value="${esc(l.hours)}" ${dis} style="width:80px"></td><td style="text-align:right" class="small">${rt.fixed ? 'fixed ($0)' : money(rt.rate)}</td><td style="text-align:right">${money(cst)}${h > 8 ? `<div class="small muted">${fmtN(h - 8, 2)} OT</div>` : ''}</td>
         <td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('labor',${i})">✕</button>`}</td></tr>`; }).join('')}
       ${lock ? '' : `<tr><td colspan="6"><button class="btn sm" onclick="jcAdd('labor')">+ Add one person / day</button></td></tr>`}
@@ -4789,6 +4794,7 @@ function jcRenderJob() {
 
     <h3 class="jc-h">Close-out</h3>
     ${JC_CLOSE.map(([k, l]) => `<label class="chk" style="display:block;margin:4px 0"><input type="checkbox" data-jc="close.${k}" ${d.close[k] ? 'checked' : ''} ${dis}> ${l}</label>`).join('')}
+    <div class="small" style="margin:6px 0">On Complete, materials used come off <select data-jc="invLoc" ${dis}>${['ABQ', 'LC'].map(l => `<option value="${l}" ${(d.invLoc || kinvDefaultLoc(H.salesEstimator)) === l ? 'selected' : ''}>${KINV_LOC_NAME[l]} stock</option>`).join('')}</select>${d.invMsg ? ' · <span class="muted">' + esc(d.invMsg) + '</span>' : ''}</div>
     <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
       ${lock ? `<button class="btn" onclick="jcReopen()">Reopen for a correction</button><span class="small muted">Completed ${r.completed_at ? new Date(r.completed_at).toLocaleString() : ''}${r.completed_by ? ' by ' + esc(r.completed_by) : ''}</span>`
         : `<button class="btn primary" onclick="jcSave(false)">💾 Save</button><button class="btn green" onclick="jcSave(true)" ${missing || !H.finished ? 'disabled' : ''} title="${missing ? 'Tick every close-out item first' : !H.finished ? 'Enter the date the project was finished' : ''}">✓ Mark Complete</button>
@@ -4812,6 +4818,105 @@ document.addEventListener('change', ev => {
 });
 function jcAdd(k) { JC.open.data[k].push(k === 'mats' ? { name: '', qty: '', cat: 'Misc', unit: 'each', unit_cost: 0 } : k === 'purchases' ? { desc: '', amount: '' } : { name: '', date: JC.open.data.header.finished || '', hours: '' }); JC.dirty = true; const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
 function jcDel(k, i) { JC.open.data[k].splice(i, 1); JC.dirty = true; const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
+// Printable material checklist for the crew: what the estimate says to load, what was used / returned, SPF + DC-315
+// readings and foam field data — the crew lead fills it in, the office types it into this job.
+function jcPrintChecklist() {
+  const r = JC.open, d = r.data, est = d.est || {}, H = d.header || {};
+  const mats = (est.materials || []).filter(m => m && m.name), hasSpf = (est.spf || []).length || /spf|foam/i.test(mats.map(m => m.name).join(' ')), hasDc = num(est.dcSf) > 0 || /DC-315/i.test(mats.map(m => m.name).join(' '));
+  const line = '<td class="w"></td>';
+  const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print the checklist', 'error');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Material checklist — ${esc(est.customer || '')}</title><style>
+    body{font:12px/1.35 Arial,sans-serif;margin:18px;color:#111}h1{font-size:18px;margin:0 0 2px}h2{font-size:13px;margin:14px 0 4px;border-bottom:2px solid #0b3a5b;color:#0b3a5b;text-transform:uppercase;letter-spacing:.04em}
+    table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 6px;text-align:left;vertical-align:top}th{background:#eef2f6;font-size:11px}td.w{width:13%}td.n{text-align:right;white-space:nowrap}
+    .hd{display:grid;grid-template-columns:repeat(3,1fr);gap:4px 16px;margin:8px 0}.hd div b{display:inline-block;min-width:88px}.blank{display:inline-block;min-width:140px;border-bottom:1px solid #555}
+    .note{color:#555;font-size:11px}@media print{button{display:none}body{margin:8mm}}</style></head><body>
+    <button onclick="print()" style="float:right;padding:6px 12px">Print</button>
+    <h1>Koala Insulation — Material Checklist</h1><div class="note">Fill in at the warehouse (Loaded) and at the end of the job (Used / Returned). Count opened bags as used.</div>
+    <div class="hd"><div><b>Customer</b> ${esc(est.customer || '')}</div><div><b>Address</b> ${esc(est.address || '')}</div><div><b>Option</b> ${esc(est.option || '')}</div>
+      <div><b>Project type</b> ${esc(H.projectType || est.projectType || '')}</div><div><b>Estimator</b> ${esc(H.salesEstimator || est.estimator || '')}</div><div><b>Crew lead</b> ${esc((H.crewLeads || []).filter(Boolean).join(' & ')) || '<span class="blank"></span>'}</div>
+      <div><b>Est. hours</b> ${fmtN(est.estHours, 2)}${num(est.crewSize) ? ' (' + num(est.crewSize) + ' crew)' : ''}</div><div><b>Start date</b> <span class="blank"></span></div><div><b>Finish date</b> <span class="blank"></span></div></div>
+    <h2>Materials</h2><table><thead><tr><th>Material</th><th class="n">Estimate</th><th>Unit</th><th>Loaded</th><th>Used</th><th>Returned</th></tr></thead><tbody>
+      ${mats.map(m => `<tr><td>${esc(m.name)}</td><td class="n">${fmtN(m.qty, 2)}</td><td>${esc(m.unit && m.unit !== 'each' ? m.unit : 'each')}</td>${line}${line}${line}</tr>`).join('')}
+      ${Array.from({ length: 4 }, () => `<tr><td>&nbsp;</td><td></td><td></td>${line}${line}${line}</tr>`).join('')}
+      <tr><td>N95 masks</td><td class="n"></td><td>each</td>${line}${line}${line}</tr><tr><td>Job supplies bought on the way (keep the receipt)</td><td></td><td></td>${line}${line}${line}</tr></tbody></table>
+    ${hasSpf ? `<h2>Spray foam</h2><table><thead><tr><th></th><th>Closed cell</th><th>Open cell</th></tr></thead><tbody>
+      <tr><td>Board feet on the estimate</td><td>${fmtN((est.spf || []).filter(x => x.type === 'cc').reduce((a, x) => a + num(x.bdft), 0), 0)}</td><td>${fmtN((est.spf || []).filter(x => x.type === 'oc').reduce((a, x) => a + num(x.bdft), 0), 0)}</td></tr>
+      <tr><td>Set / lot # (A and B)</td><td></td><td></td></tr><tr><td>Drum reading at start (in or gal)</td><td></td><td></td></tr><tr><td>Drum reading at finish (in or gal)</td><td></td><td></td></tr>
+      <tr><td><b>Gallons used (A + B)</b></td><td></td><td></td></tr><tr><td><b>Board feet sprayed</b></td><td></td><td></td></tr><tr><td>Average thickness (in)</td><td></td><td></td></tr></tbody></table>
+      <h2>Foam field data</h2><table><thead><tr><th>Date</th><th>Time</th><th>Ambient °F</th><th>Substrate °F</th><th>Humidity %</th><th>Substrate moisture %</th><th>A / B temp °F</th><th>Pressure psi</th></tr></thead><tbody>
+      ${Array.from({ length: 4 }, () => '<tr>' + '<td>&nbsp;</td>'.repeat(8) + '</tr>').join('')}</tbody></table>` : ''}
+    ${hasDc || hasSpf ? `<h2>DC-315 thermal barrier</h2><table><tbody><tr><td>Sq ft on the estimate</td><td>${fmtN(num(est.dcSf), 0)}</td><td>Color</td><td>White / Ice Gray</td></tr>
+      <tr><td><b>Buckets used</b></td><td></td><td><b>Sq ft coated</b></td><td></td></tr><tr><td>Wet mils</td><td></td><td>Lot #</td><td></td></tr></tbody></table>` : ''}
+    <h2>Crew &amp; hours (must match ServiceMinder start / finish)</h2><table><thead><tr><th>Name</th><th>Day 1</th><th>Day 2</th><th>Day 3</th><th>Day 4</th></tr></thead><tbody>
+      ${Array.from({ length: 5 }, () => '<tr>' + '<td>&nbsp;</td>'.repeat(5) + '</tr>').join('')}</tbody></table>
+    <h2>Notes (extra work, call-back risks, anything to tell the office)</h2><div style="border:1px solid #999;height:70px"></div>
+    <p>Crew lead signature <span class="blank" style="min-width:220px"></span> &nbsp; Date <span class="blank"></span></p>
+    </body></html>`);
+  w.document.close();
+}
+// Receipts are filed in Koala Insulation Corporate › Accounting › Invoices › 2026 as "Vendor What For <Customer> Job YYYYMMDD.pdf",
+// so a Drive search for the customer's last name finds them (opens in the person's own Google login).
+function jcDriveSearch(customer) {
+  const first = String(customer || '').split(/\s+—\s+/)[0].replace(/[^A-Za-z' -]/g, ' ').trim().split(/\s+/).filter(w => w.length > 1);
+  const term = first.length > 1 ? first[first.length - 1] : (first[0] || '');
+  return 'https://drive.google.com/drive/search?q=' + encodeURIComponent(term ? `"${term}"` : '');
+}
+// ── ServiceMinder crew hours (table koala_sm_appts, filled by the koala-jc-sm-hours edge function from SM's completed
+//    appointments). Each agent on an appointment worked its Actual Duration Clock minutes on the Actual Start date.
+const jcClock = s => { const m = String(s || '').match(/(\d{1,2}:\d{2}\s*[AP]M)/i); return m ? m[1] : ''; };
+const jcNorm = s => String(s || '').toLowerCase().replace(/[^a-z ]/g, '').replace(/\s+/g, ' ').trim();
+function jcLev(a, b) { const m = a.length, n = b.length; if (Math.abs(m - n) > 1) return 2; const d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; }
+function jcRosterMatch(smName) {   // exact → alias (roster "SM names") → same first name + last name one letter off (Gonzalez / Gonzales)
+  const nm = jcNorm(smName); if (!nm) return null;
+  const R = JC.roster;
+  return R.find(p => jcNorm(p.name) === nm) || R.find(p => (p.sm_names || []).some(a => jcNorm(a) === nm))
+    || R.find(p => { const a = jcNorm(p.name).split(' '), b = nm.split(' '); return a[0] === b[0] && a.length === b.length && jcLev(a.slice(1).join(' '), b.slice(1).join(' ')) <= 1; }) || null;
+}
+async function jcSmPick(q) {
+  const d = JC.open.data; let rows = [], err = '';
+  try {
+    rows = q ? await jcReq('GET', `koala_sm_appts?name=ilike.*${encodeURIComponent(q.replace(/[*,()]/g, ' ').trim())}*&order=work_date.desc&limit=60`)
+      : d.sm.proposalId ? await jcReq('GET', `koala_sm_appts?proposal_id=eq.${encodeURIComponent(d.sm.proposalId)}&order=work_date`) : [];
+  } catch (e) { err = e.message; }
+  let last = null; try { last = (await jcReq('GET', 'koala_sm_appts_log?order=at.desc&limit=1'))[0]; } catch { }
+  JC.smRows = rows;
+  const chosen = new Set((d.labor || []).filter(l => l.sm).map(l => l.sm));
+  const def = r => chosen.size ? chosen.has(r.id) : !/call back/i.test(r.service);
+  modal(`<div class="modal-hd"><h3>Crew hours from ServiceMinder</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
+  <div class="modal-bd">
+    <div class="row small" style="gap:6px;margin-bottom:8px;flex-wrap:wrap"><input id="jcSmQ" placeholder="Search SM appointments by customer name" value="${esc(q || '')}" style="flex:1;min-width:220px;padding:6px 8px;border:1px solid var(--border);border-radius:6px">
+      <button class="btn sm" onclick="jcSmPick(document.getElementById('jcSmQ').value)">Search</button>${q && d.sm.proposalId ? `<button class="btn sm ghost" onclick="jcSmPick()">Back to proposal ${esc(d.sm.proposalId)}</button>` : ''}
+      <button class="btn sm ghost" id="jcSmRef" onclick="jcSmRefresh()">↻ Refresh from SM</button></div>
+    <div class="small muted" style="margin-bottom:8px">Completed appointments from ServiceMinder${last ? ' · last refreshed ' + new Date(last.at).toLocaleString() + (/^error/.test(last.note || '') ? ' (' + esc(last.note) + ')' : '') : ''}. Every agent on an appointment gets its start → finish hours. Call-back visits are unticked (their cost goes in Call-back labor).</div>
+    ${err ? `<div class="w error"><span class="ic">⛔</span><span>${esc(err)}</span></div>` : ''}
+    ${rows.length ? `<table class="list" style="font-size:.84rem"><thead><tr><th></th><th>Date</th><th>Customer</th><th>Service</th><th>Crew</th><th>Start → finish</th><th style="text-align:right">Hours</th></tr></thead><tbody>
+      ${rows.map((r, i) => { const hrs = num(r.minutes) / 60, miss = !r.actual_finish; return `<tr ${hrs > 12 || miss ? 'style="background:#fff4e5"' : ''}><td><input type="checkbox" data-jcsm="${i}" ${def(r) ? 'checked' : ''}></td><td class="small">${esc(r.work_date)}</td><td class="small">${esc(r.name)}<div class="muted">${esc(r.address || '')}${r.proposal_id ? ' · proposal ' + esc(r.proposal_id) : ''}</div></td><td class="small">${esc(r.service)}</td>
+        <td class="small">${(r.agents || []).map(a => { const m = jcRosterMatch(a); return m ? esc(m.name) : `<span style="color:var(--red)" title="Not on the crew roster — add them (or an SM name) under Crew roster">${esc(a)} ⚠</span>`; }).join(', ')}</td>
+        <td class="small">${esc(jcClock(r.actual_start))} → ${miss ? '<b style="color:var(--red)">no finish</b>' : esc(jcClock(r.actual_finish))}</td><td style="text-align:right">${fmtN(hrs, 2)}${hrs > 12 ? ' ⚠' : ''}</td></tr>`; }).join('')}</tbody></table>`
+      : `<div class="empty small">${q ? 'No completed SM appointments match “' + esc(q) + '”.' : d.sm.proposalId ? 'No completed SM appointments for proposal ' + esc(d.sm.proposalId) + ' yet. Refresh from SM, or search by customer name.' : 'Search by the customer name as it is in ServiceMinder.'}</div>`}
+  </div>
+  <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="jcSmUse()" ${rows.length ? '' : 'disabled'}>Use ticked appointments</button></div>`, true);
+}
+function jcSmUse() {
+  const d = JC.open.data, pick = [...document.querySelectorAll('[data-jcsm]:checked')].map(x => JC.smRows[+x.dataset.jcsm]);
+  if (!pick.length) return toast('Tick at least one appointment', 'error');
+  const keep = d.labor.filter(l => !l.sm), add = [], unknown = new Set();
+  pick.forEach(r => (r.agents || []).forEach(a => { const m = jcRosterMatch(a); if (!m) unknown.add(a); add.push({ name: m ? m.name : a, date: r.work_date, hours: Math.round(num(r.minutes) / 60 * 100) / 100, sm: r.id, start: r.actual_start || '', finish: r.actual_finish || '' }); }));
+  d.labor = [...keep, ...add.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))];
+  const ps = [...new Set(pick.map(r => r.proposal_id).filter(Boolean))]; if (!d.sm.proposalId && ps.length === 1) d.sm.proposalId = ps[0];
+  d.sm.pulledAt = new Date().toISOString();
+  const H = d.header; if (!H.finished) H.finished = pick.map(r => r.work_date).sort().pop();
+  JC.dirty = true; closeModal(); jcRenderJob();
+  toast(`${add.length} crew-day rows from ServiceMinder${unknown.size ? ' — not on the roster: ' + [...unknown].join(', ') : ''}`, unknown.size ? 'error' : 'ok');
+}
+async function jcSmRefresh() {
+  const b = $('jcSmRef'); if (b) { b.disabled = true; b.textContent = 'Refreshing… (about a minute)'; }
+  try { const r = await fetch(SUPABASE_URL + '/functions/v1/koala-jc-sm-hours', { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + S.session.access_token, 'Content-Type': 'application/json' }, body: '{}' });
+    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); toast(`ServiceMinder refreshed (${j.rows} appointments)`, 'ok'); }
+  catch (e) { toast('Refresh failed: ' + e.message, 'error'); }
+  jcSmPick(($('jcSmQ') || {}).value || undefined);
+}
 function jcQuickLabor() {
   const date = $('jcQDate').value, hrs = $('jcQHrs').value, names = [...document.querySelectorAll('[data-jcq-p]:checked')].map(x => x.dataset.jcqP);
   if (!names.length || !(num(hrs) > 0)) return toast('Pick the crew and enter the hours', 'error');
@@ -4855,11 +4960,36 @@ async function jcSave(complete) {
     const out = await jcReq('POST', 'koala_job_actuals?on_conflict=source,estimate_id', rec, 'resolution=merge-duplicates,return=representation');
     JC.open = out[0]; JC.dirty = false;
     if (complete) await jcToCommissions(JC.open, c);
+    if (complete) await jcInvSync(JC.open, c);
     toast(complete ? 'Job complete and locked — it now counts in Monthly tracking and Commissions' : 'Saved', 'ok');
   } catch (e) { toast('Save failed: ' + e.message, 'error'); }
   jcRenderJob();
 }
 const jcFirst = n => String(n || '').trim().split(/\s+/)[0] || '';
+// Materials used → Field Ops insulation stock (fo_inv_sync_job, same job key as the estimate's own Actuals tab, so a job is
+// never taken off twice). Sent only when at least one used material is a tracked stock item.
+function jcInvName(n) {
+  const m = String(n || '').match(/^R(\d+)X([\d.]+)\s*(K|UF|Rockwool)?/i);
+  if (!m) return n;
+  const kind = /^k$/i.test(m[3] || '') ? 'Kraft' : /^uf$/i.test(m[3] || '') ? 'Unfaced' : /rock/i.test(m[3] || '') ? 'Rockwool' : '';
+  return `R-${m[1]} ${kind} ${m[2]}"`.replace(/\s+/g, ' ');
+}
+function jcInvLines(d, c, loc) {
+  const by = new Map(), add = (name, qty, unit) => { const it = kinvItem(name, loc); if (!it || !(qty > 0)) return; const q = kinvNeed(it, qty, unit); if (q == null) return; by.set(it.item_id, Math.round(((by.get(it.item_id) || 0) + q) * 100) / 100); };
+  (c.mats || []).forEach(m => m && m.name && add(jcInvName(m.name), num(m.used), m.unit));
+  (c.dc || []).forEach(x => add('DC-315 ' + (x.color === 'Ice Gray' ? 'Grey' : (x.color || 'White')), num(x.buckets), 'each'));
+  return [...by].map(([item_id, qty]) => ({ item_id, qty }));
+}
+async function jcInvSync(row, c) {
+  const d = row.data, H = d.header || {}, loc = d.invLoc || kinvDefaultLoc(H.salesEstimator);
+  try {
+    if (!KINV.rows) await kinvLoad(); if (!KINV.rows) return;
+    const lines = jcInvLines(d, c, loc); if (!lines.length) return;
+    await api('POST', 'rpc/fo_inv_sync_job', { p_job_ref: row.source + ':' + row.estimate_id, p_job_name: (d.est && d.est.customer) || 'Job', p_loc: loc, p_date: H.finished || null, p_lines: lines, p_by: H.salesEstimator || null });
+    d.invMsg = `${lines.length} material${lines.length === 1 ? '' : 's'} taken off ${KINV_LOC_NAME[loc]} stock`;
+    toast('Inventory updated — ' + d.invMsg, 'ok');
+  } catch (e) { toast('Saved — but inventory wasn’t updated (' + e.message + ')', 'error'); }
+}
 async function jcToCommissions(row, c) {
   const d = row.data, est = d.est || {}, H = d.header;
   await jcReq('POST', 'rpc/koala_jc_to_commissions', { p_job: {
@@ -4883,18 +5013,19 @@ function jcTrackingHtml() {
   return `<div class="row" style="gap:8px;margin-bottom:10px"><input type="month" value="${esc(JC.month)}" onchange="JC.month=this.value;jcTrackingFill()"> <button class="btn sm" onclick="jcExport()">⬇ Export month (Excel)</button></div><div id="jcTrack"><div class="empty">Loading…</div></div>`;
 }
 const JC_COLS = ['Date Project Was Finished', 'Customer/Project Name', 'Job Description', 'Project Type', 'Quoted Margin', 'Actual Margin', 'Margin Difference', 'Call Back', 'Crew Lead Bonus', 'Crew Lead', 'Sales Estimator', 'Revenue Before Fees', 'Est Labor', 'Actual Labor', 'Difference in Labor', 'Hours Variance $', 'Rate Variance $', 'Est Material', 'Actual Material', 'Difference in Material', 'Total Over / Short', 'Reason for Variance', 'Product Variance', 'Product Brand Used', 'Labor Hours Estimated', 'Labor Hours Logged in SM', 'Labor Hours Logged in Paychex'];
-function jcRowVals(r) {
+function jcRowVals(r, px) {
   const d = r.data || {}, est = d.est || {}, H = d.header || {}, c = jcCalc(d, est);
   return [H.finished, est.customer, H.description, H.projectType, jr2(c.quoted), jr2(c.actual), jr2(c.marginDiff), H.callback, c.bonus, (H.crewLeads || []).filter(Boolean).join(' & ') || 'No crew lead',
-    [H.salesEstimator, H.addEstimator].filter(Boolean).join(' & '), est.rbf, est.estLabor, c.actLabor, c.laborDiff, c.hoursVar, c.rateVar, est.estMaterial, c.actMaterial, c.matDiff, c.overShort, c.reason, c.productVariance, H.brand, est.estHours, c.smHours, ''];
+    [H.salesEstimator, H.addEstimator].filter(Boolean).join(' & '), est.rbf, est.estLabor, c.actLabor, c.laborDiff, c.hoursVar, c.rateVar, est.estMaterial, c.actMaterial, c.matDiff, c.overShort, c.reason, c.productVariance, H.brand, est.estHours, c.smHours, px ? tcJobPaychex(r, px.pay, px.sm) : ''];
 }
 async function jcTrackingFill() {
   const el = $('jcTrack'); if (!el) return;
   try { JC.complete = await jcCompleteRows(); } catch (e) { el.innerHTML = `<div class="w error"><span>${esc(e.message)}</span></div>`; return; }
   const rows = JC.complete.filter(r => String(r.finished_date || '').startsWith(JC.month));
   if (!rows.length) { el.innerHTML = '<div class="empty">No Complete jobs finished this month yet.</div>'; return; }
-  const vals = rows.map(jcRowVals), money2 = new Set([8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]), pcts = new Set([4, 5, 6]);
-  const cell = (v, i) => v == null || v === '' ? '' : pcts.has(i) ? fmtN(v, 2) + '%' : money2.has(i) ? money(v) : (i === 24 || i === 25) ? fmtN(v, 2) : esc(v);
+  JC.px = await jcPaychexFor(rows);
+  const vals = rows.map(r => jcRowVals(r, JC.px)), money2 = new Set([8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]), pcts = new Set([4, 5, 6]);
+  const cell = (v, i) => v == null || v === '' ? '' : pcts.has(i) ? fmtN(v, 2) + '%' : money2.has(i) ? money(v) : (i === 24 || i === 25 || i === 26) ? fmtN(v, 2) : esc(v);
   // summaries: by project type, by crew lead
   const byType = {}; rows.forEach((r, k) => { const v = vals[k], t = v[3] || '—'; (byType[t] = byType[t] || []).push(v); });
   const byLead = {}; rows.forEach(r => { const c = jcCalc(r.data, r.data.est); const L = (r.data.header.crewLeads || []).filter(Boolean); L.forEach(n => byLead[n] = (byLead[n] || 0) + c.bonusEach); });
@@ -4904,10 +5035,20 @@ async function jcTrackingFill() {
     <div style="overflow-x:auto"><table class="list small"><thead><tr>${JC_COLS.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>
       ${vals.map((v, k) => `<tr class="click" onclick="jcOpen('${rows[k].source}','${rows[k].estimate_id}')">${v.map((x, i) => `<td style="white-space:nowrap">${cell(x, i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
+// Paychex hours + SM person-days covering every labor date of these jobs (for the "Labor Hours Logged in Paychex" column)
+async function jcPaychexFor(rows) {
+  const ds = rows.flatMap(r => ((r.data || {}).labor || []).map(l => l && l.date).filter(Boolean)).sort(); if (!ds.length) return null;
+  try {
+    const [pay, appts] = await Promise.all([jcReq('GET', `koala_paychex_hours?work_date=gte.${ds[0]}&work_date=lte.${ds[ds.length - 1]}&select=person,work_date,hours`),
+      jcReq('GET', `koala_sm_appts?work_date=gte.${ds[0]}&work_date=lte.${ds[ds.length - 1]}&select=agents,work_date,minutes,actual_start,actual_finish,address,name`)]);
+    const P = {}; (pay || []).forEach(p => { const m = jcRosterMatch(p.person), k = (m ? m.name : p.person) + '|' + p.work_date; P[k] = (P[k] || 0) + num(p.hours); });
+    return { pay: P, sm: tcSmDays(appts || []) };
+  } catch { return null; }
+}
 function jcExport() {
   const rows = (JC.complete || []).filter(r => String(r.finished_date || '').startsWith(JC.month));
   const q = v => { const s = v == null ? '' : String(typeof v === 'number' ? jr2(v) : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  const csv = [JC_COLS.map(q).join(','), ...rows.map(r => jcRowVals(r).map(q).join(','))].join('\r\n');
+  const csv = [JC_COLS.map(q).join(','), ...rows.map(r => jcRowVals(r, JC.px).map(q).join(','))].join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `Job Performance Tracking ${JC.month}.csv`; a.click();
 }
 
@@ -4927,24 +5068,36 @@ function jcCallbacksHtml() {
 
 // ── Crew roster (one list for estimates and actuals; inactive people keep their old jobs)
 function jcRosterHtml() {
-  return `<table class="list"><thead><tr><th>Name (exactly as in SM / Paychex)</th><th>Role</th><th>Pay type</th><th style="text-align:right">Pay rate</th><th style="text-align:right">OT rate</th><th>Rate effective</th><th>Status</th><th></th></tr></thead><tbody>
-    ${JC.roster.map((p, i) => `<tr ${p.status === 'inactive' ? 'style="opacity:.55"' : ''}><td><input data-jcr-i="${i}" data-f="name" value="${esc(p.name)}"></td>
+  return `<table class="list"><thead><tr><th>Name (exactly as in SM / Paychex)</th><th>Other SM / Paychex spellings</th><th>Role</th><th>Pay type</th><th style="text-align:right">Pay rate</th><th style="text-align:right">OT rate</th><th>Rate effective</th><th>Status</th><th></th></tr></thead><tbody>
+    ${JC.roster.map((p, i) => `<tr ${p.status === 'inactive' ? 'style="opacity:.55"' : ''}><td><input data-jcr-i="${i}" data-f="name" value="${esc(p.name)}"></td><td><input data-jcr-i="${i}" data-f="sm_names" value="${esc((p.sm_names || []).join(', '))}" placeholder="e.g. Jorge Gonzalez" style="width:150px"></td>
       <td><select data-jcr-i="${i}" data-f="role">${JC_ROLES.map(x => `<option ${x === p.role ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
       <td><select data-jcr-i="${i}" data-f="pay_type"><option value="hourly" ${p.pay_type === 'hourly' ? 'selected' : ''}>Hourly</option><option value="fixed" ${p.pay_type === 'fixed' ? 'selected' : ''}>Fixed rate ($0 on jobs)</option></select></td>
       <td style="text-align:right"><input type="number" step="0.01" data-jcr-i="${i}" data-f="rate" value="${esc(p.rate)}" style="width:80px" ${p.pay_type === 'fixed' ? 'disabled' : ''}></td><td style="text-align:right">${p.pay_type === 'fixed' ? '—' : money(num(p.rate) * 1.5)}</td>
       <td><input type="date" data-jcr-i="${i}" data-f="rate_effective" value="${esc(p.rate_effective || '')}"></td>
       <td><select data-jcr-i="${i}" data-f="status"><option value="active" ${p.status === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive</option></select></td>
       <td><button class="btn sm" onclick="jcRosterSave(${i})">Save</button></td></tr>`).join('')}
-    <tr><td colspan="8"><button class="btn sm" onclick="JC.roster.push({name:'',role:'Installer',pay_type:'hourly',rate:'',rate_effective:new Date().toISOString().slice(0,10),status:'active',rate_history:[]});jcRender()">+ Add crew member</button></td></tr></tbody></table>
-    <div class="small muted" style="margin-top:8px">A rate change applies from its effective date forward — jobs before that date keep the old rate. People who leave are marked Inactive (never deleted).</div>`;
+    <tr><td colspan="9"><button class="btn sm" onclick="JC.roster.push({name:'',role:'Installer',pay_type:'hourly',rate:'',rate_effective:new Date().toISOString().slice(0,10),status:'active',rate_history:[]});jcRender()">+ Add crew member</button></td></tr></tbody></table>
+    <div class="small muted" style="margin-top:8px">A rate change applies from its effective date forward — jobs before that date keep the old rate. People who leave are marked Inactive (never deleted). Saving also updates the employee list in Labor &amp; Settings (estimate pricing doesn't use it). <a href="#" onclick="jcRosterToSettings().then(()=>toast('Employee list updated','ok'),e=>toast(e.message,'error'));return false">Copy the roster there now</a></div>`;
 }
-document.addEventListener('change', ev => { const el = ev.target; if (el.dataset && el.dataset.jcrI != null) { const p = JC.roster[+el.dataset.jcrI]; p[el.dataset.f] = el.value; p._dirty = true; if (el.dataset.f === 'pay_type') jcRender(); } });
+document.addEventListener('change', ev => { const el = ev.target; if (el.dataset && el.dataset.jcrI != null) { const p = JC.roster[+el.dataset.jcrI]; p[el.dataset.f] = el.dataset.f === 'sm_names' ? el.value.split(',').map(x => x.trim()).filter(Boolean) : el.value; p._dirty = true; if (el.dataset.f === 'pay_type') jcRender(); } });
+// The crew roster is the one employee list: active people (name, role, current rate) + crew leads are copied into the
+// estimator app settings (koala_v2_settings: employees / crewLeads — used by the per-estimate Actuals tab and the
+// Commissions job editor; never by estimate pricing). Only those two keys are written.
+async function jcRosterToSettings() {
+  const act = JC.roster.filter(p => p.status === 'active' && p.name);
+  const employees = act.map(p => ({ name: p.name, role: p.role, rate: p.pay_type === 'fixed' ? 0 : jcRate(p.name, new Date().toISOString().slice(0, 10)).rate }));
+  const crewLeads = [...act.filter(p => /Crew Lead|Field Supervisor/.test(p.role)).map(p => p.name), 'No Crew Lead'];
+  const [row] = await api('GET', `koala_v2_settings?franchise_id=eq.${FRANCHISE_ID}&select=settings`);
+  const settings = { ...((row && row.settings) || {}), employees, crewLeads };
+  await api('POST', 'koala_v2_settings?on_conflict=franchise_id', { franchise_id: FRANCHISE_ID, settings, updated_at: new Date().toISOString() }, { Prefer: 'resolution=merge-duplicates,return=representation' });
+  RULES.employees = employees; RULES.crewLeads = crewLeads; if (typeof _storedSettings !== 'undefined') { _storedSettings.employees = employees; _storedSettings.crewLeads = crewLeads; }
+}
 async function jcRosterSave(i) {
   const p = JC.roster[i]; if (!p.name.trim()) return toast('Enter the name', 'error');
   const hist = (p.rate_history || []).slice();
   if (p.pay_type === 'hourly') { const from = p.rate_effective || new Date().toISOString().slice(0, 10); const ex = hist.find(h => h.from === from); if (ex) ex.rate = num(p.rate); else if (!hist.length || num(hist.sort((a, b) => String(b.from).localeCompare(String(a.from)))[0].rate) !== num(p.rate)) hist.push({ rate: num(p.rate), from }); }
-  const rec = { name: p.name.trim(), role: p.role, pay_type: p.pay_type, rate: p.pay_type === 'fixed' ? 0 : num(p.rate), rate_effective: p.rate_effective || null, status: p.status, rate_history: hist, updated_at: new Date().toISOString(), updated_by: S.session?.user?.email || '' };
-  try { const out = p.id ? await jcReq('PATCH', `koala_crew_roster?id=eq.${p.id}`, rec) : await jcReq('POST', 'koala_crew_roster', rec); JC.roster[i] = out[0]; toast('Saved', 'ok'); }
+  const rec = { name: p.name.trim(), sm_names: p.sm_names || [], role: p.role, pay_type: p.pay_type, rate: p.pay_type === 'fixed' ? 0 : num(p.rate), rate_effective: p.rate_effective || null, status: p.status, rate_history: hist, updated_at: new Date().toISOString(), updated_by: S.session?.user?.email || '' };
+  try { const out = p.id ? await jcReq('PATCH', `koala_crew_roster?id=eq.${p.id}`, rec) : await jcReq('POST', 'koala_crew_roster', rec); JC.roster[i] = out[0]; await jcRosterToSettings(); toast('Saved — the estimator app’s employee list is updated too', 'ok'); }
   catch (e) { toast(e.message, 'error'); }
   jcRender();
 }
@@ -4966,6 +5119,160 @@ async function jcCostAdd() {
   try { const out = await jcReq('POST', 'koala_true_costs', rec); JC.costs.push({ ...out[0], cost: num(out[0].cost) }); toast('Added', 'ok'); jcRender(); } catch (e) { toast(e.message, 'error'); }
 }
 window.addEventListener('beforeunload', e => { if (JC.dirty && JC.open && JC.open.status !== 'complete') { e.preventDefault(); e.returnValue = ''; } });
+
+// ═══ JOB COSTING › TIME CHECK — Paychex hours vs ServiceMinder hours (report only; never changes job costs)
+// Paychex time export (CSV / Excel) → koala_paychex_hours (person, day). ServiceMinder side = koala_sm_appts (completed
+// appointments, every agent). Expected Paychex day = first SM start → last SM finish + drive back to the warehouse
+// (541 Paisano St NE Ste C, Albuquerque — minutes by the last job's city, editable) + padding (editable).
+// Settings in koala_jc_settings key 'timecheck'. Also feeds the "Labor Hours Logged in Paychex" tracking column.
+const TC_DEFAULT = { paddingMin: 30, toleranceMin: 30, defaultDriveMin: 25,
+  drive: { 'Albuquerque': 20, 'Rio Rancho': 30, 'Corrales': 25, 'Bernalillo': 30, 'Placitas': 35, 'Los Lunas': 35, 'Belen': 45, 'Bosque Farms': 30, 'Tijeras': 30, 'Edgewood': 40, 'Moriarty': 45, 'Santa Fe': 75, 'Los Ranchos de Albuquerque': 20, 'Peralta': 30 } };
+const TC = { month: null, settings: null, pay: [], appts: [], busy: false };
+
+async function tcSettings() {
+  if (TC.settings) return TC.settings;
+  let row = null; try { row = (await jcReq('GET', 'koala_jc_settings?key=eq.timecheck&select=value'))[0]; } catch { }
+  TC.settings = { ...clone(TC_DEFAULT), ...(row ? row.value : {}) }; TC.settings.drive = { ...TC_DEFAULT.drive, ...((row && row.value.drive) || {}) };
+  return TC.settings;
+}
+const tcMin = s => { const m = String(s || '').match(/(\d{1,2}):(\d{2})\s*([AP]M)?/i); if (!m) return null; let h = +m[1] % 12; if (m[3] && /p/i.test(m[3])) h += 12; if (!m[3] && +m[1] === 12) h = 12; return h * 60 + +m[2]; };
+const tcHm = m => m == null ? '—' : `${((Math.floor(m / 60) + 11) % 12) + 1}:${String(Math.round(m % 60)).padStart(2, '0')} ${m >= 720 ? 'PM' : 'AM'}`;
+const tcCity = addr => { const p = String(addr || '').split(',').map(x => x.trim()).filter(Boolean); return p.length ? p[p.length - 1] : ''; };
+function tcDrive(city, st) { const c = Object.keys(st.drive).find(k => k.toLowerCase() === String(city).toLowerCase()); return c ? num(st.drive[c]) : num(st.defaultDriveMin); }
+const tcMonthRange = ym => { const [y, m] = ym.split('-').map(Number); return [ym + '-01', `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`]; };
+
+// SM person-days: { 'Name|date': { min, first, last, lastCity, appts:[] } }  (names matched to the roster)
+function tcSmDays(appts) {
+  const out = {};
+  appts.forEach(a => (a.agents || []).forEach(ag => {
+    const m = jcRosterMatch(ag), who = m ? m.name : ag, k = who + '|' + a.work_date, o = out[k] = out[k] || { who, date: a.work_date, min: 0, first: null, last: null, lastCity: '', appts: [] };
+    o.min += num(a.minutes); o.appts.push(a);
+    const s = tcMin(a.actual_start), f = a.actual_finish ? tcMin(a.actual_finish) : (s != null ? s + num(a.minutes) : null);
+    if (s != null && (o.first == null || s < o.first)) o.first = s;
+    if (f != null && (o.last == null || f > o.last)) { o.last = f; o.lastCity = tcCity(a.address); }
+  }));
+  return out;
+}
+async function tcLoad(ym) {
+  const [from, to] = tcMonthRange(ym);
+  const [pay, appts] = await Promise.all([
+    jcReq('GET', `koala_paychex_hours?work_date=gte.${from}&work_date=lte.${to}&select=*&order=work_date`),
+    jcReq('GET', `koala_sm_appts?work_date=gte.${from}&work_date=lte.${to}&select=id,name,address,service,agents,work_date,actual_start,actual_finish,minutes,proposal_id&order=work_date`)]);
+  return { pay: pay || [], appts: appts || [] };
+}
+// one line per person per day (Paychex and/or SM)
+function tcCompare(pay, appts, st) {
+  const sm = tcSmDays(appts), lines = {};
+  Object.values(sm).forEach(o => { lines[o.who + '|' + o.date] = { who: o.who, date: o.date, sm: o }; });
+  pay.forEach(p => { const m = jcRosterMatch(p.person), who = m ? m.name : p.person, k = who + '|' + p.work_date; (lines[k] = lines[k] || { who, date: p.work_date }).pay = (lines[k].pay || 0) + num(p.hours); lines[k].payIn = p.clock_in; lines[k].payOut = p.clock_out; });
+  return Object.values(lines).map(L => {
+    const o = L.sm, smH = o ? o.min / 60 : 0, span = o && o.first != null && o.last != null ? Math.max(0, o.last - o.first) / 60 : smH;
+    const drive = o ? tcDrive(o.lastCity, st) : 0, expected = o ? span + (drive + num(st.paddingMin)) / 60 : 0, pay = L.pay;
+    const diff = pay == null ? null : pay - expected, tol = num(st.toleranceMin) / 60;
+    const flag = pay == null ? 'No Paychex hours' : !o ? 'No SM appointment that day' : pay + 1e-9 < smH ? 'Paychex under SM job time' : diff > tol ? 'Paychex over SM + drive + padding' : '';
+    return { ...L, smH, span, drive, expected, diff, flag };
+  }).sort((a, b) => a.who.localeCompare(b.who) || a.date.localeCompare(b.date));
+}
+
+function jcTimecheckHtml() {
+  TC.month = TC.month || JC.month; setTimeout(tcFill, 0);
+  return `<div class="row" style="gap:8px;margin-bottom:10px;flex-wrap:wrap;align-items:center"><input type="month" value="${esc(TC.month)}" onchange="TC.month=this.value;tcFill()">
+    <label class="btn sm primary" style="cursor:pointer">⤒ Upload Paychex time export<input type="file" accept=".csv,.xlsx,.xls" multiple hidden onchange="tcUpload(this.files)"></label>
+    <button class="btn sm" onclick="tcSettingsModal()">⚙ Padding &amp; drive times</button>
+    <span class="small muted">Report only — it never changes job costs. Paychex export: any time report with employee, date and hours (or time in / out).</span></div>
+    <div id="tcBody"><div class="empty">Loading…</div></div>`;
+}
+async function tcFill() {
+  const el = $('tcBody'); if (!el) return;
+  let st, data; try { st = await tcSettings(); data = await tcLoad(TC.month); } catch (e) { el.innerHTML = `<div class="w error"><span>${esc(e.message)}</span></div>`; return; }
+  const L = tcCompare(data.pay, data.appts, st);
+  if (!data.pay.length) { el.innerHTML = `<div class="empty">No Paychex hours uploaded for ${esc(ymLabel(TC.month))} yet. Upload the Paychex time export (CSV or Excel) for the pay period(s) in this month.<br><span class="small">${data.appts.length} completed ServiceMinder appointments this month are ready to compare.</span></div>`; return; }
+  const people = {}; L.forEach(l => { const p = people[l.who] = people[l.who] || { days: 0, pay: 0, sm: 0, exp: 0, over: 0, flags: 0 }; p.days++; p.pay += num(l.pay); p.sm += l.smH; p.exp += l.expected; if (l.diff != null && l.diff > num(st.toleranceMin) / 60 && l.sm) p.over += l.diff; if (l.flag) p.flags++; });
+  const h2 = v => fmtN(v, 2), rateOf = who => jcRate(who, TC.month + '-15');
+  el.innerHTML = `<div class="small muted" style="margin-bottom:8px">Expected Paychex day = first SM start → last SM finish + drive back to 541 Paisano St NE (by the last job's city) + ${num(st.paddingMin)} min padding. Flagged when Paychex is more than ${num(st.toleranceMin)} min over that, or less than the SM job time.</div>
+    <h3 class="jc-h">${esc(ymLabel(TC.month))} by person</h3>
+    <div style="overflow-x:auto"><table class="list"><thead><tr><th>Crew member</th><th style="text-align:right">Days</th><th style="text-align:right">Paychex hrs</th><th style="text-align:right">SM job hrs</th><th style="text-align:right">Expected hrs</th><th style="text-align:right">Unexplained hrs</th><th style="text-align:right">≈ cost</th><th style="text-align:right">Flagged days</th></tr></thead><tbody>
+      ${Object.entries(people).map(([w, p]) => { const r = rateOf(w); return `<tr><td><b>${esc(w)}</b>${r.missing ? ' <span class="small" style="color:var(--red)">not on roster</span>' : ''}</td><td style="text-align:right">${p.days}</td><td style="text-align:right">${h2(p.pay)}</td><td style="text-align:right">${h2(p.sm)}</td><td style="text-align:right">${h2(p.exp)}</td>
+        <td style="text-align:right;font-weight:700;color:${p.over > 0 ? 'var(--red)' : 'inherit'}">${h2(p.over)}</td><td style="text-align:right">${r.fixed ? 'fixed' : money(p.over * r.rate)}</td><td style="text-align:right">${p.flags || ''}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <h3 class="jc-h">Day by day <label class="small" style="font-weight:400;margin-left:8px"><input type="checkbox" id="tcOnly" ${TC.only ? 'checked' : ''} onchange="TC.only=this.checked;tcFill()"> flagged days only</label></h3>
+    <div style="overflow-x:auto"><table class="list small"><thead><tr><th>Crew member</th><th>Date</th><th>Paychex</th><th style="text-align:right">Paychex hrs</th><th>SM first start → last finish</th><th style="text-align:right">SM job hrs</th><th>Last job city</th><th style="text-align:right">Drive back</th><th style="text-align:right">Expected</th><th style="text-align:right">Difference</th><th>Flag</th></tr></thead><tbody>
+      ${L.filter(l => !TC.only || l.flag).map(l => `<tr ${l.flag ? 'style="background:#fff4e5"' : ''}><td style="white-space:nowrap">${esc(l.who)}</td><td style="white-space:nowrap">${esc(l.date)}</td><td style="white-space:nowrap">${esc([l.payIn, l.payOut].filter(Boolean).join(' – '))}</td><td style="text-align:right">${l.pay == null ? '—' : h2(l.pay)}</td>
+        <td>${l.sm ? esc(tcHm(l.sm.first)) + ' → ' + esc(tcHm(l.sm.last)) + `<div class="muted">${l.sm.appts.map(a => esc(a.name)).join(', ')}</div>` : '—'}</td><td style="text-align:right">${l.sm ? h2(l.smH) : '—'}</td><td>${l.sm ? esc(l.sm.lastCity || '—') : ''}</td><td style="text-align:right">${l.sm ? l.drive + ' min' : ''}</td>
+        <td style="text-align:right">${l.sm ? h2(l.expected) : ''}</td><td style="text-align:right;font-weight:700;color:${l.diff != null && l.sm && l.diff > num(st.toleranceMin) / 60 ? 'var(--red)' : 'inherit'}">${l.diff == null || !l.sm ? '' : (l.diff >= 0 ? '+' : '−') + h2(Math.abs(l.diff))}</td><td>${esc(l.flag)}</td></tr>`).join('') || '<tr><td colspan="11" class="empty small">No flagged days.</td></tr>'}
+    </tbody></table></div>`;
+}
+
+// ── Paychex upload: read any CSV / Excel time report with employee + date + hours (or in / out)
+function tcParseRows(rows, file) {
+  const norm = v => String(v == null ? '' : v).trim().toLowerCase();
+  let hi = -1, H = [];
+  for (let i = 0; i < Math.min(rows.length, 30); i++) { const r = (rows[i] || []).map(norm); if (r.some(c => /date/.test(c)) && r.some(c => /employee|name|worker/.test(c))) { hi = i; H = r; break; } }
+  if (hi < 0) throw new Error(`${file}: couldn't find the header row (needs an employee / name column and a date column)`);
+  const f = re => H.findIndex(c => re.test(c));
+  const cName = f(/^(employee( full)? name|employee|name|worker( name)?)$/), cLast = f(/last ?name/), cFirst = f(/first ?name/), cDate = f(/^(work |punch |shift )?date$|date worked|^date/);
+  const cTot = f(/^(total )?(hours|hrs)( worked)?$|^total$|total hours/), cReg = f(/^reg(ular)?( hours| hrs)?$/), cOt = f(/^(ot|overtime)( hours| hrs)?$/), cIn = f(/(time|clock|punch) ?in|^in$|start/), cOut = f(/(time|clock|punch) ?out|^out$|end/);
+  if (cDate < 0 || (cName < 0 && cLast < 0)) throw new Error(`${file}: needs an employee name column and a date column`);
+  if (cTot < 0 && cReg < 0 && (cIn < 0 || cOut < 0)) throw new Error(`${file}: needs an hours column (or time in and time out)`);
+  const toDate = v => { if (v == null || v === '') return null; if (typeof v === 'number') { const d = new Date(Math.round((v - 25569) * 864e5)); return d.toISOString().slice(0, 10); }
+    const s = String(v).trim(); let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : null; };
+  const toMin = v => typeof v === 'number' && v < 1 ? Math.round(v * 1440) : tcMin(v);
+  const out = {};
+  rows.slice(hi + 1).forEach(r => {
+    if (!r) return;
+    let name = cName >= 0 ? String(r[cName] || '').trim() : `${String(r[cFirst] || '').trim()} ${String(r[cLast] || '').trim()}`.trim();
+    if (/,/.test(name)) { const [l, fst] = name.split(',').map(x => x.trim()); name = `${fst.split(' ')[0]} ${l}`; }   // "Valencia, Javier A" → "Javier Valencia"
+    const date = toDate(r[cDate]); if (!name || !date || /total/i.test(name)) return;
+    let hrs = cTot >= 0 ? num(r[cTot]) : cReg >= 0 ? num(r[cReg]) + (cOt >= 0 ? num(r[cOt]) : 0) : 0;
+    const i = cIn >= 0 ? toMin(r[cIn]) : null, o = cOut >= 0 ? toMin(r[cOut]) : null;
+    if (!hrs && i != null && o != null) hrs = Math.max(0, (o - i + (o < i ? 1440 : 0)) / 60);
+    const m = jcRosterMatch(name), who = m ? m.name : name, k = who + '|' + date, x = out[k] = out[k] || { person: who, work_date: date, hours: 0, clock_in: null, clock_out: null, _in: null, _out: null, source_file: file };
+    x.hours += hrs; if (i != null && (x._in == null || i < x._in)) { x._in = i; x.clock_in = tcHm(i); } if (o != null && (x._out == null || o > x._out)) { x._out = o; x.clock_out = tcHm(o); }
+  });
+  return Object.values(out).map(({ _in, _out, ...x }) => ({ ...x, hours: Math.round(x.hours * 100) / 100 }));
+}
+async function tcUpload(files) {
+  if (!files || !files.length) return;
+  try {
+    await commLoadXlsxLib(); const recs = [];
+    for (const f of files) { const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: false, raw: false }); wb.SheetNames.forEach(sn => { try { recs.push(...tcParseRows(XLSX.utils.sheet_to_json(wb.Sheets[sn], { header: 1, raw: true, defval: null }), f.name)); } catch (e) { if (wb.SheetNames.length === 1) throw e; } }); }
+    if (!recs.length) throw new Error('No hours found in the file');
+    const who = S.session?.user?.email || '', now = new Date().toISOString();
+    await jcReq('POST', 'koala_paychex_hours?on_conflict=person,work_date', recs.map(r => ({ ...r, uploaded_at: now, uploaded_by: who })), 'resolution=merge-duplicates,return=minimal');
+    const months = [...new Set(recs.map(r => r.work_date.slice(0, 7)))].sort();
+    const unknown = [...new Set(recs.filter(r => !JC.roster.some(p => p.name === r.person)).map(r => r.person))];
+    toast(`${recs.length} person-days of Paychex hours saved (${months.map(ymLabel).join(', ')})${unknown.length ? ' — not on the roster: ' + unknown.join(', ') : ''}`, unknown.length ? 'error' : 'ok');
+    if (!months.includes(TC.month)) TC.month = months[months.length - 1];
+    if (JC.tab === 'timecheck') jcRender();
+  } catch (e) { toast('Paychex upload: ' + e.message, 'error'); }
+}
+async function tcSettingsModal() {
+  const st = await tcSettings();
+  modal(`<div class="modal-hd"><h3>Time check settings</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
+  <div class="modal-bd"><div class="grid">
+    <div class="field"><label>Padding per day (min) — load-out, fuel, unload</label><input id="tcPad" type="number" value="${esc(st.paddingMin)}"></div>
+    <div class="field"><label>Flag when Paychex is over by more than (min)</label><input id="tcTol" type="number" value="${esc(st.toleranceMin)}"></div>
+    <div class="field"><label>Drive back for a city not listed (min)</label><input id="tcDef" type="number" value="${esc(st.defaultDriveMin)}"></div></div>
+    <h4 style="margin:12px 0 4px">Drive back to 541 Paisano St NE Ste C, Albuquerque — minutes by the last job's city</h4>
+    <textarea id="tcDrv" rows="10" style="width:100%;font-family:monospace">${esc(Object.entries(st.drive).map(([c, m]) => c + ' = ' + m).join('\n'))}</textarea>
+    <div class="small muted">One per line: City = minutes.</div></div>
+  <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="tcSaveSettings()">Save</button></div>`);
+}
+async function tcSaveSettings() {
+  const drive = {}; $('tcDrv').value.split('\n').forEach(l => { const m = l.match(/^\s*(.+?)\s*[=:]\s*(\d+(?:\.\d+)?)\s*$/); if (m) drive[m[1]] = +m[2]; });
+  const value = { paddingMin: num($('tcPad').value), toleranceMin: num($('tcTol').value), defaultDriveMin: num($('tcDef').value), drive };
+  try { await jcReq('POST', 'koala_jc_settings?on_conflict=key', { key: 'timecheck', value, updated_at: new Date().toISOString(), updated_by: S.session?.user?.email || '' }, 'resolution=merge-duplicates,return=minimal');
+    TC.settings = { ...clone(TC_DEFAULT), ...value }; closeModal(); toast('Saved', 'ok'); tcFill(); } catch (e) { toast(e.message, 'error'); }
+}
+// Paychex hours for one job's labor rows: each person-day's Paychex hours × (this job's SM hours that day ÷ all their SM hours that day)
+function tcJobPaychex(r, pay, smDays) {
+  const labor = ((r.data || {}).labor || []).filter(l => l && l.name && num(l.hours) > 0); if (!labor.length) return '';
+  let tot = 0, any = false;
+  const pd = {}; labor.forEach(l => { const k = l.name + '|' + l.date; pd[k] = (pd[k] || 0) + num(l.hours); });
+  Object.entries(pd).forEach(([k, h]) => { const p = pay[k]; if (p == null) return; any = true; const all = smDays[k] ? smDays[k].min / 60 : h; tot += p * Math.min(1, h / Math.max(h, all)); });
+  return any ? Math.round(tot * 100) / 100 : '';
+}
 
 </script>
 </body>

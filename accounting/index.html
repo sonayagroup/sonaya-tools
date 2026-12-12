@@ -170,6 +170,7 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
   <button data-tab="log">All invoices</button>
   <button data-tab="hist">History</button>
   <button data-tab="cam">CAM reconciliation</button>
+  <button data-tab="users" class="hidden" id="tabUsers">Users</button>
 </nav></header>
 
 <main>
@@ -177,6 +178,7 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
   <section id="tab-bank" class="hidden"></section>
   <section id="tab-log" class="hidden"></section>
   <section id="tab-hist" class="hidden"></section>
+  <section id="tab-users" class="hidden"></section>
   <section id="tab-cam" class="hidden"><iframe id="camFrame" title="CAM Reconciliation" style="width:100%;height:calc(100vh - 140px);min-height:700px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe></section>
   <div class="foot" id="syncFoot">© 2026 Sonaya Group LLC · Internal use only</div>
 </main>
@@ -262,7 +264,7 @@ async function boot() {
   if (!session) { $('gate').classList.remove('hidden'); return; }
   const { data: me } = await sb.from('acct_users').select('*').eq('user_id', session.user.id).eq('active', true).maybeSingle();
   if (!me) { $('gate').classList.remove('hidden'); $('lgErr').textContent = 'Your account doesn’t have access to Accounting yet — ask Pranav.'; await sb.auth.signOut(); return; }
-  S.me = me; $('gate').classList.add('hidden'); $('whoami').textContent = 'Signed in as ' + (me.name || me.email);
+  S.me = me; $('tabUsers').classList.toggle('hidden', me.role !== 'owner'); $('gate').classList.add('hidden'); $('whoami').textContent = 'Signed in as ' + (me.name || me.email);
   if (location.hash === '#cam') document.querySelector('#tabs [data-tab=cam]').click();
   await loadAll(); render();
   setInterval(async () => { await loadAll(); render(); }, 120000);
@@ -294,7 +296,7 @@ $('btnRefresh').onclick = async () => { await loadAll(); render(); toast('Update
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; $('selCompany').parentElement.classList.toggle('hidden', S.tab === 'cam'); document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 
 function render() {
-  ['todo', 'bank', 'log', 'hist', 'cam'].forEach(t => $('tab-' + t).classList.toggle('hidden', S.tab !== t));
+  ['todo', 'bank', 'log', 'hist', 'cam', 'users'].forEach(t => $('tab-' + t).classList.toggle('hidden', S.tab !== t));
   if (S.tab === 'cam') { const f = $('camFrame'); if (!f.src) f.src = '../cam/'; $('syncFoot').classList.add('hidden'); return; } else $('syncFoot').classList.remove('hidden');
   const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length;
   $('todoCount').textContent = open; $('todoCount').classList.toggle('hidden', !open);
@@ -303,7 +305,7 @@ function render() {
   const sy = S.sync || {};
   const stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
   $('syncFoot').innerHTML = `Invoice list updated ${ago(sy.last_push)}${stale ? ' <b style="color:#B00020">— the invoice script hasn’t synced lately; tell Pranav</b>' : ''} · © 2026 Sonaya Group LLC · Internal use only`;
-  if (S.tab === 'todo') renderReview(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog(); else if (S.tab === 'hist') renderHist();
+  if (S.tab === 'todo') renderReview(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog(); else if (S.tab === 'hist') renderHist(); else if (S.tab === 'users') renderUsers();
 }
 const byCo = arr => S.company === '' ? arr : arr.filter(x => coList(x.company || x.entity).includes(Number(S.company)));
 
@@ -563,6 +565,44 @@ function renderHist() {
   $('hWho').onchange = e => { renderHist.who = e.target.value; renderHist(); };
   $('hKind').onchange = e => { renderHist.kind = e.target.value; renderHist(); };
 }
+
+// ---------- Users (owner only) ----------
+async function usersApi(body) {
+  const { data: { session } } = await sb.auth.getSession();
+  const r = await fetch(SUPABASE_URL + '/functions/v1/acct-users', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + (session ? session.access_token : '') }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({ error: 'bad response' })); if (!r.ok || j.error) throw new Error(j.error || ('HTTP ' + r.status)); return j;
+}
+async function renderUsers() {
+  const el = $('tab-users');
+  if (!S.me || S.me.role !== 'owner') { el.innerHTML = '<div class="card"><h2>Owner only</h2></div>'; return; }
+  el.innerHTML = '<div class="card"><p class="muted">Loading users…</p></div>';
+  let users = [];
+  try { users = (await usersApi({ op: 'list' })).users; } catch (e) { el.innerHTML = `<div class="card"><h2>Couldn’t load users</h2><p class="hint">${esc(e.message)}</p></div>`; return; }
+  let html = `<div class="card"><h2>Invite someone</h2><p class="hint">They get an email to set a password, then sign in at tools.sonayagroup.com/accounting. <b>Owner</b> = everything incl. this Users screen. <b>Finance</b> = full daily review, no user management.</p>
+    <div class="form"><label>Name<input id="uName" placeholder="First Last"></label><label>Email<input id="uEmail" type="email" placeholder="name@sonayagroup.com"></label>
+    <label>Role<select id="uRole"><option value="finance">Finance</option><option value="owner">Owner</option></select></label>
+    <label style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" id="uCam" checked> Also give CAM reconciliation access</label>
+    <button class="btn primary" id="uInvite">Send invite</button></div></div>`;
+  html += `<div class="card"><h2>People with access (${users.filter(u => u.active).length} active)</h2><div class="scroll"><table class="tbl"><thead><tr><th>Name</th><th>Email</th><th>Role</th><th>CAM</th><th>Last sign-in</th><th>Status</th><th></th></tr></thead><tbody>`;
+  users.forEach(u => { const me = u.user_id === S.me.user_id;
+    html += `<tr${u.active ? '' : ' class="pend"'}><td>${esc(u.name || '')}${me ? ' <span class="muted small">(you)</span>' : ''}</td><td>${esc(u.email)}</td>
+      <td>${me ? esc(u.role) : `<select data-urole="${u.user_id}"><option value="finance"${u.role === 'finance' ? ' selected' : ''}>Finance</option><option value="owner"${u.role === 'owner' ? ' selected' : ''}>Owner</option></select>`}</td>
+      <td><input type="checkbox" data-ucam="${u.user_id}"${u.cam ? ' checked' : ''}${me ? ' disabled' : ''}></td>
+      <td class="small">${u.last_sign_in ? fmtDT(u.last_sign_in) : '<span class="pill review">Invite sent — not signed in yet</span>'}</td>
+      <td>${u.active ? '<span class="pill ok">Active</span>' : '<span class="pill ex">Switched off</span>'}</td>
+      <td>${me ? '' : `<button class="btn sm${u.active ? ' danger' : ''}" data-uact="${u.user_id}" data-to="${u.active ? '0' : '1'}">${u.active ? 'Switch off' : 'Turn back on'}</button>`}</td></tr>`; });
+  html += `</tbody></table></div><p class="hint" style="margin-top:10px">Switching someone off removes their access immediately; their history stays.</p></div>`;
+  el.innerHTML = html;
+  const run = async (body, msg) => { try { await usersApi(body); toast(msg); renderUsers(); } catch (e) { toast('Couldn’t save: ' + e.message, 5000); } };
+  $('uInvite').onclick = async () => { const email = $('uEmail').value.trim(); if (!email) return toast('Type their email');
+    $('uInvite').disabled = true; try { const r = await usersApi({ op: 'invite', email, name: $('uName').value.trim(), role: $('uRole').value, cam: $('uCam').checked });
+      toast(r.existing ? 'They already had a login — access added and a password-reset email sent' : 'Invite sent to ' + email, 4500); renderUsers(); } catch (e) { toast('Couldn’t invite: ' + e.message, 5000); $('uInvite').disabled = false; } };
+  el.querySelectorAll('[data-urole]').forEach(s => s.onchange = () => run({ op: 'update', user_id: s.dataset.urole, role: s.value }, 'Role updated'));
+  el.querySelectorAll('[data-ucam]').forEach(c => c.onchange = () => run({ op: 'update', user_id: c.dataset.ucam, cam: c.checked }, c.checked ? 'CAM access on' : 'CAM access off'));
+  el.querySelectorAll('[data-uact]').forEach(b => b.onclick = () => { if (b.dataset.to === '0' && !confirmInline(b)) return; run({ op: 'update', user_id: b.dataset.uact, active: b.dataset.to === '1' }, b.dataset.to === '1' ? 'Access turned back on' : 'Access switched off'); });
+}
+// two-click confirm without a browser dialog
+function confirmInline(b) { if (b.dataset.armed) return true; b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Switch off'; } }, 4000); return false; }
 
 boot();
 </script>

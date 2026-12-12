@@ -161,6 +161,37 @@ function openModal(html) { $('modalBox').innerHTML = html; $('modal').style.disp
 function closeModal() { $('modal').style.display = 'none'; }
 $('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 
+
+// Company list in business order (Great Clips 1–15, Del Taco, Koala, Sonaya, real estate). Log/To Do names vary
+// ("09 Patel Clips LLC (DeVargas Center)", "GC 03 …", "3 companies: …"), so rows are matched to these by pattern.
+const COMPANIES = [
+  ['Patel Group LLC (Las Estancias)', /Patel Group,? LLC|Las Estancias/i],
+  ['Patel Group 2 LLC (North Towne Plaza)', /Patel Group 2\b|North Towne/i],
+  ['Sonam Group LLC (Juan Tabo Plaza)', /Sonam Group,? LLC|Juan Tabo/i],
+  ['Sonam Group 2 LLC (Shops at Nob Hill)', /Sonam Group 2\b|Nob Hill/i],
+  ['Sonam Group 3 LLC (Southern & 528)', /Sonam Group 3\b|Southern & 528/i],
+  ['Sonam Group 4 LLC (Towne Park Plaza)', /Sonam Group 4\b|Towne Park/i],
+  ['Sonam Group 5 LLC (Four Hills)', /Sonam Group 5\b|Four Hills/i],
+  ['Sonam Group 6 LLC (Golf Course)', /Sonam Group 6\b|Golf Course/i],
+  ['Patel Clips LLC (DeVargas Center)', /Patel Clips,? LLC|DeVargas/i],
+  ['Patel Clips 2 LLC (Coronado Center)', /Patel Clips 2\b|Coronado/i],
+  ['Patel Clips 3 LLC (San Isidro Plaza)', /Patel Clips 3\b|San Isidro/i],
+  ['Patel Clips 4 LLC (Entrada Contenta)', /Patel Clips 4\b|Entrada Contenta/i],
+  ['Patel Clips 5 LLC (Española)', /Patel Clips 5\b|Espa[nñ]ola/i],
+  ['Patel Clips 6 LLC (Farmington)', /Patel Clips 6\b|Farmington/i],
+  ['Patel Clips 7 LLC (Carlsbad)', /Patel Clips 7\b|Carlsbad/i],
+  ['Del Taco – Patel DT LLC', /Del Taco|Patel DT/i],
+  ['Koala Insulation – Patel Insulation LLC', /Koala|Patel Insulation/i],
+  ['Sonaya Group LLC', /Sonaya Group/i],
+  ['Patel Real Estate LLC', /Patel Real Estate/i],
+  ['Patel Paisano LLC', /Patel Paisano|Paisano Partners/i],
+];
+const GROUP_OF = n => n < 15 ? 'Great Clips' : n === 15 ? 'Del Taco' : n === 16 ? 'Koala Insulation' : n === 17 ? 'Sonaya Group' : 'Real Estate';
+const coList = raw => { const s = String(raw || ''); return COMPANIES.map((c, i) => c[1].test(s) ? i : -1).filter(i => i >= 0); };
+const coName = raw => { const l = coList(raw); if (!l.length) return String(raw || '').replace(/^(GC\s*)?\d+\s+/, ''); return l.map(i => COMPANIES[i][0]).join(', ');
+};
+const coDetail = raw => { const m = String(raw || '').match(/\d+\s+stores?:\s*(.+)$/i); return m ? m[1] : ''; };
+const coSort = raw => { const l = coList(raw); return l.length ? Math.min(...l) : 99; };
 const S = { me: null, todo: [], pending: {}, log: [], runs: [], items: [], sync: null, tab: 'todo', company: '' };
 const GROUPS = [
   { ord: 1, title: 'Questions to answer', hint: 'Pick an answer (or type your own). Claude routes the invoice on its next pass.' },
@@ -211,9 +242,13 @@ async function loadAll() {
   ]);
   S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data;
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
-  const cos = new Set(); S.todo.forEach(x => x.company && cos.add(x.company)); S.log.forEach(x => x.entity && cos.add(x.entity)); S.runs.forEach(x => cos.add(x.company));
+  const used = new Set(); [...S.todo.map(x => x.company), ...S.log.map(x => x.entity), ...S.runs.map(x => x.company)].forEach(r => coList(r).forEach(i => used.add(i)));
   const sel = $('selCompany'), cur = S.company;
-  sel.innerHTML = '<option value="">All companies</option>' + [...cos].filter(c => !/^\?/.test(c)).sort().map(c => `<option${c === cur ? ' selected' : ''}>${esc(c)}</option>`).join('');
+  let html = '<option value="">All companies</option>', grp = '';
+  COMPANIES.forEach((c, i) => { if (!used.has(i)) return; const g = GROUP_OF(i); if (g !== grp) { if (grp) html += '</optgroup>'; html += `<optgroup label="${esc(g)}">`; grp = g; }
+    html += `<option value="${i}"${String(i) === cur ? ' selected' : ''}>${esc(c[0])}</option>`; });
+  if (grp) html += '</optgroup>';
+  sel.innerHTML = html;
 }
 $('selCompany').onchange = e => { S.company = e.target.value; render(); };
 $('btnRefresh').onclick = async () => { await loadAll(); render(); toast('Updated'); };
@@ -231,7 +266,7 @@ function render() {
   $('syncFoot').innerHTML = `Invoice list updated ${ago(sy.last_push)}${stale ? ' <b style="color:#B00020">— the invoice script hasn’t synced lately; tell Pranav</b>' : ''} · © 2026 Sonaya Group LLC · Internal use only`;
   if (S.tab === 'todo') renderTodo(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog();
 }
-const byCo = arr => S.company ? arr.filter(x => (x.company || x.entity) === S.company) : arr;
+const byCo = arr => S.company === '' ? arr : arr.filter(x => coList(x.company || x.entity).includes(Number(S.company)));
 
 // ---------- To Do ----------
 function renderTodo() {
@@ -257,7 +292,7 @@ function renderTodo() {
       } else if (g.ord !== 4) act = `<button class="btn sm good" data-done="${esc(r.key)}">Done</button>`;
       const third = g.ord === 1 ? `<b>${esc(r.question)}</b>${r.note ? `<div class="muted small">${esc(r.note)}</div>` : ''}` :
         g.ord === 4 ? `${esc(r.question)}<div class="small"><b>A:</b> ${esc(r.answer)}</div>` : `<span class="muted small">${esc(r.note)}</span>`;
-      html += `<tr><td>${esc(r.company)}</td><td>${esc(r.vendor)}</td><td>${esc(r.invoice_no)}</td><td class="n">${money(r.amount)}</td>
+      html += `<tr><td>${esc(coName(r.company))}${coDetail(r.company) ? `<div class="muted small">${esc(coDetail(r.company))}</div>` : ''}</td><td>${esc(r.vendor)}</td><td>${esc(r.invoice_no)}</td><td class="n">${money(r.amount)}</td>
         <td${overdue ? ' style="color:#B00020;font-weight:700"' : ''}>${fmtD(r.due)}</td>
         <td>${r.link ? `<a href="${esc(r.link)}" target="_blank" rel="noopener">Open</a>` : ''}</td><td style="max-width:420px">${third}</td><td>${act}</td></tr>`;
     });
@@ -290,12 +325,12 @@ function renderBank() {
     <div class="kpi credit"><div class="l">Last run</div><div class="v" style="font-size:18px">${runs[0] ? fmtDT(runs[0].run_at) : '—'}</div><div class="s">${Object.keys(latest).length} account(s)</div></div></div>`;
   if (open.length) {
     html += `<div class="card"><h2>Needs a look (${open.length})</h2><p class="hint">Fix it in QuickBooks (or confirm it's fine), then click Resolve and say what you did.</p><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Issue</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Detail</th><th></th></tr></thead><tbody>`;
-    open.forEach(x => html += `<tr><td>${esc(x.company)}</td><td><span class="pill ${x.kind === 'missing_in_bank' ? 'review' : 'blue'}">${esc(KIND[x.kind][0])}</span></td><td>${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small muted" style="max-width:280px">${esc(x.detail || '')}</td><td><button class="btn sm" data-res="${x.id}">Resolve</button></td></tr>`);
+    open.forEach(x => html += `<tr><td>${esc(coName(x.company))}</td><td><span class="pill ${x.kind === 'missing_in_bank' ? 'review' : 'blue'}">${esc(KIND[x.kind][0])}</span></td><td>${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small muted" style="max-width:280px">${esc(x.detail || '')}</td><td><button class="btn sm" data-res="${x.id}">Resolve</button></td></tr>`);
     html += `</tbody></table></div></div>`;
   } else html += `<div class="card"><h2>Nothing open</h2><p class="hint">${runs.length ? 'Every flagged item has been resolved.' : 'No bank clearing has been run yet.'}</p></div>`;
   if (Object.keys(latest).length) {
     html += `<div class="card"><h2>Latest run per account</h2><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Account</th><th>When</th><th>Period</th><th class="n">Bank txns</th><th class="n">Newly cleared</th><th class="n">Already cleared</th><th class="n">Flagged</th></tr></thead><tbody>`;
-    Object.values(latest).sort((a, b) => a.company.localeCompare(b.company)).forEach(r => html += `<tr><td>${esc(r.company)}</td><td>${esc(r.bank_account || '')}</td><td>${fmtDT(r.run_at)}</td><td>${fmtD(r.period_start)} – ${fmtD(r.period_end)}</td><td class="n">${r.bank_count ?? ''}</td><td class="n">${r.cleared_count ?? ''}</td><td class="n">${r.already_cleared ?? ''}</td><td class="n">${(r.missing_in_qbo || 0) + (r.missing_in_bank || 0) + (r.amount_mismatch || 0)}</td></tr>`);
+    Object.values(latest).sort((a, b) => coSort(a.company) - coSort(b.company)).forEach(r => html += `<tr><td>${esc(coName(r.company))}</td><td>${esc(r.bank_account || '')}</td><td>${fmtDT(r.run_at)}</td><td>${fmtD(r.period_start)} – ${fmtD(r.period_end)}</td><td class="n">${r.bank_count ?? ''}</td><td class="n">${r.cleared_count ?? ''}</td><td class="n">${r.already_cleared ?? ''}</td><td class="n">${(r.missing_in_qbo || 0) + (r.missing_in_bank || 0) + (r.amount_mismatch || 0)}</td></tr>`);
     html += `</tbody></table></div></div>`;
   }
   const done = items.filter(x => x.status === 'resolved').slice(0, 30);
@@ -328,7 +363,7 @@ function renderLog() {
     <div class="scroll"><table class="tbl"><thead><tr><th>Saved</th><th>Status</th><th>Company</th><th>Vendor</th><th>Invoice #</th><th class="n">Amount</th><th>Due</th><th>Entered by</th><th>File</th></tr></thead><tbody>`;
   rows.slice(0, 400).forEach(x => {
     const pc = /^Filed/.test(x.status) ? 'ok' : /Review|error|conflict/i.test(x.status) ? 'review' : /Staged/.test(x.status) ? 'blue' : 'ex';
-    html += `<tr><td>${fmtD(x.logged_at)}</td><td><span class="pill ${pc}">${esc(x.status)}</span></td><td>${esc(x.entity)}</td><td>${esc(x.vendor)}</td><td>${esc(x.invoice_no)}</td>
+    html += `<tr><td>${fmtD(x.logged_at)}</td><td><span class="pill ${pc}">${esc(x.status)}</span></td><td>${esc(coName(x.entity))}</td><td>${esc(x.vendor)}</td><td>${esc(x.invoice_no)}</td>
       <td class="n">${money(x.amount)}</td><td>${fmtD(x.due)}</td><td class="small">${esc(x.entered_by || '')}</td>
       <td>${x.file_link ? `<a href="${esc(x.file_link)}" target="_blank" rel="noopener" title="${esc(x.final_name || x.file_name)}">Open</a>` : ''}</td></tr>`;
   });

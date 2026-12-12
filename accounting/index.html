@@ -104,6 +104,9 @@ details.notes ul{margin:8px 0 0;padding:10px 14px 10px 32px;background:#fff;bord
 #gate img{height:54px;width:auto;margin:0 auto 4px}
 #gate h1{margin:0;font-size:18px;color:var(--navy)}.err{color:#B00020;font-size:13px;min-height:18px}
 #loading{position:fixed;inset:0;background:var(--bg);display:flex;align-items:center;justify-content:center;z-index:49;color:var(--muted)}
+.drop{border:2px dashed #c4ccd6;border-radius:10px;padding:22px;text-align:center;color:var(--muted);background:var(--soft);cursor:pointer;font-size:13px}
+.drop.over{border-color:var(--navy2);background:#eef3fb;color:var(--navy)}
+.uplist{margin:10px 0 0;padding:0;list-style:none;font-size:13px}.uplist li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #eef1f4}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;z-index:60;padding:40px 16px;overflow:auto}
 .modal .box{background:#fff;border-radius:12px;padding:22px 24px;width:min(720px,100%);box-shadow:0 8px 32px rgba(0,0,0,.18)}
 .modal h2{color:var(--navy);font-size:17px}
@@ -161,6 +164,7 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
 <header><div class="hwrap">
   <a class="brand" href="../"><img src="../cam/sonaya-logo.png" alt="Sonaya Group"><span class="t"><b>Accounting</b><small id="whoami"></small></span></a>
   <label class="pick">Company<select id="selCompany"><option value="">All companies</option></select></label>
+  <button class="btn sm primary" id="btnUpload" title="Invoices you downloaded from a vendor portal">⬆ Upload invoice</button>
   <button class="btn sm" id="btnRefresh">Refresh</button>
   <button class="btn sm" id="btnSignOut">Sign out</button>
 </div>
@@ -309,6 +313,75 @@ function render() {
   if (S.tab === 'todo') renderReview(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog(); else if (S.tab === 'hist') renderHist(); else if (S.tab === 'users') renderUsers();
 }
 const byCo = arr => S.company === '' ? arr : arr.filter(x => coList(x.company || x.entity).includes(Number(S.company)));
+
+// ---------- Upload invoice (for bills that only live behind a vendor login) ----------
+// Files go to the private "acct-uploads" bucket + acct_uploads. Within ~15 minutes the accounting@ invoice script
+// pulls each one into Invoice Staging (Source "Dashboard upload"), and Claude routes and enters it like an emailed invoice.
+const UP_MAX = 25 * 1024 * 1024;
+const UP_OK = /\.(pdf|png|jpe?g|heic|heif|webp|csv|xlsx?|docx)$/i;
+const upStatus = u => u.status === 'new' ? '<span class="chip warn">Waiting for pickup</span>' : u.status === 'saved' ? '<span class="chip ok">In Invoice Staging</span>'
+  : u.status === 'duplicate' ? '<span class="chip">Already had it</span>' : `<span class="chip bad">${esc(u.status)}</span>`;
+async function openUpload(preFiles) {
+  const cur = S.company !== '' ? Number(S.company) : -1;
+  let opts = '<option value="">Pick the company…</option>', grp = '';
+  COMPANIES.forEach((c, i) => { const g = GROUP_OF(i); if (g !== grp) { if (grp) opts += '</optgroup>'; opts += `<optgroup label="${esc(g)}">`; grp = g; }
+    opts += `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(c[0])}</option>`; });
+  opts += '</optgroup>';
+  openModal(`<h2 style="margin-top:0">Upload an invoice</h2>
+    <p class="hint">For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.</p>
+    <div class="form"><label class="wide">Company<select id="upCo">${opts}</select></label>
+    <div class="wide"><div class="drop" id="upDrop">Drag files here or <b>click to choose</b><div id="upPicked" style="margin-top:8px;color:var(--ink2)"></div></div>
+      <input type="file" id="upFile" multiple accept=".pdf,.png,.jpg,.jpeg,.heic,.heif,.webp,.csv,.xls,.xlsx,.docx" style="display:none"></div>
+    <label class="wide">Note for Claude (optional)<input id="upNote" placeholder="e.g. Comcast – 1364 Bernalillo, autopay on the 15th"></label>
+    <div class="row wide"><button class="btn primary" id="upGo">Upload</button><button class="btn" id="upCancel">Close</button><span class="err" id="upErr" style="color:#B00020;font-size:13px"></span></div></div>
+    <h2 style="font-size:14px;margin:22px 0 0">Recent uploads</h2><ul class="uplist" id="upRecent"><li class="muted">Loading…</li></ul>`);
+  let files = [];
+  const show = () => { $('upPicked').innerHTML = files.map(f => esc(f.name) + ' <span class="muted">(' + Math.max(1, Math.round(f.size / 1024)) + ' KB)</span>').join('<br>'); };
+  const add = list => { for (const f of list) { if (!UP_OK.test(f.name)) { $('upErr').textContent = f.name + ': only PDF, photos, Excel/CSV or Word files.'; continue; }
+      if (f.size > UP_MAX) { $('upErr').textContent = f.name + ' is over 25 MB.'; continue; } if (!files.some(x => x.name === f.name && x.size === f.size)) files.push(f); } show(); };
+  if (preFiles) add(preFiles);
+  const d = $('upDrop');
+  d.onclick = () => $('upFile').click();
+  $('upFile').onchange = e => add(e.target.files);
+  d.ondragover = e => { e.preventDefault(); d.classList.add('over'); };
+  d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = e => { e.preventDefault(); d.classList.remove('over'); add(e.dataTransfer.files); };
+  $('upCancel').onclick = closeModal;
+  $('upGo').onclick = async () => {
+    $('upErr').textContent = '';
+    const ci = $('upCo').value; if (ci === '') { $('upErr').textContent = 'Pick the company first.'; return; }
+    if (!files.length) { $('upErr').textContent = 'Choose at least one file.'; return; }
+    const b = $('upGo'); b.disabled = true;
+    const { data: { session } } = await sb.auth.getSession();
+    const company = COMPANIES[Number(ci)][0], note = $('upNote').value.trim() || null;
+    let ok = 0;
+    for (const f of files) {
+      b.textContent = `Uploading ${ok + 1} of ${files.length}…`;
+      const safe = f.name.replace(/[^\w.() -]+/g, '_').slice(-120);
+      const path = todayDen() + '/' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)) + '-' + safe;
+      const { error: e1 } = await sb.storage.from('acct-uploads').upload(path, f, { contentType: f.type || undefined, upsert: false });
+      if (e1) { $('upErr').textContent = f.name + ': ' + e1.message; continue; }
+      const { error: e2 } = await sb.from('acct_uploads').insert({ company, file_path: path, file_name: f.name, size_bytes: f.size, mime: f.type || null, note,
+        uploaded_by: session.user.id, uploaded_email: S.me.email || session.user.email });
+      if (e2) { $('upErr').textContent = f.name + ': ' + e2.message; continue; }
+      ok++;
+    }
+    b.disabled = false; b.textContent = 'Upload';
+    if (ok) { toast(ok === 1 ? 'Uploaded — Claude will pick it up shortly' : ok + ' files uploaded — Claude will pick them up shortly', 4000); files = files.slice(ok); show(); $('upNote').value = ''; loadRecentUploads(); }
+  };
+  loadRecentUploads();
+}
+async function loadRecentUploads() {
+  const el = $('upRecent'); if (!el) return;
+  const { data, error } = await sb.from('acct_uploads').select('id,company,file_name,status,uploaded_email,uploaded_at,drive_link').order('id', { ascending: false }).limit(12);
+  if (error) { el.innerHTML = `<li>${esc(error.message)}</li>`; return; }
+  el.innerHTML = (data || []).length ? data.map(u => `<li><span>${u.drive_link ? `<a href="${esc(u.drive_link)}" target="_blank" rel="noopener">${esc(u.file_name)}</a>` : esc(u.file_name)}
+    <span class="muted"> · ${esc(coName(u.company))} · ${esc(firstName(u.uploaded_email))} · ${fmtDT(u.uploaded_at)}</span></span>${upStatus(u)}</li>`).join('') : '<li class="muted">Nothing uploaded yet.</li>';
+}
+$('btnUpload').onclick = () => openUpload();
+// Dropping a file anywhere on the page (while signed in) opens the upload box with it.
+document.addEventListener('dragover', e => { if (S.me && e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', e => { if (!S.me || !e.dataTransfer || !e.dataTransfer.files.length) return; if (e.target.closest && e.target.closest('#upDrop')) return; e.preventDefault(); if ($('upDrop')) return; openUpload(e.dataTransfer.files); });
 
 // ---------- Daily review ----------
 // One pass per company per day: fix reconciliation issues first, then answer questions, chase missing bills,

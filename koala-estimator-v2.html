@@ -1396,6 +1396,7 @@ function normalizeEst(est) {
 
 // ─── NAV ─────────────────────────────────────────────────────────────────────
 function go(view) {
+  if (S.view === 'jobcost' && view !== 'jobcost' && typeof jcLeaveOk === 'function' && !jcLeaveOk()) return;   // unsaved Job Costing changes
   if (S.view === 'estimate' && view !== 'estimate') { if (S.dirty && S.est && S.est.id) saveEstimate(true); else flushAutosave(); }
   clearUndo();
   S.view = view;
@@ -4520,7 +4521,7 @@ function jcCalc(d, est) {
   const sp = d.spf || {}, cc = num(sp.ccGal), oc = num(sp.ocGal);
   const kits = Math.round((cc + oc) / 96 * 100) / 100;
   const ccCost = cc * jcCostOf(/^SPF Closed Cell/, 24.5), ocCost = oc * jcCostOf(/^SPF Open Cell/, 20.5), kitCost = kits * jcCostOf(/^SPF Supplies/, 300);
-  const dc = (sp.dc || []).filter(x => num(x.buckets) > 0).map(x => ({ ...x, cost: num(x.buckets) * jcCostOf(new RegExp('^DC-315 ' + (x.color || 'White')), x.color === 'Ice Gray' ? 350.66 : 359.72) }));
+  const dc = (sp.dc || []).filter(x => x && num(x.buckets) > 0).map(x => ({ ...x, cost: num(x.buckets) * jcCostOf(new RegExp('^DC-315 ' + (x.color || 'White')), x.color === 'Ice Gray' ? 350.66 : 359.72) }));
   // SPF yield (Field Ops report): board feet / sq ft actually done ÷ gallons used. Done = what the crew entered, else the estimate.
   const estBd = t => (est.spf || []).filter(x => x.type === t).reduce((a, x) => a + num(x.bdft), 0);
   const ccBd = sp.ccBdft !== '' && sp.ccBdft != null ? num(sp.ccBdft) : estBd('cc'), ocBd = sp.ocBdft !== '' && sp.ocBdft != null ? num(sp.ocBdft) : estBd('oc');
@@ -4622,7 +4623,7 @@ async function jcSignIn() {
 }
 function jcTabs() {
   const t = [['jobs', 'Jobs & actuals'], ['tracking', 'Monthly tracking'], ['callbacks', 'Call backs'], ['timecheck', 'Time check (Paychex vs SM)'], ['roster', 'Crew roster'], ['costs', 'True-cost prices']];
-  return `<div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">${t.map(([k, l]) => `<button class="btn ${JC.tab === k ? 'primary' : ''}" onclick="JC.tab='${k}';JC.open=null;jcRender()">${l}</button>`).join('')}
+  return `<div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">${t.map(([k, l]) => `<button class="btn ${JC.tab === k ? 'primary' : ''}" onclick="if(jcLeaveOk()){JC.tab='${k}';JC.open=null;jcRender()}">${l}</button>`).join('')}
     <span class="small muted" style="margin-left:auto">Signed in as ${esc(S.session.user.email)} · <a href="#" onclick="JC.loaded=false;renderJobCosting();return false">↻ Refresh</a></span></div>`;
 }
 function jcRender() {
@@ -4676,14 +4677,14 @@ async function jcPullEstimate(source, id, want) {
 async function jcRepull() {
   const r = JC.open; if (!r || r.status === 'complete') return;
   if (!confirm('Re-pull the estimate numbers (revenue, quoted Gross Margin, estimated labor / material / hours)? Use this only when the estimator revised the estimate or SM proposal.')) return;
-  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id); toast('Estimate numbers updated', 'ok'); } catch (e) { toast(e.message, 'error'); }
+  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, r.data.est && r.data.est.optionKey); JC.dirty = true; toast('Estimate numbers updated', 'ok'); } catch (e) { toast(e.message, 'error'); }
   jcRenderJob();
 }
 // Several options on the estimate: pick the one the customer bought (default = Final / Combined, else the option whose price is the saved price).
 async function jcPickOption(key) {
   const r = JC.open; if (!r || r.status === 'complete') return;
   JC.busy = true; toast('Pulling that option…');
-  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, key); if (r.data.header && r.source === 'v1') r.data.header.projectType = r.data.est.projectType; toast('Estimate numbers now use ' + r.data.est.option, 'ok'); } catch (e) { toast(e.message, 'error'); }
+  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, key); JC.dirty = true; if (r.data.header && r.source === 'v1') r.data.header.projectType = r.data.est.projectType; toast('Estimate numbers now use ' + r.data.est.option, 'ok'); } catch (e) { toast(e.message, 'error'); }
   JC.busy = false; jcRenderJob();
 }
 
@@ -4699,7 +4700,7 @@ function jcRenderJob() {
   const costNames = JC.costs.map(x => `<option value="${esc(x.name)}">`).join('');
   const missing = JC_CLOSE.filter(([k]) => !d.close[k]).length;
   $('app').innerHTML = `<div class="card">
-    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" onclick="JC.open=null;JC.loaded=false;renderJobCosting()">← All jobs</button>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><button class="btn sm" onclick="if(jcLeaveOk()){JC.open=null;JC.loaded=false;renderJobCosting()}">← All jobs</button>
       <h2 style="margin:0">${esc(est.customer || '(no name)')}</h2>${lock ? '<span class="pill Won">Complete · locked</span>' : '<span class="pill Sent">In progress</span>'}
       <span class="small muted" style="margin-left:auto">${r.source === 'v1' ? 'In-Home Estimator' : 'Estimator App'} · ${esc(est.option || '')}${r.updated_by ? ' · last saved by ' + esc(r.updated_by) : ''}</span></div>
     <div class="small muted" style="margin:4px 0 12px">${esc(est.address || '')}</div>
@@ -4800,6 +4801,11 @@ function jcRenderJob() {
         : `<button class="btn primary" onclick="jcSave(false)">💾 Save</button><button class="btn green" onclick="jcSave(true)" ${missing || !H.finished ? 'disabled' : ''} title="${missing ? 'Tick every close-out item first' : !H.finished ? 'Enter the date the project was finished' : ''}">✓ Mark Complete</button>
            <span class="small muted">${missing ? `${missing} close-out item${missing > 1 ? 's' : ''} left` : !H.finished ? 'Enter the finished date' : 'Complete locks the job so payouts can’t change after payroll'}</span>`}
     </div></div>`;
+}
+function jcLeaveOk() {
+  if (!(JC.dirty && JC.open && JC.open.status !== 'complete')) return true;
+  if (!confirm('This job has changes that are not saved. Leave without saving?')) return false;
+  JC.dirty = false; JC.open = null; return true;
 }
 function jcSet(path, v) {
   const parts = path.split('.'); let o = JC.open.data;
@@ -4948,7 +4954,7 @@ async function jcSave(complete) {
   if (complete) {
     if (JC_CLOSE.some(([k]) => !d.close[k])) return toast('Tick every close-out item first', 'error');
     if (!H.finished) return toast('Enter the date the project was finished', 'error');
-    if (!c.smHours) return toast('Enter the SM hours for the crew first', 'error');
+    if (!c.smHours && H.projectType !== 'Material Sale') return toast('Enter the SM hours for the crew first', 'error');
   }
   const who = S.session?.user?.email || '';
   d.yield = c.yld;
@@ -4997,7 +5003,8 @@ async function jcToCommissions(row, c) {
     quoted_margin: est.quotedMargin, rbf: est.rbf, est_labor: est.estLabor, actual_labor: c.actLabor, est_material: est.estMaterial, actual_material: c.actMaterial,
     est_hours: est.estHours, actual_hours: c.smHours, callback: H.callback === 'Yes', crew_lead: (H.crewLeads || []).filter(Boolean).map(jcFirst).join(' & ') || 'No crew lead',
     estimators: [H.salesEstimator, H.addEstimator].filter(Boolean).map(jcFirst), reason: c.reason, product_variance: c.productVariance, brand_used: H.brand,
-    detail: { hoursVar: c.hoursVar, rateVar: c.rateVar, crewBonus: c.crewBonus, crewLeads: (H.crewLeads || []).filter(Boolean), crewOnJob: [...c.people.keys()], afterCallback: c.after, callbackCost: c.cbCost, actuals_id: row.id } } });
+    detail: { hoursVar: c.hoursVar, rateVar: c.rateVar, crewBonus: c.crewBonus, crewLeads: (H.crewLeads || []).filter(Boolean), crewOnJob: [...c.people.keys()].filter(n => JC.roster.some(p => p.name === n)),   // crew bonus is split across crew on the roster (not sales staff riding along)
+      afterCallback: c.after, callbackCost: c.cbCost, actuals_id: row.id } } });
 }
 async function jcReopen() {
   if (!confirm('Reopen this job for a correction? It stays in this month’s numbers; Mark Complete again when the fix is done.')) return;
@@ -5068,7 +5075,7 @@ function jcCallbacksHtml() {
 
 // ── Crew roster (one list for estimates and actuals; inactive people keep their old jobs)
 function jcRosterHtml() {
-  return `<table class="list"><thead><tr><th>Name (exactly as in SM / Paychex)</th><th>Other SM / Paychex spellings</th><th>Role</th><th>Pay type</th><th style="text-align:right">Pay rate</th><th style="text-align:right">OT rate</th><th>Rate effective</th><th>Status</th><th></th></tr></thead><tbody>
+  return `<div style="overflow-x:auto"><table class="list"><thead><tr><th>Name (exactly as in SM / Paychex)</th><th>Other SM / Paychex spellings</th><th>Role</th><th>Pay type</th><th style="text-align:right">Pay rate</th><th style="text-align:right">OT rate</th><th>Rate effective</th><th>Status</th><th></th></tr></thead><tbody>
     ${JC.roster.map((p, i) => `<tr ${p.status === 'inactive' ? 'style="opacity:.55"' : ''}><td><input data-jcr-i="${i}" data-f="name" value="${esc(p.name)}"></td><td><input data-jcr-i="${i}" data-f="sm_names" value="${esc((p.sm_names || []).join(', '))}" placeholder="e.g. Jorge Gonzalez" style="width:150px"></td>
       <td><select data-jcr-i="${i}" data-f="role">${JC_ROLES.map(x => `<option ${x === p.role ? 'selected' : ''}>${x}</option>`).join('')}</select></td>
       <td><select data-jcr-i="${i}" data-f="pay_type"><option value="hourly" ${p.pay_type === 'hourly' ? 'selected' : ''}>Hourly</option><option value="fixed" ${p.pay_type === 'fixed' ? 'selected' : ''}>Fixed rate ($0 on jobs)</option></select></td>
@@ -5076,7 +5083,7 @@ function jcRosterHtml() {
       <td><input type="date" data-jcr-i="${i}" data-f="rate_effective" value="${esc(p.rate_effective || '')}"></td>
       <td><select data-jcr-i="${i}" data-f="status"><option value="active" ${p.status === 'active' ? 'selected' : ''}>Active</option><option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive</option></select></td>
       <td><button class="btn sm" onclick="jcRosterSave(${i})">Save</button></td></tr>`).join('')}
-    <tr><td colspan="9"><button class="btn sm" onclick="JC.roster.push({name:'',role:'Installer',pay_type:'hourly',rate:'',rate_effective:new Date().toISOString().slice(0,10),status:'active',rate_history:[]});jcRender()">+ Add crew member</button></td></tr></tbody></table>
+    <tr><td colspan="9"><button class="btn sm" onclick="JC.roster.push({name:'',role:'Installer',pay_type:'hourly',rate:'',rate_effective:new Date().toISOString().slice(0,10),status:'active',rate_history:[]});jcRender()">+ Add crew member</button></td></tr></tbody></table></div>
     <div class="small muted" style="margin-top:8px">A rate change applies from its effective date forward — jobs before that date keep the old rate. People who leave are marked Inactive (never deleted). Saving also updates the employee list in Labor &amp; Settings (estimate pricing doesn't use it). <a href="#" onclick="jcRosterToSettings().then(()=>toast('Employee list updated','ok'),e=>toast(e.message,'error'));return false">Copy the roster there now</a></div>`;
 }
 document.addEventListener('change', ev => { const el = ev.target; if (el.dataset && el.dataset.jcrI != null) { const p = JC.roster[+el.dataset.jcrI]; p[el.dataset.f] = el.dataset.f === 'sm_names' ? el.value.split(',').map(x => x.trim()).filter(Boolean) : el.value; p._dirty = true; if (el.dataset.f === 'pay_type') jcRender(); } });
@@ -5162,8 +5169,9 @@ async function tcLoad(ym) {
 }
 // one line per person per day (Paychex and/or SM)
 function tcCompare(pay, appts, st) {
-  const sm = tcSmDays(appts), lines = {};
-  Object.values(sm).forEach(o => { lines[o.who + '|' + o.date] = { who: o.who, date: o.date, sm: o }; });
+  const sm = tcSmDays(appts), lines = {}, pd = pay.map(p => p.work_date).sort(), lo = pd[0], hi = pd[pd.length - 1];
+  // SM days count only for crew on the roster (sales staff ride along on some visits) and only inside the dates the Paychex upload covers
+  Object.values(sm).forEach(o => { if (!JC.roster.some(p => p.name === o.who) || !lo || o.date < lo || o.date > hi) return; lines[o.who + '|' + o.date] = { who: o.who, date: o.date, sm: o }; });
   pay.forEach(p => { const m = jcRosterMatch(p.person), who = m ? m.name : p.person, k = who + '|' + p.work_date; (lines[k] = lines[k] || { who, date: p.work_date }).pay = (lines[k].pay || 0) + num(p.hours); lines[k].payIn = p.clock_in; lines[k].payOut = p.clock_out; });
   return Object.values(lines).map(L => {
     const o = L.sm, smH = o ? o.min / 60 : 0, span = o && o.first != null && o.last != null ? Math.max(0, o.last - o.first) / 60 : smH;
@@ -5215,8 +5223,8 @@ function tcParseRows(rows, file) {
   if (cDate < 0 || (cName < 0 && cLast < 0)) throw new Error(`${file}: needs an employee name column and a date column`);
   if (cTot < 0 && cReg < 0 && (cIn < 0 || cOut < 0)) throw new Error(`${file}: needs an hours column (or time in and time out)`);
   const toDate = v => { if (v == null || v === '') return null; if (typeof v === 'number') { const d = new Date(Math.round((v - 25569) * 864e5)); return d.toISOString().slice(0, 10); }
-    const s = String(v).trim(); let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
-    m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : null; };
+    const s = String(v).trim(); let m = s.match(/(?:^|\s)(\d{1,2})\/(\d{1,2})\/(\d{2,4})\b/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    m = s.match(/(\d{4})-(\d{2})-(\d{2})/); return m ? m[0] : null; };
   const toMin = v => typeof v === 'number' && v < 1 ? Math.round(v * 1440) : tcMin(v);
   const out = {};
   rows.slice(hi + 1).forEach(r => {

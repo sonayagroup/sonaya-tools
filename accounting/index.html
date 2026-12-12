@@ -133,6 +133,7 @@ details.notes ul{margin:8px 0 0;padding:10px 14px 10px 32px;background:#fff;bord
   <button data-tab="todo" class="on">To Do<span class="count hidden" id="todoCount"></span></button>
   <button data-tab="bank">Bank clearing<span class="count hidden" id="bankCount"></span></button>
   <button data-tab="log">All invoices</button>
+  <button data-tab="hist">History</button>
   <button data-tab="cam">CAM reconciliation</button>
 </nav></header>
 
@@ -140,6 +141,7 @@ details.notes ul{margin:8px 0 0;padding:10px 14px 10px 32px;background:#fff;bord
   <section id="tab-todo"></section>
   <section id="tab-bank" class="hidden"></section>
   <section id="tab-log" class="hidden"></section>
+  <section id="tab-hist" class="hidden"></section>
   <section id="tab-cam" class="hidden"><iframe id="camFrame" title="CAM Reconciliation" style="width:100%;height:calc(100vh - 140px);min-height:700px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe></section>
   <div class="foot" id="syncFoot">© 2026 Sonaya Group LLC · Internal use only</div>
 </main>
@@ -232,15 +234,16 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [t, p, l, r, i, s] = await Promise.all([
+  const [t, p, l, r, i, s, h] = await Promise.all([
     sb.from('acct_todo').select('*').order('ord').order('due', { nullsFirst: false }),
     sb.from('acct_actions').select('key,done,answer,created_email,created_at').is('applied_at', null),
     sb.from('acct_log').select('*').order('logged_at', { ascending: false }).limit(800),
     sb.from('acct_bank_runs').select('*').order('run_at', { ascending: false }).limit(200),
     sb.from('acct_bank_items').select('*').order('txn_date', { ascending: false }).limit(1000),
     sb.from('acct_sync_status').select('*').eq('id', 1).maybeSingle(),
+    sb.from('acct_actions').select('*').order('created_at', { ascending: false }).limit(1000),
   ]);
-  S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data;
+  S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || [];
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
   const used = new Set(); [...S.todo.map(x => x.company), ...S.log.map(x => x.entity), ...S.runs.map(x => x.company)].forEach(r => coList(r).forEach(i => used.add(i)));
   const sel = $('selCompany'), cur = S.company;
@@ -264,7 +267,7 @@ function render() {
   const sy = S.sync || {};
   const stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
   $('syncFoot').innerHTML = `Invoice list updated ${ago(sy.last_push)}${stale ? ' <b style="color:#B00020">— the invoice script hasn’t synced lately; tell Pranav</b>' : ''} · © 2026 Sonaya Group LLC · Internal use only`;
-  if (S.tab === 'todo') renderTodo(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog();
+  if (S.tab === 'todo') renderTodo(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog(); else if (S.tab === 'hist') renderHist();
 }
 const byCo = arr => S.company === '' ? arr : arr.filter(x => coList(x.company || x.entity).includes(Number(S.company)));
 
@@ -322,14 +325,16 @@ function renderTodo() {
 }
 async function actMany(keys) {
   if (!keys.length) return;
-  const rows = keys.map(key => ({ key, done: true, answer: null, created_by: S.me.user_id, created_email: S.me.email }));
+  const rows = keys.map(key => ({ key, done: true, answer: null, created_by: S.me.user_id, created_email: S.me.email, item: snap(key) }));
   const { error } = await sb.from('acct_actions').insert(rows);
   if (error) return toast('Couldn’t save: ' + error.message, 5000);
   const now = new Date().toISOString(); keys.forEach(key => S.pending[key] = { key, done: true, created_email: S.me.email, created_at: now });
   toast(`${keys.length} marked reviewed — they file themselves within 15 minutes`); render();
 }
+function snap(key) { const r = S.todo.find(x => x.key === key); if (!r) return null; const g = GROUPS.find(g => g.ord === r.ord);
+  return { section: g ? g.title : '', company: r.company, vendor: r.vendor, invoice_no: r.invoice_no, amount: r.amount, due: r.due, link: r.link, question: r.question, note: r.note }; }
 async function act(key, done, answer) {
-  const { error } = await sb.from('acct_actions').insert({ key, done, answer, created_by: S.me.user_id, created_email: S.me.email });
+  const { error } = await sb.from('acct_actions').insert({ key, done, answer, created_by: S.me.user_id, created_email: S.me.email, item: snap(key) });
   if (error) return toast('Couldn’t save: ' + error.message, 5000);
   S.pending[key] = { key, done, answer, created_email: S.me.email, created_at: new Date().toISOString() };
   toast(done ? 'Marked done — it files itself within 15 minutes' : 'Answer saved — Claude picks it up on the next pass'); render();
@@ -392,6 +397,42 @@ function renderLog() {
   $('tab-log').innerHTML = html;
   $('logQ').oninput = e => { renderLog.q = e.target.value; clearTimeout(renderLog._t); renderLog._t = setTimeout(() => { renderLog(); const i = $('logQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
   $('logSt').onchange = e => { renderLog.st = e.target.value; renderLog(); };
+}
+
+// ---------- History ----------
+function renderHist() {
+  if (!renderHist.q) renderHist.q = '', renderHist.who = '', renderHist.kind = '';
+  const nm = e => { const u = String(e || ''); if (u === 'QuickBooks sync') return 'QuickBooks sync (auto)'; if (/^pranav@/i.test(u)) return 'Pranav'; if (/^ale@/i.test(u)) return 'Alejandra'; return u || '—'; };
+  const ev = [];
+  (S.hist || []).forEach(a => { const it = a.item || {}; const lg = S.log.find(x => x.key === a.key) || {};
+    ev.push({ when: a.created_at, kind: a.answer ? 'Answered' : /^alert:/.test(a.key) ? 'Alert dismissed' : it.section === 'In QuickBooks — review & record' || /Bills/.test(it.section || '') ? 'Bill reviewed' : 'Marked done',
+      who: nm(a.created_email), company: it.company || lg.entity, vendor: it.vendor || lg.vendor, invoice_no: it.invoice_no || lg.invoice_no, amount: it.amount ?? lg.amount,
+      detail: a.answer ? `Q: ${it.question || ''} → A: ${a.answer}` : (it.note || lg.notes || ''), link: it.link || lg.file_link,
+      status: a.applied_at ? (a.apply_note || 'applied') + ' · ' + fmtDT(a.applied_at) : 'Waiting to apply (≤15 min)' }); });
+  S.log.filter(x => x.entered_by && !/dashboard/i.test(x.entered_by)).forEach(x => ev.push({ when: x.entered_date || x.filed_at || x.logged_at, kind: 'Entered in QuickBooks', who: /claude/i.test(x.entered_by) ? 'Claude (auto)' : x.entered_by,
+      company: x.entity, vendor: x.vendor, invoice_no: x.invoice_no, amount: x.amount, detail: x.notes || '', link: x.file_link, status: x.status }));
+  (S.items || []).filter(x => x.resolved_at).forEach(x => ev.push({ when: x.resolved_at, kind: 'Bank item resolved', who: nm(x.resolved_email || x.resolved_by), company: x.company, vendor: x.description, invoice_no: x.qbo_ref || '',
+      amount: x.amount, detail: x.resolution || x.detail || '', link: '', status: x.status }));
+  const ts = w => { const t = new Date(w).getTime(); return isNaN(t) ? 0 : t; };
+  let rows = byCo(ev).sort((a, b) => ts(b.when) - ts(a.when));
+  const whos = [...new Set(ev.map(e => e.who))].sort(), kinds = [...new Set(ev.map(e => e.kind))].sort();
+  if (renderHist.who) rows = rows.filter(e => e.who === renderHist.who);
+  if (renderHist.kind) rows = rows.filter(e => e.kind === renderHist.kind);
+  const q = renderHist.q.toLowerCase(); if (q) rows = rows.filter(e => [e.vendor, e.invoice_no, e.company, e.detail, e.who].join(' ').toLowerCase().includes(q));
+  let html = `<div class="card"><div class="row"><input id="hQ" class="grow" placeholder="Search vendor, invoice #, notes, person…" value="${esc(renderHist.q)}">
+    <select id="hWho"><option value="">Everyone</option>${whos.map(s => `<option${s === renderHist.who ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select>
+    <select id="hKind"><option value="">Every action</option>${kinds.map(s => `<option${s === renderHist.kind ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+    <p class="hint" style="margin:10px 0 0">${rows.length} completed item(s), newest first — everything checked off on this dashboard, synced from QuickBooks, entered by Claude, or resolved in Bank clearing.</p></div>
+    <div class="scroll"><table class="tbl"><thead><tr><th>When</th><th>What</th><th>Who</th><th>Company</th><th>Vendor</th><th>Invoice #</th><th class="n">Amount</th><th>Details</th><th>Invoice</th></tr></thead><tbody>`;
+  rows.slice(0, 500).forEach(e => { html += `<tr><td class="small">${fmtDT(e.when)}</td><td><span class="pill ok">${esc(e.kind)}</span></td><td>${esc(e.who)}</td><td>${esc(coName(e.company))}</td><td>${esc(e.vendor || '')}</td><td>${esc(e.invoice_no || '')}</td>
+    <td class="n">${e.amount != null && e.amount !== '' ? money(e.amount) : ''}</td><td style="max-width:380px"><span class="muted small">${esc(e.detail)}</span><div class="small muted" style="margin-top:3px"><i>${esc(e.status || '')}</i></div></td>
+    <td>${e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">Open</a>` : ''}</td></tr>`; });
+  if (!rows.length) html += `<tr><td colspan="9" class="muted">Nothing completed yet.</td></tr>`;
+  html += `</tbody></table></div>`;
+  $('tab-hist').innerHTML = html;
+  $('hQ').oninput = e => { renderHist.q = e.target.value; clearTimeout(renderHist._t); renderHist._t = setTimeout(() => { renderHist(); const i = $('hQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 250); };
+  $('hWho').onchange = e => { renderHist.who = e.target.value; renderHist(); };
+  $('hKind').onchange = e => { renderHist.kind = e.target.value; renderHist(); };
 }
 
 boot();

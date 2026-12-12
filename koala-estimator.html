@@ -4243,7 +4243,7 @@ async function loadEstimateFromUrl() {
     applyQuoteLock();
 
     updateEstimateBadge(est.customer_name);
-    window.__v1Loaded = { id: est.id, status: est.status, at: Date.now() };
+    window.__v1Loaded = { id: est.id, status: est.status, price: est.customer_price, at: Date.now() };
     setAutoSaveStatus('saved', 'Saved');
     showToast('Estimate loaded: ' + (est.customer_name || 'Unnamed'), 'success');
   } catch (err) {
@@ -4986,15 +4986,20 @@ checkAdminView();
 // Estimate numbers for Job Costing (Dec 12 2026, Jacob's Actuals build form): the headline option (Final / Combined when there is one).
 // Est labor = labor + payroll tax (crew bonuses included, as on the estimate); est material = blow-in + SPF + batt + misc supplies —
 // trip / fuel, per diem and lodging are left out (billed separately, no margin). RBF / quoted Gross Margin as priced.
-window.v1CostingSnapshot = function () {
-  const opt = headlineOpt(), pr = optionPricing(opt), c = pr.c, p = optPrefixFor(opt);
+// Which option was sold: the one asked for, else the Final / Combined, else the option whose price is the saved customer price
+// (estimates with several options and no Final save the price of the option that was sold), else the first.
+window.v1CostingOptions = () => options.map(o => ({ key: o.name, name: o.name, price: getOptionCustomerPrice(o), final: isFinalOpt(o) }));
+window.v1CostingSnapshot = function (want) {
+  const saved = parseFloat((window.__v1Loaded || {}).price) || 0;
+  const opt = (want && options.find(o => o.name === want)) || options.find(o => isFinalOpt(o)) || (saved && options.find(o => Math.abs(getOptionCustomerPrice(o) - saved) < 0.05)) || headlineOpt();
+  const pr = optionPricing(opt), c = pr.c, p = optPrefixFor(opt);
   let hours = 0, bonus = 0, crew = 0;
   opt.rows.labor.forEach(id => { const g = k => parseFloat(document.querySelector(`.${CSS.escape(p)}lb-${k}[data-id="${id}"]`)?.value) || 0; const h = g('hrs') + g('ot'); hours += h; bonus += g('bonus'); if (h > 0) crew++; });
   const qty = emailMaterialsRaw(opt).split('\n').filter(t => t && t !== 'None listed').map(t => { const m = t.match(/^(\d+(?:\.\d+)?) (bags |bd ft )?(.+)$/); return m ? { qty: parseFloat(m[1]), unit: m[2] ? m[2].trim().replace(/s$/, '') : 'each', name: m[3].trim() } : { qty: 0, unit: '', name: t }; });
   return { source: 'v1', option: opt.name, customer: $('custName').value || '', address: $('address').value || '', estimator: $('estimator').value || '',
     rbf: Math.round(pr.revBeforeFees * 100) / 100, quotedMargin: pr.margin, price: pr.total,
     estLabor: Math.round(c.totalLaborWithTax * 100) / 100, estMaterial: Math.round((c.totalMaterials + c.totalMisc) * 100) / 100,
-    estHours: Math.round(hours * 100) / 100, crewSize: crew, crewBonus: Math.round(bonus * 100) / 100, materials: qty, pricingV };
+    estHours: Math.round(hours * 100) / 100, crewSize: crew, crewBonus: Math.round(bonus * 100) / 100, materials: qty, pricingV, options: v1CostingOptions(), optionKey: opt.name };
 };
 
 // Check for estimate ID in URL — re-enables auto-save when done

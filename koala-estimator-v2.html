@@ -4417,17 +4417,20 @@ function jcTypeV2(e) {
 }
 
 // ── Estimate snapshots (pulled in as is)
-function jcV2Snapshot(row) {
-  const e = row.data || {}; const QR = estResults(e), q = QR.fin || QR.res[0] || {};
+function jcV2Snapshot(row, want) {
+  const e = row.data || {}; const QR = estResults(e);
+  const opts = [...(QR.fin ? [{ key: 'final', name: 'Final (Combined)', price: jr2(QR.fin.price) }] : []), ...QR.res.map((q, i) => ({ key: String(i), name: e.options?.[i]?.name || 'Option ' + (i + 1), price: jr2(q.price) }))];
+  const pick = opts.find(o => o.key === want) || opts[0] || { key: '0', name: 'Option 1' };
+  const q = (pick.key === 'final' ? QR.fin : QR.res[+pick.key]) || {};
   const b = (S.builders || []).find(x => x.id === e.builderId);
-  return { source: 'v2', option: QR.fin ? 'Final (Combined)' : (e.options?.[0]?.name || 'Option 1'), customer: [...new Set([(b && b.name) || row.customer_name || e.clientName, e.projectName || row.project_name].filter(Boolean))].join(' — '),
+  return { source: 'v2', option: pick.name, optionKey: pick.key, options: opts, customer: [...new Set([(b && b.name) || row.customer_name || e.clientName, e.projectName || row.project_name].filter(Boolean))].join(' — '),
     address: e.address || row.customer_address || '', estimator: e.estimator || row.estimator_name || '', projectType: jcTypeV2(e),
     rbf: jr2(q.rbfNet ?? q.revBeforeFees), quotedMargin: num(q.effMargin ?? q.margin), price: jr2(q.price),
     estLabor: jr2(q.laborTotal), estMaterial: jr2(num(q.matCost) + num(q.miscCost)), estHours: jr2(num(q.C) * num(q.H)), crewSize: num(q.C),
     crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each' })),
     spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => ({ type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft) })) };
 }
-function jcV1Snapshot(id) {
+function jcV1Snapshot(id, want) {
   return new Promise((resolve, reject) => {
     const f = document.createElement('iframe'); f.style.cssText = 'position:absolute;width:1200px;height:900px;left:-5000px;top:0;visibility:hidden';
     f.src = 'koala-estimator.html?id=' + encodeURIComponent(id) + '&costing=1'; document.body.appendChild(f);
@@ -4436,7 +4439,7 @@ function jcV1Snapshot(id) {
       let w = null; try { w = f.contentWindow; } catch { }
       if (w && w.__v1Loaded && w.__v1Loaded.id === id && typeof w.v1CostingSnapshot === 'function') {
         clearInterval(poll);
-        setTimeout(() => { try { const s = w.v1CostingSnapshot(); s.status = w.__v1Loaded.status; f.remove(); resolve(s); } catch (e) { f.remove(); reject(e); } }, 900);
+        setTimeout(() => { try { const s = w.v1CostingSnapshot(want); s.status = w.__v1Loaded.status; f.remove(); resolve(s); } catch (e) { f.remove(); reject(e); } }, 900);
       } else if (Date.now() - t0 > 30000) { clearInterval(poll); f.remove(); reject(new Error('The In-Home estimate did not load')); }
     }, 300);
   });
@@ -4595,17 +4598,24 @@ async function jcOpen(source, id) {
   } catch (e) { toast('Could not open the job: ' + e.message, 'error'); JC.open = null; }
   JC.busy = false; jcRender();
 }
-async function jcPullEstimate(source, id) {
-  if (source === 'v1') { const s = await jcV1Snapshot(id); s.projectType = /material sale/i.test(s.option || '') ? 'Material Sale' : 'Residential (Retrofit)'; s.pulledAt = new Date().toISOString(); return s; }
+async function jcPullEstimate(source, id, want) {
+  if (source === 'v1') { const s = await jcV1Snapshot(id, want); s.projectType = /material sale/i.test(s.option || '') ? 'Material Sale' : 'Residential (Retrofit)'; s.pulledAt = new Date().toISOString(); return s; }
   const row = (await api('GET', `koala_v2_estimates?id=eq.${id}&select=id,data,customer_name,project_name,customer_address,estimator_name`))[0];
   if (!row) throw new Error('Estimate not found');
-  const s = jcV2Snapshot(row); s.pulledAt = new Date().toISOString(); return s;
+  const s = jcV2Snapshot(row, want); s.pulledAt = new Date().toISOString(); return s;
 }
 async function jcRepull() {
   const r = JC.open; if (!r || r.status === 'complete') return;
   if (!confirm('Re-pull the estimate numbers (revenue, quoted Gross Margin, estimated labor / material / hours)? Use this only when the estimator revised the estimate or SM proposal.')) return;
   try { r.data.est = await jcPullEstimate(r.source, r.estimate_id); toast('Estimate numbers updated', 'ok'); } catch (e) { toast(e.message, 'error'); }
   jcRenderJob();
+}
+// Several options on the estimate: pick the one the customer bought (default = Final / Combined, else the option whose price is the saved price).
+async function jcPickOption(key) {
+  const r = JC.open; if (!r || r.status === 'complete') return;
+  JC.busy = true; toast('Pulling that option…');
+  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, key); if (r.data.header && r.source === 'v1') r.data.header.projectType = r.data.est.projectType; toast('Estimate numbers now use ' + r.data.est.option, 'ok'); } catch (e) { toast(e.message, 'error'); }
+  JC.busy = false; jcRenderJob();
 }
 
 // ── Job form
@@ -4627,6 +4637,9 @@ function jcRenderJob() {
     ${c.flags.length ? c.flags.map(f => `<div class="w warn"><span class="ic">⚠</span><span>${esc(f)}</span></div>`).join('') : ''}
 
     <h3 class="jc-h">Estimate (pulled in as is — actuals never change it)</h3>
+    ${(est.options || []).length > 1 ? `<div class="row small" style="gap:8px;align-items:center;margin-bottom:8px"><b>Option sold</b>
+      <select ${dis} onchange="jcPickOption(this.value)" style="max-width:380px">${est.options.map(o => `<option value="${esc(o.key)}" ${o.key === est.optionKey ? 'selected' : ''}>${esc(o.name)} — ${money(o.price)}</option>`).join('')}</select>
+      <span class="muted">pick the option the customer bought; the numbers below re-pull for it</span></div>` : ''}
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
       <div class="stat"><div class="k">Revenue Before Fees</div><div class="v">${money(est.rbf)}</div></div>
       <div class="stat"><div class="k">Quoted Gross Margin</div><div class="v">${pct(est.quotedMargin)}</div></div>

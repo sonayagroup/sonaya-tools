@@ -7296,7 +7296,7 @@ const INV_HOW={
   sanitizer:["refill jugs","jugs","67.6 oz jug"],finger:["boxes","boxes",""],gloves:["boxes","boxes","box of 200"],
   pt_rest:["packs of towels","cases","case of 16 packs"],pt_break:["rolls","packs","15 rolls"],tp:["rolls","cases","case of 45 rolls"],
   tissue:["boxes","cases","case of 30 boxes"],soap_rest:["refill bottles","2-packs","2 refills"],soap_break:["bottles","packs",""],
-  bandaids:["boxes","boxes",""],candy:["bags","bags","500 pops"],
+  bandaids:["boxes","boxes",""],mannequin:["heads","heads",""],candy:["bags","bags","500 pops"],
   sn_fruit:["single snacks","boxes","100 pk"],sn_velveeta:["cups","boxes",""],sn_kraft:["cups","boxes","12 pk"],sn_goldfish:["single bags","boxes",""],
   sn_slimjim:["sticks","boxes","120 pk"],sn_noodles:["cups","cases","24 ct"],sn_rkt:["bars","boxes","60 ct"],sn_trail:["single bags","boxes","40 pk"],
   sn_chips:["single bags","boxes","42 pk"],sn_mix:["single bags","boxes",""]};
@@ -7330,7 +7330,8 @@ const INV_SECS=[
     {k:"pt_rest",n:"Paper towels for restroom (multifold)",v:"sams",id:"13763953249"},{k:"pt_break",n:"Paper towels for breakroom",v:"sams",id:"15390012477"},
     {k:"tp",n:"Bath tissue",v:"sams",id:"13888920661"},{k:"tissue",n:"Facial tissue",v:"sams",id:"13900062156"},
     {k:"soap_rest",n:"Hand soap for restroom",v:"sams",id:"13869024218"},{k:"soap_break",n:"Hand soap refill for breakroom",v:"sams",id:"13952103236"},
-    {k:"bandaids",n:"Bandaids",v:"sams",id:"13896170766"},{k:"candy",n:"Hard candy (Dum Dums)",v:"sams",id:"3080010049"}]},
+    {k:"bandaids",n:"Bandaids",v:"sams",id:"13896170766"},{k:"candy",n:"Hard candy (Dum Dums)",v:"sams",id:"3080010049"},
+    {k:"mannequin",n:"Mannequin heads",v:"amazon",hint:"Only purchased every 6 months",every:180}]},
   {k:"snacks",t:"Snacks (Sam’s Club)",note:"💵 Snack budget: stay within <b>$60 per month</b> for all snacks combined, including any links you add below.",items:[
     {k:"sn_fruit",n:"Fruity snacks",v:"sams",id:"16410168126"},{k:"sn_velveeta",n:"Velveeta shells & cheese cups",v:"sams",id:"2100005355"},
     {k:"sn_kraft",n:"Kraft mac & cheese cups",v:"sams",id:"13596752409"},{k:"sn_goldfish",n:"Goldfish crackers",v:"sams",id:"1410005055"},
@@ -7358,18 +7359,19 @@ const INV_SECS=[
 // snacks / Dum Dums / laundry detergent are ordered about every month; paper goods every 2½–4 months; cleaners 3–6 months.
 const INV_CYCLE={candy:30,laundry:30,tp:75,pt_rest:75,gloves:90,soap_rest:90,pt_break:100,floor:100,soap_break:120,receipt:120,toilet:120,
   tissue:135,sanitizer:90,glass:150,trash:150,paper:150,env_clasp:150,env_std:150,markers:150,disinfect:180,microfiber:180,broom:180,spray_extra:180,
-  finger:180,bandaids:180,stapler:365,deposit:548,whiteout:180}; // deposit slips: a pack of 600 lasts about 1.5 years (Pranav)
+  finger:180,bandaids:180,mannequin:180,stapler:365,deposit:548,whiteout:180}; // deposit slips: a pack of 600 lasts about 1.5 years (Pranav)
 function invCycle(k){if(INV_CYCLE[k])return INV_CYCLE[k];if(/^sn_/.test(k))return 30;return null;}
 function invDays(a,b){return Math.round((gmD(b)-gmD(a))/864e5);}
 // salon's own rhythm counts once it has two or more orders of an item (blended with the market-wide norm)
-const INV_FIXED={sanitizer:1,deposit:1}; // set by Pranav: always use this length, not the salon's own pace
+const INV_FIXED={sanitizer:1,deposit:1,mannequin:1}; // set by Pranav: always use this length, not the salon's own pace
 function invItemCycle(h,k){const base=invCycle(k);if(!base)return null;if(INV_FIXED[k])return base;const d=(h&&h[k])||[];if(d.length<2)return base;
   const gaps=[];for(let i=1;i<d.length;i++)gaps.push(invDays(d[i],d[i-1]));gaps.sort((a,b)=>a-b);const med=gaps[Math.floor(gaps.length/2)];return Math.round((base+Math.min(Math.max(med,20),240))/2);}
 // {last, days, cycle, recent, next} for an item at a salon; recent = still inside ~80% of how long it usually lasts
 const INV_MONTHLY={candy:1,laundry:1}; // ordered every month on purpose (1 bag of Dum Dums, 1 laundry detergent): no "already ordered" flag
 function invRecent(h,k,today){if((INV_ITEM[k]&&INV_ITEM[k].sec==="snacks")||INV_MONTHLY[k])return null; // snacks are reordered every month — no "already ordered" / "due" warnings
   const d=(h&&h[k])||[];if(!d.length)return null;const cyc=invItemCycle(h,k);const last=d[0],days=invDays(last,today||gmToday());
-  return {last,days,cycle:cyc,recent:cyc?days<Math.round(cyc*0.8):false,next:cyc?gmAdd(last,cyc):null};}
+  const ev=INV_ITEM[k]&&INV_ITEM[k].every; // items with a hard minimum gap (e.g. mannequin heads: every 6 months)
+  return {last,days,cycle:cyc,recent:ev?days<ev:(cyc?days<Math.round(cyc*0.8):false),next:cyc?gmAdd(last,cyc):null,hard:!!ev};}
 function invHistMap(rows){const m={};(rows||[]).forEach(r=>{const a=(m[r.item_key]=m[r.item_key]||[]);if(a[0]!==r.ordered_on&&!a.includes(r.ordered_on))a.push(r.ordered_on);});Object.values(m).forEach(a=>a.sort().reverse());return m;}
 // judge "recent" as of the day the order is placed (the inventory due date), not the day the manager opens the form
 function invRef(m){const t=gmToday(),d=invDueDate(m);return t>d?t:d;}
@@ -7500,7 +7502,7 @@ function invRender(){const o=$("#invFull");if(!o)return;
       h+='<div class="inv-item'+(has?' has':'')+(rec?' recent':'')+(due?' due':'')+(v.need>0?' needmore':'')+'" data-item="'+d.k+'"><div class="inv-ihead"><span class="inv-n1">'+esc(d.n)+'</span>'+(d.num?'<span class="inv-num">#'+esc(d.num)+'</span>':'')+'</div>'
         +ordLine
         +'<div class="inv-body">'+(d.hint?'<div class="inv-hint">'+esc(d.hint)+'</div>':'')+extra
-        +invHowLine(d.k)+'<div class="inv-pair">'+stepper(d.k,"oh",v.oh,"On hand"+(INV_HOW[d.k]?" · "+invHowShort(INV_HOW[d.k][0]):""))+stepper(d.k,"need",v.need,"Need"+(INV_HOW[d.k]?" · "+INV_HOW[d.k][1]:""))+'</div>'+(rec?'<div class="inv-warn">Ordered '+esc(invFull(rc.last))+' — only order more if you’re running low.</div>':'')
+        +invHowLine(d.k)+'<div class="inv-pair">'+stepper(d.k,"oh",v.oh,"On hand"+(INV_HOW[d.k]?" · "+invHowShort(INV_HOW[d.k][0]):""))+stepper(d.k,"need",v.need,"Need"+(INV_HOW[d.k]?" · "+INV_HOW[d.k][1]:""))+'</div>'+(rec?'<div class="inv-warn">Ordered '+esc(invFull(rc.last))+(rc.hard?' — '+esc(d.n.toLowerCase())+' are only purchased every 6 months. Next order on or after '+esc(invFull(rc.next))+'.':' — only order more if you’re running low.')+'</div>':'')
         +(INV.prev&&invIsOOS(INV.prev,d.k)&&!mg?'<div class="inv-oosprev">⛔ Out of stock last month — still need it? Enter it in Need.</div>':'')
         +(due?'<div class="inv-due">Due for a reorder — this usually runs out by now. Double-check how many you have and enter what you need.</div>':'')
         +(p&&(p.oh!=null||p.need>0)?'<div class="inv-last">Last month: '+(p.oh!=null?p.oh+' on hand':'')+(p.need>0?(p.oh!=null?', ':'')+'needed '+p.need:'')+'</div>':'')+'</div></div>';});
@@ -7635,7 +7637,7 @@ function invOrders(host){if(!INV.omonth)INV.omonth=gmToday()<=gmAdd(gmMonthStart
       return '<tr class="'+(inC?'in':'')+(rc&&rc.recent?' flag':'')+'">'
         +(ro?'<td></td>':'<td class="io2-c"><input type="checkbox" data-cart="'+r.id+'|'+l.ok+'"'+(inC?' checked':'')+' aria-label="In cart: '+esc(l.label)+'"></td>')
         +'<td class="io2-q"><b>'+esc(l.qty)+'</b>'+(w?'<i>'+esc(w[1])+'</i>':'')+'</td>'
-        +'<td class="io2-it">'+esc(l.label)+(l.req?'<span class="io2-req">Manager request</span>':'')+(l.add?'<span class="io2-add">Added by you</span>'+(!ro&&!r.ordered_at?'<button class="io2-unadd" data-unadd="'+r.id+'|'+l.ok+'">undo</button>':''):'')+(w&&w[2]?'<span class="io2-pk">'+esc(w[2])+'</span>':'')+(rc&&rc.recent?'<span class="io2-warn">⚠ already ordered '+esc(invFull(rc.last))+'</span>':'')+'</td>'
+        +'<td class="io2-it">'+esc(l.label)+(l.req?'<span class="io2-req">Manager request</span>':'')+(l.add?'<span class="io2-add">Added by you</span>'+(!ro&&!r.ordered_at?'<button class="io2-unadd" data-unadd="'+r.id+'|'+l.ok+'">undo</button>':''):'')+(w&&w[2]?'<span class="io2-pk">'+esc(w[2])+'</span>':'')+(rc&&rc.recent?'<span class="io2-warn">⚠ already ordered '+esc(invFull(rc.last))+(rc.hard?' · every 6 months only, next '+esc(invFull(rc.next)):'')+'</span>':'')+'</td>'
         +'<td>'+oh(l)+'</td>'
         +'<td class="io2-id">'+(l.v==="sams"&&l.id?'<a href="'+esc(l.url||(INV_SAMS+l.id))+'" target="_blank" rel="noopener">'+esc(l.id)+' ↗</a>':l.num?'#'+esc(l.num):(l.req?'<span class="io2-nolink">no link</span>':''))+'</td>'
         +'<td class="io2-x">'+(ro?'':'<button class="io-x" data-oos="'+r.id+'|'+l.ok+'" title="Couldn’t get it — move to Out of stock">Out of stock</button><button class="io-x io-skip" data-skip="'+r.id+'|'+l.ok+'" title="Don’t order it this month — they have enough">Not needed</button>')+'</td></tr>';};

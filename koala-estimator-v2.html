@@ -3200,6 +3200,109 @@ function _oldRenderJobCosting() {
     </tbody></table></div>` : '<div class="empty">No jobs costed yet. Open a finished estimate → “Actuals / job costing”, enter Paychex hours and materials used, and save.</div>'}
   </div>`;
 }
+// ═══ Koala commission & payout math — ONE copy, used by the Estimator App (built in) and the Koala Dashboard
+// (loaded as koala-comm-math.js). Pure functions, no page globals. Amounts are never rounded here — round only for display (to the cent).
+(function (G) {
+  const n = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
+  const clone = o => JSON.parse(JSON.stringify(o));
+  const merge = (base, over) => {
+    if (!over || typeof over !== 'object' || Array.isArray(over)) return over === undefined ? base : over;
+    const out = Array.isArray(base) ? [] : { ...(base || {}) };
+    Object.keys(over).forEach(k => { out[k] = (base && base[k] && typeof base[k] === 'object' && !Array.isArray(base[k])) ? merge(base[k], over[k]) : over[k]; });
+    return out;
+  };
+  const TYPES = ['Residential (Retrofit)', 'Residential (New Construction/Remodel)', 'Commercial (Retrofit)', 'Commercial (New Construction/Remodel)'];
+  const MATERIAL_SALE = 'Material Sale';
+
+  // Current plan = Jacob Martin's Actuals Build Form (Dec 2026). Pay months before `since` use `before` on top
+  // (the March–November 2026 trackers: no 60% Retrofit tier, paired crew leads each got the full bonus), so past payouts never change.
+  const DEFAULT_PLAN = {
+    since: '2026-12',
+    tiers: {
+      'Residential (Retrofit)': [{ min: 40, rate: 1 }, { min: 50, rate: 2 }, { min: 60, rate: 3 }],
+      'Residential (New Construction/Remodel)': [{ min: 20, rate: 1 }, { min: 30, rate: 2 }, { min: 40, rate: 3 }],
+      'Commercial (Retrofit)': [{ min: 20, rate: 1 }, { min: 30, rate: 2 }, { min: 40, rate: 3 }],
+      'Commercial (New Construction/Remodel)': [{ min: 20, rate: 1 }, { min: 30, rate: 2 }, { min: 40, rate: 3 }],
+    },
+    overrides: { Brian: { 'Residential (Retrofit)': [{ min: 50, rate: 3 }] } },   // Brian's separate plan
+    crewLead: { minBeatPts: 5, sharePct: 5, pairEachFull: false },                // two crew leads split 50/50
+    materialSale: { pct: 5 },                                                      // 5% of Total Income, split between estimators, out of averages
+    crewBonusSplit: 'even',                                                        // estimate crew bonuses split evenly across everyone on the job
+    before: { tiers: { 'Residential (Retrofit)': [{ min: 40, rate: 1 }, { min: 50, rate: 2 }] }, crewLead: { pairEachFull: true } },
+    people: [],
+  };
+  const fullPlan = stored => merge(clone(DEFAULT_PLAN), stored || {});
+  const planFor = (plan, month) => (plan.since && month && month < plan.since && plan.before) ? merge(clone(plan), plan.before) : plan;
+
+  function jobCalc(j, plan) {
+    const rbf = n(j.rbf), aL = n(j.actual_labor), aM = n(j.actual_material), eL = n(j.est_labor), eM = n(j.est_material);
+    const complete = rbf > 0 && j.actual_labor != null && j.actual_labor !== '' && j.actual_material != null && j.actual_material !== '';
+    const income = rbf - aL - aM;
+    const actual = complete ? income / rbf * 100 : null;
+    const quoted = j.quoted_margin == null || j.quoted_margin === '' ? null : n(j.quoted_margin);
+    const beat = actual != null && quoted != null ? actual - quoted : null;
+    const laborDiff = eL - aL, matDiff = eM - aM, overShort = laborDiff + matDiff;
+    const cl = plan.crewLead || DEFAULT_PLAN.crewLead;
+    const bonus = beat != null && beat >= n(cl.minBeatPts) - 1e-9 && !j.callback ? Math.max(0, overShort * n(cl.sharePct) / 100) : 0;
+    return { rbf, income, actual, quoted, beat, marginDiff: beat != null && beat >= n(cl.minBeatPts) - 1e-9 ? beat : 0, laborDiff, matDiff, overShort, bonus, complete, materialSale: j.project_type === MATERIAL_SALE };
+  }
+  function rate(plan, person, type, avg) {
+    const t = ((plan.overrides || {})[person] || {})[type] || (plan.tiers || {})[type] || [];
+    let r = 0;
+    t.slice().sort((a, b) => n(a.min) - n(b.min)).forEach(x => { if (avg >= n(x.min) - 1e-9) r = n(x.rate); });
+    return r;
+  }
+  const groupName = ests => (ests || []).filter(Boolean).join(' & ') || '(no estimator)';
+  const splitNames = s => String(s || '').split(/\s*&\s*/).map(x => x.trim()).filter(x => x && !/^no crew lead$/i.test(x));
+
+  // jobs = koala_commission_jobs rows of ONE pay month; plan = full plan (planFor is applied here)
+  function report(jobs, planIn, month) {
+    const plan = planFor(planIn, month || (jobs[0] && jobs[0].pay_month));
+    const groups = new Map(), warn = [], payouts = {}, leads = {}, sales = {}, crew = {};
+    const add = (obj, who, amt, extra) => { const p = obj[who] = obj[who] || { total: 0, jobs: 0, rbf: 0, income: 0, lines: [] }; p.total += amt; p.jobs++; if (extra) Object.keys(extra).forEach(k => { if (k === 'line') p.lines.push(extra.line); else p[k] += extra[k]; }); };
+    jobs.forEach(j => {
+      const c = jobCalc(j, plan), name = j.customer || '(no name)', ests = (j.estimators || []).filter(Boolean);
+      if (!c.complete) { warn.push(`${name}: missing Revenue Before Fees or actual labor/material — not counted.`); return; }
+      if (!j.project_type) { warn.push(`${name}: no project type — not counted.`); return; }
+      if (!ests.length) warn.push(`${name}: no sales estimator — commission not assigned.`);
+      // crew lead bonus
+      const dd = j.detail || {}, leadNames = (dd.crewLeads || []).filter(Boolean).length ? dd.crewLeads.filter(Boolean) : splitNames(j.crew_lead);   // Job Costing sends full names
+      if (c.bonus && leadNames.length) {
+        const each = plan.crewLead && plan.crewLead.pairEachFull === false ? c.bonus / leadNames.length : c.bonus;
+        leadNames.forEach(who => add(leads, who, each, { line: { customer: name, amount: each, jobBonus: c.bonus } }));
+      }
+      // crew bonuses on the estimate, split evenly across everyone who worked the job
+      const d = j.detail || {}, cb = n(d.crewBonus), people = (d.crewOnJob || []).filter(Boolean);
+      if (cb > 0) {
+        if (!people.length) warn.push(`${name}: crew bonus ${cb.toFixed(2)} but no crew hours logged — not split.`);
+        else { const each = cb / people.length; people.forEach(who => add(crew, who, each, { line: { customer: name, amount: each, jobBonus: cb } })); }
+      }
+      // Material Sale: 5% of Total Income, split between the estimators, kept out of the margin averages
+      if (c.materialSale) {
+        const pct = n((plan.materialSale || {}).pct), amt = Math.max(0, c.income) * pct / 100, per = ests.length ? amt / ests.length : 0;
+        ests.forEach(who => add(sales, who, per, { income: c.income / ests.length, line: { customer: name, amount: per, income: c.income } }));
+        return;
+      }
+      const key = groupName(ests) + '|' + j.project_type;
+      if (!groups.has(key)) groups.set(key, { people: ests, type: j.project_type, jobs: [], sumA: 0, sumQ: 0, nQ: 0, rbf: 0 });
+      const g = groups.get(key); g.jobs.push(j); g.sumA += c.actual; if (c.quoted != null) { g.sumQ += c.quoted; g.nQ++; } g.rbf += c.rbf;
+    });
+    const rows = [...groups.values()].map(g => {
+      g.avgActual = g.sumA / g.jobs.length; g.avgQuoted = g.nQ ? g.sumQ / g.nQ : null;
+      const cnt = Math.max(1, g.people.length);
+      g.shares = (g.people.length ? g.people : ['(no estimator)']).map(p => { const r = rate(plan, p, g.type, g.avgActual); return { person: p, rate: r, amount: g.rbf * r / 100 / cnt }; });
+      g.rate = g.shares[0].rate; g.commission = g.shares.reduce((a, s) => a + s.amount, 0);
+      g.shares.forEach(s => { if (!g.people.length) return; const p = payouts[s.person] = payouts[s.person] || { total: 0, rbf: 0, jobs: 0, lines: [] }; p.total += s.amount; p.rbf += g.rbf / cnt; p.jobs += g.jobs.length; p.lines.push({ g, s }); });
+      return g;
+    }).sort((a, b) => groupName(a.people).localeCompare(groupName(b.people)) || a.type.localeCompare(b.type));
+    // one line per person: everything owed for the month
+    const people = {};
+    const put = (obj, k) => Object.entries(obj).forEach(([who, v]) => { const p = people[who] = people[who] || { commission: 0, materialSale: 0, crewLead: 0, crewBonus: 0, total: 0 }; p[k] += v.total; p.total += v.total; });
+    put(payouts, 'commission'); put(sales, 'materialSale'); put(leads, 'crewLead'); put(crew, 'crewBonus');
+    return { plan, rows, payouts, leads, sales, crew, people, warn };
+  }
+  G.KoalaCommMath = { DEFAULT_PLAN, TYPES, MATERIAL_SALE, fullPlan, planFor, jobCalc, rate, report, groupName, splitNames };
+})(typeof window !== 'undefined' ? window : globalThis);
 
 // ════════════════════════════════════════════════════════════════════════════
 // SALES COMMISSIONS (GM only) — mirrors the monthly "Job Margin Performance Tracking" workbook
@@ -3212,18 +3315,7 @@ function _oldRenderJobCosting() {
 // ════════════════════════════════════════════════════════════════════════════
 
 const COMM_TYPES = ['Residential (Retrofit)', 'Residential (New Construction/Remodel)', 'Commercial (Retrofit)', 'Commercial (New Construction/Remodel)'];
-const COMM_DEFAULT_PLAN = {
-  // min = average actual margin % at which the rate starts (tiers checked highest first)
-  tiers: {
-    'Residential (Retrofit)': [{ min: 40, rate: 1 }, { min: 50, rate: 2 }],
-    'Residential (New Construction/Remodel)': [{ min: 20, rate: 1 }, { min: 30, rate: 2 }, { min: 40, rate: 3 }],
-    'Commercial (Retrofit)': [{ min: 20, rate: 1 }, { min: 30, rate: 2 }, { min: 40, rate: 3 }],
-    'Commercial (New Construction/Remodel)': [{ min: 20, rate: 1 }, { min: 30, rate: 2 }, { min: 40, rate: 3 }],
-  },
-  overrides: { Brian: { 'Residential (Retrofit)': [{ min: 50, rate: 3 }] } },   // Brian's separate plan (3% at 50%+ in April & June; 0% at 8% in July)
-  crewLead: { minBeatPts: 5, sharePct: 5, pairEachFull: true },
-  people: [],                       // extra estimator names for the picker
-};
+const COMM_DEFAULT_PLAN = KoalaCommMath.DEFAULT_PLAN;   // the plan + all payout math live in comm_math.js (shared with the Koala Dashboard)
 const C = { pw: null, plan: null, jobs: [], month: null, busy: false, v2: null };
 const rpc = async (fn, args) => {
   const res = await fetch(SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_fr: FRANCHISE_ID, p_pw: C.pw, ...args }) });
@@ -3237,53 +3329,11 @@ const ssGet = k => { try { return sessionStorage.getItem(k); } catch { return nu
 const ssSet = (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch { } };
 const pct1 = v => (v == null || !isFinite(v)) ? '—' : fmtN(v, 1) + '%';
 
-// ─── MATH ────────────────────────────────────────────────────────────────────
-function commJobCalc(j, plan) {
-  const rbf = num(j.rbf), aL = num(j.actual_labor), aM = num(j.actual_material), eL = num(j.est_labor), eM = num(j.est_material);
-  const complete = rbf > 0 && j.actual_labor != null && j.actual_labor !== '' && j.actual_material != null && j.actual_material !== '';
-  const actual = complete ? (rbf - aL - aM) / rbf * 100 : null;
-  const quoted = j.quoted_margin == null || j.quoted_margin === '' ? null : num(j.quoted_margin);
-  const beat = actual != null && quoted != null ? Math.round((actual - quoted) * 100) / 100 : null;
-  const laborDiff = eL - aL, matDiff = eM - aM, overShort = laborDiff + matDiff;
-  const cl = plan.crewLead || COMM_DEFAULT_PLAN.crewLead;
-  const bonus = beat != null && beat >= num(cl.minBeatPts) && !j.callback ? Math.max(0, overShort * num(cl.sharePct) / 100) : 0;
-  return { rbf, actual, quoted, beat, marginDiff: beat != null && beat >= num(cl.minBeatPts) ? beat : 0, laborDiff, matDiff, overShort, bonus, complete };
-}
-function commRate(plan, person, type, avg) {
-  const t = ((plan.overrides || {})[person] || {})[type] || (plan.tiers || {})[type] || [];
-  let rate = 0;
-  t.slice().sort((a, b) => num(a.min) - num(b.min)).forEach(x => { if (avg >= num(x.min) - 1e-9) rate = num(x.rate); });
-  return rate;
-}
-const groupName = ests => (ests || []).filter(Boolean).join(' & ') || '(no estimator)';
-function commReport(jobs, plan) {
-  const groups = new Map(), warn = [], payouts = {}, leads = {};
-  jobs.forEach(j => {
-    const c = commJobCalc(j, plan);
-    if (!c.complete) { warn.push(`${j.customer || '(no name)'}: missing Revenue Before Fees or actual labor/material — not counted.`); return; }
-    if (!j.project_type) warn.push(`${j.customer}: no project type — not counted.`);
-    if (!(j.estimators || []).length) warn.push(`${j.customer}: no sales estimator — commission not assigned.`);
-    if (!j.project_type) return;
-    const key = groupName(j.estimators) + '|' + j.project_type;
-    if (!groups.has(key)) groups.set(key, { people: (j.estimators || []).filter(Boolean), type: j.project_type, jobs: [], sumA: 0, sumQ: 0, nQ: 0, rbf: 0 });
-    const g = groups.get(key); g.jobs.push(j); g.sumA += c.actual; if (c.quoted != null) { g.sumQ += c.quoted; g.nQ++; } g.rbf += c.rbf;
-    // crew lead bonus
-    if (c.bonus && j.crew_lead && !/^no crew lead$/i.test(j.crew_lead)) {
-      const names = j.crew_lead.split(/\s*&\s*/).filter(Boolean);
-      const each = plan.crewLead?.pairEachFull === false ? c.bonus / names.length : c.bonus;
-      names.forEach(n => { leads[n] = leads[n] || { total: 0, jobs: 0 }; leads[n].total += each; leads[n].jobs++; });
-    }
-  });
-  const rows = [...groups.values()].map(g => {
-    g.avgActual = g.sumA / g.jobs.length; g.avgQuoted = g.nQ ? g.sumQ / g.nQ : null;
-    const n = Math.max(1, g.people.length);
-    g.shares = (g.people.length ? g.people : ['(no estimator)']).map(p => { const rate = commRate(plan, p, g.type, g.avgActual); return { person: p, rate, amount: g.rbf * rate / 100 / n }; });
-    g.rate = g.shares[0].rate; g.commission = g.shares.reduce((a, s) => a + s.amount, 0);
-    g.shares.forEach(s => { if (!g.people.length) return; const p = payouts[s.person] = payouts[s.person] || { total: 0, rbf: 0, jobs: 0, lines: [] }; p.total += s.amount; p.rbf += g.rbf / n; p.jobs += g.jobs.length; p.lines.push({ g, s }); });
-    return g;
-  }).sort((a, b) => groupName(a.people).localeCompare(groupName(b.people)) || a.type.localeCompare(b.type));
-  return { rows, payouts, leads, warn };
-}
+// ─── MATH (comm_math.js) ──────────────────────────────────────────────────────
+const commJobCalc = (j, plan) => KoalaCommMath.jobCalc(j, KoalaCommMath.planFor(plan, j.pay_month));
+const commRate = KoalaCommMath.rate;
+const groupName = KoalaCommMath.groupName;
+const commReport = (jobs, plan, month) => KoalaCommMath.report(jobs, plan, month);
 
 // ─── LOCK ────────────────────────────────────────────────────────────────────
 function commLock(wrong) {
@@ -3322,9 +3372,9 @@ async function renderCommissions(msg) {
   }
   const plan = C.plan, months = [...new Set([ymNow(), C.month, ...C.jobs.map(j => j.pay_month).filter(Boolean)])].sort().reverse();
   const jobs = C.jobs.filter(j => j.pay_month === C.month);
-  const rep = commReport(jobs, plan);
-  const tot = Object.values(rep.payouts).reduce((a, p) => a + p.total, 0), leadTot = Object.values(rep.leads).reduce((a, p) => a + p.total, 0);
-  const calc = jobs.map(j => commJobCalc(j, plan)), done = calc.filter(c => c.complete);
+  const rep = commReport(jobs, plan, C.month), mp = KoalaCommMath.planFor(plan, C.month);
+  const sumT = o => r2(Object.values(o).reduce((a, p) => a + r2(p.total), 0)), tot = sumT(rep.payouts), leadTot = sumT(rep.leads), saleTot = sumT(rep.sales), crewTot = sumT(rep.crew);
+  const calc = jobs.map(j => commJobCalc(j, plan)), done = calc.filter(c => c.complete && !c.materialSale);
   const avg = k => done.length ? done.reduce((a, c) => a + (c[k] || 0), 0) / done.length : null;
   $('app').innerHTML = `
   <div class="card">
@@ -3341,11 +3391,13 @@ async function renderCommissions(msg) {
       <button class="btn sm ghost" onclick="commPlanModal()">⚙ Commission plan</button>
     </div>
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:14px 0 0">
-      <div class="stat"><div class="k">Jobs</div><div class="v">${jobs.length}</div><div class="s">${jobs.length - done.length ? (jobs.length - done.length) + ' missing actuals' : 'all costed'}</div></div>
+      <div class="stat"><div class="k">Jobs</div><div class="v">${jobs.length}</div><div class="s">${calc.filter(c => !c.complete).length ? calc.filter(c => !c.complete).length + ' missing actuals' : 'all costed'}</div></div>
       <div class="stat"><div class="k">Revenue before fees</div><div class="v">${money0(done.reduce((a, c) => a + c.rbf, 0))}</div></div>
       <div class="stat"><div class="k">Avg quoted → actual</div><div class="v">${pct1(avg('quoted'))} → ${pct1(avg('actual'))}</div></div>
       <div class="stat"><div class="k">Sales commissions</div><div class="v">${money(tot)}</div></div>
       <div class="stat"><div class="k">Crew lead bonuses</div><div class="v">${money(leadTot)}</div></div>
+      ${saleTot ? `<div class="stat"><div class="k">Material sale commissions</div><div class="v">${money(saleTot)}</div></div>` : ''}
+      ${crewTot ? `<div class="stat"><div class="k">Crew bonuses</div><div class="v">${money(crewTot)}</div></div>` : ''}
     </div>
   </div>
   ${rep.warn.length ? `<div class="card" style="padding:10px 14px">${rep.warn.slice(0, 12).map(w => `<div class="w warn"><span class="ic">⚠</span><span>${esc(w)}</span></div>`).join('')}${rep.warn.length > 12 ? `<div class="small muted">…and ${rep.warn.length - 12} more</div>` : ''}</div>` : ''}
@@ -3354,11 +3406,17 @@ async function renderCommissions(msg) {
       ${Object.keys(rep.payouts).length ? `<table class="list"><thead><tr><th>Estimator</th><th style="text-align:right">Jobs</th><th style="text-align:right">RBF credited</th><th style="text-align:right">Commission</th></tr></thead><tbody>
         ${Object.entries(rep.payouts).sort((a, b) => b[1].total - a[1].total).map(([p, v]) => `<tr><td><b>${esc(p)}</b></td><td style="text-align:right">${fmtN(v.jobs)}</td><td style="text-align:right">${money0(v.rbf)}</td><td style="text-align:right;font-weight:800">${money(v.total)}</td></tr>`).join('')}
         <tr style="font-weight:800"><td>Total</td><td></td><td></td><td style="text-align:right">${money(tot)}</td></tr></tbody></table>` : '<div class="empty small">No costed jobs this month.</div>'}
+      ${saleTot ? `<h3 style="margin:14px 0 6px;font-size:.95rem">Material sales <span class="sub">${fmtN(num(mp.materialSale && mp.materialSale.pct), 2)}% of total income, split between estimators · not in the averages</span></h3>
+        <table class="list"><thead><tr><th>Estimator</th><th style="text-align:right">Jobs</th><th style="text-align:right">Income credited</th><th style="text-align:right">Commission</th></tr></thead><tbody>
+        ${Object.entries(rep.sales).sort((a, b) => b[1].total - a[1].total).map(([p, v]) => `<tr><td><b>${esc(p)}</b></td><td style="text-align:right">${v.jobs}</td><td style="text-align:right">${money(v.income)}</td><td style="text-align:right;font-weight:800">${money(v.total)}</td></tr>`).join('')}</tbody></table>` : ''}
     </div>
+    ${crewTot ? `<div class="card"><h2>Crew bonuses <span class="sub">estimate crew bonus split evenly across everyone on the job</span></h2>
+      <table class="list"><thead><tr><th>Crew member</th><th style="text-align:right">Jobs</th><th style="text-align:right">Bonus</th></tr></thead><tbody>
+      ${Object.entries(rep.crew).sort((a, b) => b[1].total - a[1].total).map(([p, v]) => `<tr><td><b>${esc(p)}</b><div class="muted" style="font-size:.72rem">${v.lines.map(l => esc(l.customer) + ' ' + money(l.amount)).join(' · ')}</div></td><td style="text-align:right">${v.jobs}</td><td style="text-align:right;font-weight:800">${money(v.total)}</td></tr>`).join('')}</tbody></table></div>` : ''}
     <div class="card"><h2>Crew lead efficiency bonus <span class="sub">before job bonuses (removals, crawlspaces…)</span></h2>
       ${Object.keys(rep.leads).length ? `<table class="list"><thead><tr><th>Crew lead</th><th style="text-align:right">Jobs</th><th style="text-align:right">Bonus</th></tr></thead><tbody>
         ${Object.entries(rep.leads).sort((a, b) => b[1].total - a[1].total).map(([p, v]) => `<tr><td><b>${esc(p)}</b></td><td style="text-align:right">${v.jobs}</td><td style="text-align:right;font-weight:800">${money(v.total)}</td></tr>`).join('')}</tbody></table>
-        <div class="small muted" style="margin-top:6px">${plan.crewLead.sharePct}% of total over/short when actual Gross Margin beats quoted by ≥ ${plan.crewLead.minBeatPts} pts and no call back.${plan.crewLead.pairEachFull !== false ? ' Paired crew leads (e.g. “Jorge &amp; Ricardo”) each receive the full job bonus, as in the tracker.' : ' Paired crew leads split the job bonus.'}</div>` : '<div class="empty small">No crew lead bonuses this month.</div>'}
+        <div class="small muted" style="margin-top:6px">${mp.crewLead.sharePct}% of total over/short when actual Gross Margin beats quoted by ≥ ${mp.crewLead.minBeatPts} pts and no call back.${mp.crewLead.pairEachFull !== false ? ' Paired crew leads (e.g. “Jorge &amp; Ricardo”) each receive the full job bonus, as in the tracker.' : ' Paired crew leads split the job bonus.'}</div>` : '<div class="empty small">No crew lead bonuses this month.</div>'}
     </div>
   </div>
   <div class="card"><h2>How it was calculated <span class="sub">average actual Gross Margin per estimator × project type sets the rate; rate × revenue before fees</span></h2>
@@ -3368,7 +3426,7 @@ async function renderCommissions(msg) {
         <td style="text-align:right">${[...new Set(g.shares.map(s => s.rate))].map(r => r + '%').join(' / ')}</td><td style="text-align:right;font-weight:800">${money(g.commission)}</td>
         <td class="small">${g.people.length > 1 ? g.shares.map(s => esc(s.person) + ' ' + money(s.amount)).join('<br>') : g.people.length ? '' : '<span style="color:var(--red)">unassigned</span>'}</td></tr>`).join('') || '<tr><td colspan="9" class="empty small">—</td></tr>'}
     </tbody></table></div>
-    <div class="small muted" style="margin-top:6px">Rates: ${COMM_TYPES.map(t => `<b>${esc(t)}</b> ${(plan.tiers[t] || []).map(x => `≥${x.min}% → ${x.rate}%`).join(', ') || '—'}`).join(' · ')}${Object.keys(plan.overrides || {}).length ? ' · Individual plans: ' + Object.keys(plan.overrides).map(esc).join(', ') : ''}</div>
+    <div class="small muted" style="margin-top:6px">Rates for ${ymLabel(C.month)}: ${COMM_TYPES.map(t => `<b>${esc(t)}</b> ${(mp.tiers[t] || []).map(x => `≥${x.min}% → ${x.rate}%`).join(', ') || '—'}`).join(' · ')}${Object.keys(plan.overrides || {}).length ? ' · Individual plans: ' + Object.keys(plan.overrides).map(esc).join(', ') : ''}</div>
   </div>
   <div class="card"><h2>Jobs — ${ymLabel(C.month)} <span class="sub">click a job to edit its actual hours &amp; materials</span></h2>
     <div style="overflow-x:auto"><table class="list" style="font-size:.82rem"><thead><tr><th>Finished</th><th>Customer / project</th><th>Type</th><th>Estimator</th><th>Crew lead</th><th>CB</th><th style="text-align:right">RBF</th><th style="text-align:right">Quoted</th><th style="text-align:right">Actual</th><th style="text-align:right">Labor est/act</th><th style="text-align:right">Material est/act</th><th style="text-align:right">Over/short</th><th style="text-align:right">CL bonus</th><th>Src</th></tr></thead><tbody>
@@ -3405,7 +3463,7 @@ function commEditRender() {
       ${f('Customer / project', 'customer', 'text', 'span2')}${f('Date finished', 'finished_date', 'date')}
       <div class="field"><label>Pay month</label><input data-cj="pay_month" type="month" value="${esc(j.pay_month || '')}"></div>
       ${f('Job description', 'job_description', 'text', 'span2')}
-      <div class="field span2"><label>Project type</label><select data-cj="project_type">${COMM_TYPES.map(t => `<option ${j.project_type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
+      <div class="field span2"><label>Project type</label><select data-cj="project_type">${[...COMM_TYPES, KoalaCommMath.MATERIAL_SALE].map(t => `<option ${j.project_type === t ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></div>
       <div class="field span2"><label>Sales estimator(s) — shared jobs split evenly</label><input data-cj="estimators" list="commPeople" value="${esc((j.estimators || []).join(' & '))}" placeholder="e.g. Mike  or  Mark & Frank"><datalist id="commPeople">${people.map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
       <div class="field"><label>Crew lead</label><input data-cj="crew_lead" list="commLeads" value="${esc(j.crew_lead || '')}"><datalist id="commLeads">${(RULES.crewLeads || []).map(p => `<option value="${esc(p)}">`).join('')}</datalist></div>
       <div class="field"><label>Call back</label><select data-cj="callback"><option value="false" ${!j.callback ? 'selected' : ''}>No</option><option value="true" ${j.callback ? 'selected' : ''}>Yes</option></select></div>
@@ -3631,7 +3689,7 @@ function commXlsxImport() {
 
 // ─── EXPORT ──────────────────────────────────────────────────────────────────
 function commExport() {
-  const jobs = C.jobs.filter(j => j.pay_month === C.month), rep = commReport(jobs, C.plan);
+  const jobs = C.jobs.filter(j => j.pay_month === C.month), rep = commReport(jobs, C.plan, C.month);
   const q = v => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   const lines = [[`Sales commissions — ${ymLabel(C.month)}`], [], ['Estimator', 'Commission']];
   Object.entries(rep.payouts).forEach(([p, v]) => lines.push([p, r2(v.total)]));
@@ -3649,13 +3707,14 @@ function commPlanModal() {
   const p = C.plan, tierTxt = t => (t || []).map(x => `${x.min}:${x.rate}`).join(', ');
   modal(`<div class="modal-hd"><h3>Commission plan</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
     <div class="modal-bd">
-      <p class="small muted" style="margin-bottom:10px">Tiers are written <b>avg actual Gross Margin % : commission %</b>, e.g. <code>20:1, 30:2, 40:3</code> = 1% from 20%, 2% from 30%, 3% from 40% (below the first tier = 0%). The average is the simple average of each job's actual Gross Margin for that estimator and project type in the pay month; the rate is paid on the group's total revenue before fees. These defaults were read from the 2026 trackers (they reproduce every March–August payout except Brian's separate plan).</p>
+      <p class="small muted" style="margin-bottom:10px">Tiers are written <b>avg actual Gross Margin % : commission %</b>, e.g. <code>20:1, 30:2, 40:3</code> = 1% from 20%, 2% from 30%, 3% from 40% (below the first tier = 0%). The average is the simple average of each job's actual Gross Margin for that estimator and project type in the pay month; the rate is paid on the group's total revenue before fees. This plan (Jacob Martin's Actuals Build Form) applies from ${ymLabel(p.since || '2026-12')}; earlier pay months keep the March–November 2026 tracker rules (no 60% Retrofit tier, paired crew leads each got the full bonus), so past payouts don't change.</p>
       <table class="tbl-edit">${COMM_TYPES.map(t => `<tr><td>${esc(t)}</td><td><input data-tier="${esc(t)}" value="${esc(tierTxt(p.tiers[t]))}" style="width:220px"></td></tr>`).join('')}</table>
       <h4 style="margin:14px 0 4px">Individual plans <span class="small muted">(one per line: Name | Project type | tiers)</span></h4>
       <textarea id="planOv" rows="3" style="width:100%">${esc(Object.entries(p.overrides || {}).flatMap(([n, o]) => Object.entries(o).map(([t, tiers]) => `${n} | ${t} | ${tierTxt(tiers)}`)).join('\n'))}</textarea>
       <h4 style="margin:14px 0 4px">Crew lead efficiency bonus</h4>
       <table class="tbl-edit"><tr><td>Actual must beat quoted by ≥ pts</td><td><input id="clBeat" type="number" value="${esc(p.crewLead.minBeatPts)}"></td></tr>
         <tr><td>Bonus = % of total over/short</td><td><input id="clShare" type="number" value="${esc(p.crewLead.sharePct)}"></td></tr>
+        <tr><td>Material sale commission = % of total income</td><td><input id="msPct" type="number" step="0.5" value="${esc((p.materialSale || {}).pct ?? 5)}"></td></tr>
         <tr><td>Paired crew leads (“Jorge &amp; Ricardo”)</td><td><select id="clPair"><option value="full" ${p.crewLead.pairEachFull !== false ? 'selected' : ''}>each get the full bonus (as in tracker)</option><option value="split" ${p.crewLead.pairEachFull === false ? 'selected' : ''}>split the bonus</option></select></td></tr></table>
       <h4 style="margin:14px 0 4px">Change password</h4>
       <div class="row"><input id="pwNew" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px"><button class="btn sm" onclick="commChangePw()">Change</button></div>
@@ -3669,6 +3728,7 @@ async function commSavePlan() {
   p.overrides = {};
   $('planOv').value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a.length === 3 && a[0]).forEach(([n, t, tiers]) => { const tt = COMM_TYPES.find(x => x.toLowerCase() === t.toLowerCase()) || commNormType(t); (p.overrides[n] = p.overrides[n] || {})[tt] = parseTiers(tiers); });
   p.crewLead = { minBeatPts: num($('clBeat').value), sharePct: num($('clShare').value), pairEachFull: $('clPair').value === 'full' };
+  p.materialSale = { pct: num($('msPct').value) };
   try { C.plan = deepMerge(clone(COMM_DEFAULT_PLAN), await rpc('koala_comm_save_plan', { p_plan: p })); closeModal(); renderCommissions(); toast('Commission plan saved', 'ok'); } catch (e) { toast('Could not save: ' + e.message, 'error'); }
 }
 async function commChangePw() {
@@ -4428,7 +4488,8 @@ function jcV2Snapshot(row, want) {
     rbf: jr2(q.rbfNet ?? q.revBeforeFees), quotedMargin: num(q.effMargin ?? q.margin), price: jr2(q.price),
     estLabor: jr2(q.laborTotal), estMaterial: jr2(num(q.matCost) + num(q.miscCost)), estHours: jr2(num(q.C) * num(q.H)), crewSize: num(q.C),
     crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each' })),
-    spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => ({ type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft) })) };
+    spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => ({ type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft) })),
+    dcSf: jr2((q.scopes || []).filter(x => x.scope && x.scope.method === 'coating').reduce((a, x) => a + num(x.scope.sqft), 0)) };
 }
 function jcV1Snapshot(id, want) {
   return new Promise((resolve, reject) => {
@@ -4460,6 +4521,11 @@ function jcCalc(d, est) {
   const kits = Math.round((cc + oc) / 96 * 100) / 100;
   const ccCost = cc * jcCostOf(/^SPF Closed Cell/, 24.5), ocCost = oc * jcCostOf(/^SPF Open Cell/, 20.5), kitCost = kits * jcCostOf(/^SPF Supplies/, 300);
   const dc = (sp.dc || []).filter(x => num(x.buckets) > 0).map(x => ({ ...x, cost: num(x.buckets) * jcCostOf(new RegExp('^DC-315 ' + (x.color || 'White')), x.color === 'Ice Gray' ? 350.66 : 359.72) }));
+  // SPF yield (Field Ops report): board feet / sq ft actually done ÷ gallons used. Done = what the crew entered, else the estimate.
+  const estBd = t => (est.spf || []).filter(x => x.type === t).reduce((a, x) => a + num(x.bdft), 0);
+  const ccBd = sp.ccBdft !== '' && sp.ccBdft != null ? num(sp.ccBdft) : estBd('cc'), ocBd = sp.ocBdft !== '' && sp.ocBdft != null ? num(sp.ocBdft) : estBd('oc');
+  const dcGal = dc.reduce((a, x) => a + num(x.buckets), 0) * 5, dcSf = sp.dcSf !== '' && sp.dcSf != null ? num(sp.dcSf) : num(est.dcSf);
+  const yld = { ccGal: cc, ccBdft: ccBd, cc: cc && ccBd ? ccBd / cc : null, ocGal: oc, ocBdft: ocBd, oc: oc && ocBd ? ocBd / oc : null, dcGal, dcSf, dc: dcGal && dcSf ? dcSf / dcGal : null };
   // Labor — hours per person per day; hours past 8 in a day at 1.5×
   const byPD = new Map();
   (d.labor || []).filter(l => l && l.name && num(l.hours) > 0).forEach(l => { const k = l.name + '|' + (l.date || ''); byPD.set(k, (byPD.get(k) || 0) + num(l.hours)); });
@@ -4507,7 +4573,7 @@ function jcCalc(d, est) {
   // Call back (logged on the original job): margin before / after
   const cb = d.callbackCost || {}, cbCost = callback ? num(cb.labor) + num(cb.material) : 0;
   const after = rbf && callback ? (income - cbCost) / rbf * 100 : actual;
-  return { mats, kits, ccCost, ocCost, kitCost, dc, laborCost: jr2(laborCost), payrollTax: jr2(payrollTax), crewBonus, actLabor, smHours: jr2(smHours), n95Count, n95: jr2(n95),
+  return { yld, mats, kits, ccCost, ocCost, kitCost, dc, laborCost: jr2(laborCost), payrollTax: jr2(payrollTax), crewBonus, actLabor, smHours: jr2(smHours), n95Count, n95: jr2(n95),
     blowIn: jr2(blowIn), batt: jr2(batt), misc: jr2(misc), spf: jr2(spf), purchases: jr2(purchases), actMaterial, totalJobCost: jr2(totalJobCost), income: jr2(income),
     actual, quoted, beat, marginDiff, estLabor, estMaterial, laborDiff: jr2(laborDiff), matDiff: jr2(matDiff), overShort: jr2(overShort), bonus, bonusEach: leads.length ? jr2(bonus / leads.length) : 0,
     estHours, estRate, actRate, hoursVar: jr2(hoursVar), rateVar: jr2(rateVar), reason, productVariance: pv.join('; ') || 'N/A', cbCost: jr2(cbCost), after, lost: jr2(cbCost), flags, people };
@@ -4521,6 +4587,7 @@ async function jcLoad() {
     api('GET', 'koala_estimates?status=in.(accepted,completed)&select=id,customer_name,customer_address,estimator_name,status,sm_status,customer_price,updated_at&order=updated_at.desc&limit=1000'),
     api('GET', 'koala_v2_estimates?status=eq.Won&select=id,project_name,customer_name,customer_address,project_type,estimator_name,status,sm_status,customer_price,updated_at&order=updated_at.desc&limit=1000'),
   ]);
+  try { const pm = await jcReq('POST', 'rpc/koala_payout_month', { p_month: null }); const pl = KoalaCommMath.fullPlan(pm && pm.plan); JC.threshold = num(pl.crewLead.minBeatPts); JC.bonusPct = num(pl.crewLead.sharePct); } catch { }   // commission plan = the editable setting
   JC.roster = roster || []; JC.costs = (costs || []).map(c => ({ ...c, cost: num(c.cost) })); JC.rows = rows || [];
   const key = (s, id) => s + ':' + id, byKey = new Map(JC.rows.map(r => [key(r.source, r.estimate_id), r]));
   JC.cands = [
@@ -4676,6 +4743,10 @@ function jcRenderJob() {
       <div class="field"><label>SPF supplies / PPE kits</label><div style="padding:8px 0"><b>${fmtN(c.kits, 2)}</b> kits = ${money(c.kitCost)}</div><div class="small muted">(CC + OC gal) ÷ 96</div></div>
       <div class="field"><label>DC-315 White — buckets</label>${inp('spf.dc.0.buckets', (d.spf.dc[0] || {}).buckets, 'type="number" step="any" data-color="White"')}</div>
       <div class="field"><label>DC-315 Ice Gray — buckets</label>${inp('spf.dc.1.buckets', (d.spf.dc[1] || {}).buckets, 'type="number" step="any" data-color="Ice Gray"')}</div>
+      ${c.yld.ccGal || c.yld.ocGal || c.yld.dcGal || c.yld.ccBdft || c.yld.ocBdft || c.yld.dcSf ? `
+      <div class="field"><label>CC board feet sprayed</label>${inp('spf.ccBdft', d.spf.ccBdft, `type="number" step="any" placeholder="${fmtN(c.yld.ccBdft, 0)} (estimate)"`)}<div class="small muted">yield ${c.yld.cc == null ? '—' : fmtN(c.yld.cc, 1) + ' bd ft/gal'} · standard 48</div></div>
+      <div class="field"><label>OC board feet sprayed</label>${inp('spf.ocBdft', d.spf.ocBdft, `type="number" step="any" placeholder="${fmtN(c.yld.ocBdft, 0)} (estimate)"`)}<div class="small muted">yield ${c.yld.oc == null ? '—' : fmtN(c.yld.oc, 1) + ' bd ft/gal'} · standard 180</div></div>
+      <div class="field"><label>DC-315 sq ft coated</label>${inp('spf.dcSf', d.spf.dcSf, `type="number" step="any" placeholder="${fmtN(c.yld.dcSf, 0)} (estimate)"`)}<div class="small muted">yield ${c.yld.dc == null ? '—' : fmtN(c.yld.dc, 1) + ' sf/gal'} · standard 115 (5-gal buckets)</div></div>` : ''}
       <div class="field"><label>N95 masks (auto)</label><div style="padding:8px 0"><label class="chk"><input type="checkbox" data-jc="n95Auto" ${d.n95Auto === false ? '' : 'checked'} ${dis}> ${c.n95Count} masks = ${money(c.n95)}</label></div><div class="small muted">1 per person per 8 hrs logged, rounded up per person</div></div>
     </div>
     <h4 style="margin:12px 0 4px">Job purchases (receipts)</h4>
@@ -4775,6 +4846,7 @@ async function jcSave(complete) {
     if (!c.smHours) return toast('Enter the SM hours for the crew first', 'error');
   }
   const who = S.session?.user?.email || '';
+  d.yield = c.yld;
   const rec = { source: r.source, estimate_id: r.estimate_id, data: d, finished_date: H.finished || null, customer: est.customer || '', project_type: H.projectType, estimator: H.salesEstimator || '', add_estimator: H.addEstimator || '',
     crew_leads: (H.crewLeads || []).filter(Boolean), callback: H.callback === 'Yes', rbf: est.rbf ?? null, quoted_margin: est.quotedMargin ?? null,
     actual_margin: c.actual != null ? jr2(c.actual) : null, actual_margin_after_callback: c.after != null ? jr2(c.after) : null, total_job_cost: c.totalJobCost, over_short: c.overShort, crew_lead_bonus: c.bonus,

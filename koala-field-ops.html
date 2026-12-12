@@ -462,6 +462,7 @@ html.embed .inv-sec.open > .inv-sec-h { position: sticky; top: var(--navh, 46px)
 .mh-meta { margin-top: 6px; font-size: 12.5px; color: var(--text-muted); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
 .mh-meta .mh-del { margin-left: auto; }
 .mh-empty { padding: 18px 4px; color: var(--text-muted); }
+.spf-tbl{width:100%;border-collapse:collapse;font-size:.85rem}.spf-tbl th,.spf-tbl td{padding:6px 8px;border-bottom:1px solid var(--border,#e5e7eb);white-space:nowrap}.spf-tbl th{font-size:.72rem;text-transform:uppercase;letter-spacing:.03em;opacity:.75;text-align:right}.spf-tbl th:first-child,.spf-tbl td:first-child,.spf-tbl th.l{text-align:left}
 </style>
 </head>
 <body>
@@ -491,6 +492,7 @@ html.embed .inv-sec.open > .inv-sec-h { position: sticky; top: var(--navh, 46px)
   <button data-tab="pickups">Material Pickup</button>
   <button data-tab="callbacks">Call Backs</button>
   <button data-tab="todos">To-Do List</button>
+  <button data-tab="spfyield" id="tabBtnSpf" hidden>SPF Yield</button>
   <button data-tab="settings">Settings</button>
 </nav>
 
@@ -575,6 +577,22 @@ html.embed .inv-sec.open > .inv-sec-h { position: sticky; top: var(--navh, 46px)
     </div>
   </div>
   <div id="callbackList"></div>
+</section>
+
+<!-- ===================== SPF YIELD (Koala Dashboard admins; data = completed Job Costing jobs) ===================== -->
+<section class="tab-panel" id="tab-spfyield">
+  <div class="card">
+    <div class="row-flex">
+      <div>
+        <h2>SPF Yield</h2>
+        <p class="sub">Board feet (or sq ft) done ÷ gallons used on completed jobs in Job Costing. Standards: closed cell 48 bd ft/gal · open cell 180 bd ft/gal · DC-315 115 sf/gal.</p>
+      </div>
+      <select id="spfRange" aria-label="Period" style="padding:7px 9px;border-radius:8px;width:auto;max-width:220px">
+        <option value="m0">This month</option><option value="m1">Last month</option><option value="m3" selected>Last 3 months</option><option value="y">This year</option><option value="all">All time</option>
+      </select>
+    </div>
+  </div>
+  <div id="spfRoot"><div class="card"><div class="empty-state">Loading…</div></div></div>
 </section>
 
 <!-- ===================== TO-DO LIST ===================== -->
@@ -2697,6 +2715,63 @@ async function invSaveCo(place, result) {
 }
 
 document.querySelector('nav.tabs button[data-tab="inventory"]').addEventListener('click', invOpen);
+
+/* ============================== SPF YIELD (2026-12-12) ==============================
+   Reads rpc koala_spf_yield (Koala Dashboard admins only) with the dashboard's sign-in (same site, so the saved
+   session is shared). The tab only shows when someone is signed in to the Koala Dashboard on this device. */
+const SPF_STD = { cc: 48, oc: 180, dc: 115 };
+function spfToken() {
+  try { const raw = localStorage.getItem('sb-vcukhvjwsuaqxgqzotwb-auth-token'); if (!raw) return null; const j = JSON.parse(raw); const t = j && (j.access_token || (j.currentSession && j.currentSession.access_token));
+    if (!t) return null; if (j.expires_at && j.expires_at * 1000 < Date.now()) return 'expired'; return t; } catch (e) { return null; }
+}
+function spfRange(v) {
+  const d = new Date(), iso = x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0');
+  const first = (y, m) => new Date(y, m, 1), last = (y, m) => new Date(y, m + 1, 0), y = d.getFullYear(), m = d.getMonth();
+  if (v === 'm0') return [iso(first(y, m)), iso(last(y, m))];
+  if (v === 'm1') return [iso(first(y, m - 1)), iso(last(y, m - 1))];
+  if (v === 'm3') return [iso(first(y, m - 2)), iso(last(y, m))];
+  if (v === 'y') return [y + '-01-01', y + '-12-31'];
+  return [null, null];
+}
+async function spfLoad() {
+  const root = document.getElementById('spfRoot'), tok = spfToken();
+  if (!tok || tok === 'expired') { root.innerHTML = `<div class="card"><div class="empty-state">${tok === 'expired' ? 'Your Koala Dashboard sign-in has expired — open the Koala Dashboard again, then come back to this tab.' : 'Sign in to the Koala Dashboard (admins) to see SPF yield.'}</div></div>`; return; }
+  root.innerHTML = '<div class="card"><div class="empty-state">Loading…</div></div>';
+  const [from, to] = spfRange(document.getElementById('spfRange').value);
+  let rows;
+  try {
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/koala_spf_yield`, { method: 'POST', headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_from: from, p_to: to }) });
+    const t = await res.text(); if (!res.ok) { let msg = t; try { msg = JSON.parse(t).message || t; } catch (e) {} throw new Error(msg); }
+    rows = JSON.parse(t) || [];
+  } catch (e) { root.innerHTML = `<div class="card"><div class="empty-state">Couldn’t load SPF yield: ${esc(e.message)}</div></div>`; return; }
+  const n = v => { const x = parseFloat(v); return isFinite(x) ? x : 0; }, f1 = v => (Math.round(v * 10) / 10).toLocaleString('en-US', { maximumFractionDigits: 1 }), f0 = v => Math.round(v).toLocaleString('en-US');
+  const tot = k => { const g = rows.reduce((a, r) => a + n(r[k + '_gal']), 0), b = rows.reduce((a, r) => a + (n(r[k + '_gal']) ? n(r[k === 'dc' ? 'dc_sf' : k + '_bdft']) : 0), 0); return { g, b, y: g && b ? b / g : null }; };
+  const tone = (y, std) => y == null ? '' : y >= std * 0.95 ? 'color:var(--green,#15803d)' : y >= std * 0.85 ? 'color:#b45309' : 'color:var(--red,#b91c1c)';
+  const tile = (lbl, k, unit) => { const t = tot(k), std = SPF_STD[k]; return `<div class="card" style="flex:1;min-width:180px;margin:0"><div class="sub" style="margin:0">${lbl}</div>
+    <div style="font-size:1.6rem;font-weight:800;${tone(t.y, std)}">${t.y == null ? '—' : f1(t.y)} <span style="font-size:.8rem;font-weight:600">${unit}/gal</span></div>
+    <div class="sub" style="margin:0">${t.y == null ? 'no jobs' : Math.round(t.y / std * 100) + '% of the ' + std + ' standard'} · ${f1(t.g)} gal · ${f0(t.b)} ${unit}</div></div>`; };
+  const y = (r, k) => { const g = n(r[k + '_gal']), b = n(r[k === 'dc' ? 'dc_sf' : k + '_bdft']); return g && b ? b / g : null; };
+  const cell = (r, k, unit) => n(r[k + '_gal']) ? `<td style="text-align:right">${f1(n(r[k + '_gal']))}</td><td style="text-align:right">${f0(n(r[k === 'dc' ? 'dc_sf' : k + '_bdft']))}</td><td style="text-align:right;font-weight:700;${tone(y(r, k), SPF_STD[k])}">${y(r, k) == null ? '—' : f1(y(r, k))}</td>` : '<td></td><td></td><td></td>';
+  // by crew lead (weighted)
+  const leads = {}; rows.forEach(r => (r.crew_leads && r.crew_leads.length ? r.crew_leads : ['(no crew lead)']).forEach(l => { const o = leads[l] = leads[l] || { jobs: 0, cc: [0, 0], oc: [0, 0], dc: [0, 0] }; o.jobs++; ['cc', 'oc', 'dc'].forEach(k => { if (n(r[k + '_gal'])) { o[k][0] += n(r[k + '_gal']); o[k][1] += n(r[k === 'dc' ? 'dc_sf' : k + '_bdft']); } }); }));
+  const ly = (o, k) => o[k][0] && o[k][1] ? `<span style="font-weight:700;${tone(o[k][1] / o[k][0], SPF_STD[k])}">${f1(o[k][1] / o[k][0])}</span>` : '—';
+  root.innerHTML = !rows.length ? '<div class="card"><div class="empty-state">No completed foam or DC-315 jobs in this period yet. Jobs show up here when they are marked Complete in Job Costing with gallons entered.</div></div>' : `
+    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">${tile('Closed cell', 'cc', 'bd ft')}${tile('Open cell', 'oc', 'bd ft')}${tile('DC-315', 'dc', 'sf')}</div>
+    <div class="card"><h2 style="margin-bottom:8px">By crew lead</h2><div style="overflow-x:auto"><table class="spf-tbl"><thead><tr><th>Crew lead</th><th>Jobs</th><th>CC bd ft/gal</th><th>OC bd ft/gal</th><th>DC-315 sf/gal</th></tr></thead><tbody>
+      ${Object.entries(leads).sort((a, b) => b[1].jobs - a[1].jobs).map(([l, o]) => `<tr><td>${esc(l)}</td><td style="text-align:right">${o.jobs}</td><td style="text-align:right">${ly(o, 'cc')}</td><td style="text-align:right">${ly(o, 'oc')}</td><td style="text-align:right">${ly(o, 'dc')}</td></tr>`).join('')}</tbody></table></div></div>
+    <div class="card"><h2 style="margin-bottom:8px">Jobs</h2><div style="overflow-x:auto"><table class="spf-tbl"><thead>
+      <tr><th rowspan="2" class="l">Finished</th><th rowspan="2" class="l">Customer</th><th rowspan="2" class="l">Crew lead</th><th colspan="3">Closed cell</th><th colspan="3">Open cell</th><th colspan="3">DC-315</th></tr>
+      <tr><th style="text-align:right">gal</th><th>bd ft</th><th>yield</th><th>gal</th><th>bd ft</th><th>yield</th><th>gal</th><th>sf</th><th>yield</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${fmtDate(r.finished_date)}</td><td>${esc(r.customer)}</td><td>${esc((r.crew_leads || []).join(' & '))}</td>${cell(r, 'cc')}${cell(r, 'oc')}${cell(r, 'dc')}</tr>`).join('')}</tbody></table></div>
+      <p class="sub" style="margin-top:8px">Green = within 5% of standard · amber = 5–15% under · red = more than 15% under. Board feet / sq ft come from what the crew lead entered in Job Costing, or the estimate when nothing was entered.</p></div>`;
+}
+(function spfInit() {
+  const btn = document.getElementById('tabBtnSpf'); if (!btn) return;
+  if (spfToken()) btn.hidden = false;
+  btn.addEventListener('click', spfLoad);
+  document.getElementById('spfRange').addEventListener('change', spfLoad);
+})();
+
 
 
 /* ============================== MOBILE (2026-12-06) ==============================

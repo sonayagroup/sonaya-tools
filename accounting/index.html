@@ -133,12 +133,14 @@ details.notes ul{margin:8px 0 0;padding:10px 14px 10px 32px;background:#fff;bord
   <button data-tab="todo" class="on">To Do<span class="count hidden" id="todoCount"></span></button>
   <button data-tab="bank">Bank clearing<span class="count hidden" id="bankCount"></span></button>
   <button data-tab="log">All invoices</button>
+  <button data-tab="cam">CAM reconciliation</button>
 </nav></header>
 
 <main>
   <section id="tab-todo"></section>
   <section id="tab-bank" class="hidden"></section>
   <section id="tab-log" class="hidden"></section>
+  <section id="tab-cam" class="hidden"><iframe id="camFrame" title="CAM Reconciliation" style="width:100%;height:calc(100vh - 140px);min-height:700px;border:1px solid var(--line);border-radius:12px;background:#fff"></iframe></section>
   <div class="foot" id="syncFoot">© 2026 Sonaya Group LLC · Internal use only</div>
 </main>
 <div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
@@ -193,6 +195,7 @@ async function boot() {
   const { data: me } = await sb.from('acct_users').select('*').eq('user_id', session.user.id).eq('active', true).maybeSingle();
   if (!me) { $('gate').classList.remove('hidden'); $('lgErr').textContent = 'Your account doesn’t have access to Accounting yet — ask Pranav.'; await sb.auth.signOut(); return; }
   S.me = me; $('gate').classList.add('hidden'); $('whoami').textContent = 'Signed in as ' + (me.name || me.email);
+  if (location.hash === '#cam') document.querySelector('#tabs [data-tab=cam]').click();
   await loadAll(); render();
   setInterval(async () => { await loadAll(); render(); }, 120000);
 }
@@ -214,10 +217,11 @@ async function loadAll() {
 }
 $('selCompany').onchange = e => { S.company = e.target.value; render(); };
 $('btnRefresh').onclick = async () => { await loadAll(); render(); toast('Updated'); };
-document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); });
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; $('selCompany').parentElement.classList.toggle('hidden', S.tab === 'cam'); document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 
 function render() {
-  ['todo', 'bank', 'log'].forEach(t => $('tab-' + t).classList.toggle('hidden', S.tab !== t));
+  ['todo', 'bank', 'log', 'cam'].forEach(t => $('tab-' + t).classList.toggle('hidden', S.tab !== t));
+  if (S.tab === 'cam') { const f = $('camFrame'); if (!f.src) f.src = '../cam/'; $('syncFoot').classList.add('hidden'); return; } else $('syncFoot').classList.remove('hidden');
   const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length;
   $('todoCount').textContent = open; $('todoCount').classList.toggle('hidden', !open);
   const bopen = S.items.filter(x => x.status === 'open' && x.kind !== 'cleared' && x.kind !== 'note').length;
@@ -225,7 +229,7 @@ function render() {
   const sy = S.sync || {};
   const stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
   $('syncFoot').innerHTML = `Invoice list updated ${ago(sy.last_push)}${stale ? ' <b style="color:#B00020">— the invoice script hasn’t synced lately; tell Pranav</b>' : ''} · © 2026 Sonaya Group LLC · Internal use only`;
-  if (S.tab === 'todo') renderTodo(); else if (S.tab === 'bank') renderBank(); else renderLog();
+  if (S.tab === 'todo') renderTodo(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog();
 }
 const byCo = arr => S.company ? arr.filter(x => (x.company || x.entity) === S.company) : arr;
 

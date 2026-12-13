@@ -3596,7 +3596,9 @@ ${staff.map(c=>'<tr><td><b>'+esc(c.name)+'</b></td><td>'+esc(c.role||'')+'</td><
 // ===================== SCORECARD TAB =====================
 // One-page 1:1 scorecard for a stylist. Metrics come from weekly_epp (rolled up with the same
 // computeTeamAgg used by Salon Detail) and are colored with the same Brand Measures thresholds (kpi()).
-// Pay comes from stylist_earnings, which today holds one year-to-date payroll export per stylist.
+// Pay comes from stylist_earnings: one row per stylist per "Estimated Hourly Earnings Report - by Employee" period
+// (the first load was a Jan 3 – Sep 11 YTD export; weekly Sat–Fri reports are added each Saturday). scEarnRow() rolls
+// this year's non-overlapping periods into one YTD row: gross amounts summed, base rate = base pay ÷ paid hours.
 let SC_EARN=null, SC_INIT=false, SC_MODE="monthly";
 const SC_HRS_YEAR=2040, SC_CASH_KEY="gc_sc_cash_rate:"; // per-stylist override of the cash-tip estimate
 const SC_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -3628,6 +3630,21 @@ const SC_METRICS=[
     well:"Regulars keep coming back. Recognize the consistency.",
     focus:"Keep cuts consistent, use their notes, and invite them back with a timeframe."}];
 
+function scEarnRow(earn,sid,sty){
+  const yr=scYear();
+  let rs=earn.filter(r=>String(r.salon_id)===sid&&r.employee_name===sty&&String(r.period_end||"").slice(0,4)===yr);
+  if(!rs.length)return null;
+  // keep a non-overlapping set (the longest report at each start date; skip any report that overlaps one already counted)
+  rs.sort((a,b)=>a.period_start<b.period_start?-1:a.period_start>b.period_start?1:(a.period_end<b.period_end?1:-1));
+  const pick=[];let lastEnd="";rs.forEach(r=>{if(r.period_start>lastEnd){pick.push(r);lastEnd=r.period_end;}});
+  const n=(r,k)=>Number(r[k])||0, sum=k=>pick.reduce((a,r)=>a+n(r,k),0);
+  const out={salon_id:sid,employee_name:sty,period_start:pick[0].period_start,period_end:pick[pick.length-1].period_end,periods:pick.length};
+  ["total_base_pay","floor_base_pay","admin_base_pay","closing_base_pay","receptionist_base_pay","training_base_pay","overtime_pay","product_bonus",
+   "productivity_bonus","sunday_pay","cash_tips","charge_tips","check_tips","customers_served","charged_tip_invoices"].forEach(k=>out[k]=sum(k));
+  const hrs=pick.reduce((a,r)=>a+(n(r,"base_pay_per_hour")>0?n(r,"total_base_pay")/n(r,"base_pay_per_hour"):0),0);
+  out.base_pay_per_hour=hrs>0?out.total_base_pay/hrs:0;
+  return out;
+}
 async function scLoadEarnings(){
   if(SC_EARN) return SC_EARN;
   SC_EARN = await supaFetchAll("stylist_earnings","salon_id");
@@ -3779,7 +3796,7 @@ async function scRenderComp(sid,sty,ytd){
   const tb=$("#scPayTable").querySelector("tbody");
   let earn=[];try{earn=await scLoadEarnings();}catch(e){}
   if($("#scSalon").value!==sid||$("#scStylist").value!==sty)return; // selection changed while loading
-  const row=earn.find(r=>String(r.salon_id)===sid&&r.employee_name===sty);
+  const row=scEarnRow(earn,sid,sty);
   const money=(v,d=0)=>"$"+Number(v).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
   const cashInputFor=(rate,isOv)=>'<label class="sc-cash">$<input type="number" id="scCashRate" min="0" step="0.25" value="'+rate.toFixed(2)+'" aria-label="Estimated cash tips per hour">/hr</label>'
     +(isOv?' <button type="button" class="gm-link" id="scCashReset">reset to match credit card</button>':' <span class="sc-cash-note">matches credit card tips/hr</span>');
@@ -3790,7 +3807,7 @@ async function scRenderComp(sid,sty,ytd){
     scWireCash(sid,sty,ytd);return;
   }
   const fd=d=>new Date(d+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"});
-  $("#scPayNote").textContent="Year to date from the payroll export ("+fd(row.period_start)+" – "+fd(row.period_end)+")"+(SC_MODE==="ytd"?".":". Weekly and monthly pay isn’t available yet.");
+  $("#scPayNote").textContent="Year to date from the Estimated Hourly Earnings report ("+fd(row.period_start)+" – "+fd(row.period_end)+")"+(SC_MODE==="ytd"?".":". Weekly and monthly pay isn’t available yet.");
   const n=k=>Number(row[k])||0;
   const base=n("total_base_pay"), inc=n("product_bonus")+n("productivity_bonus")+n("sunday_pay")+n("overtime_pay");
   const tips=n("charge_tips"); // credit card tips only (cash is estimated below; check tips are negligible)

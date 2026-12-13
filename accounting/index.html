@@ -555,7 +555,7 @@ async function act(key, done, answer) {
 }
 
 // ---------- Bank clearing ----------
-const KIND = { missing_in_qbo: ['In the bank, not in QuickBooks', 'owe'], missing_in_bank: ['In QuickBooks, not cleared at the bank yet', 'wait'], amount_mismatch: ['Amount doesn’t match', 'owe'] };
+const KIND = { missing_in_qbo: ['In the bank, not in QuickBooks', 'owe'], missing_in_bank: ['In QuickBooks, not cleared at the bank yet', 'wait'], amount_mismatch: ['Amount doesn’t match', 'owe'], cash_variance: ['Cash deposit doesn’t match (confirm with GM)', 'owe'] };
 function renderBank() {
   const runs = byCo(S.runs), items = byCo(S.items);
   const latest = {}; runs.forEach(r => { if (!latest[r.company]) latest[r.company] = r; });
@@ -567,23 +567,49 @@ function renderBank() {
     html += `<div class="card"><h2>Needs a look (${open.length})</h2><p class="hint">Fix it in QuickBooks (or confirm it's fine), then click Resolve and say what you did.</p><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Issue</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Detail</th><th></th></tr></thead><tbody>`;
     open.forEach(x => html += `<tr><td>${esc(coName(x.company))}</td><td><span class="pill ${x.kind === 'missing_in_bank' ? 'review' : 'blue'}">${esc(KIND[x.kind][0])}</span></td><td>${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small muted" style="max-width:280px">${esc(x.detail || '')}</td><td><button class="btn sm" data-res="${x.id}">Resolve</button></td></tr>`);
     html += `</tbody></table></div></div>`;
-  } else html += `<div class="card"><h2>Nothing open</h2><p class="hint">${runs.length ? 'Every flagged item has been resolved.' : 'No bank clearing has been run yet.'}</p></div>`;
+  }
+  const pend = items.filter(x => x.status === 'pending_claude');
+  if (pend.length) {
+    html += `<div class="card"><h2>Waiting for Claude (${pend.length})</h2><p class="hint">You told Claude how to fix these. Claude makes the change in QuickBooks on its next run, then marks them resolved.</p><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Instruction</th><th>Sent by</th><th></th></tr></thead><tbody>`;
+    pend.forEach(x => html += `<tr><td>${esc(coName(x.company))}</td><td>${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small">${x.actual_amount != null ? '<b>Actual: ' + money(x.actual_amount) + '</b> — ' : ''}${esc(x.claude_instruction || '')}</td><td class="small muted">${esc((x.requested_email || '').split('@')[0])} ${fmtD(x.requested_at)}</td><td><button class="btn sm" data-undo="${x.id}">Undo</button></td></tr>`);
+    html += `</tbody></table></div></div>`;
+  }
+  if (!open.length && !pend.length) html += `<div class="card"><h2>Nothing open</h2><p class="hint">${runs.length ? 'Every flagged item has been resolved.' : 'No bank clearing has been run yet.'}</p></div>`;
   if (Object.keys(latest).length) {
     html += `<div class="card"><h2>Latest run per account</h2><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Account</th><th>When</th><th>Period</th><th class="n">Bank txns</th><th class="n">Newly cleared</th><th class="n">Already cleared</th><th class="n">Flagged</th></tr></thead><tbody>`;
     Object.values(latest).sort((a, b) => coSort(a.company) - coSort(b.company)).forEach(r => html += `<tr><td>${esc(coName(r.company))}</td><td>${esc(r.bank_account || '')}</td><td>${fmtDT(r.run_at)}</td><td>${fmtD(r.period_start)} – ${fmtD(r.period_end)}</td><td class="n">${r.bank_count ?? ''}</td><td class="n">${r.cleared_count ?? ''}</td><td class="n">${r.already_cleared ?? ''}</td><td class="n">${(r.missing_in_qbo || 0) + (r.missing_in_bank || 0) + (r.amount_mismatch || 0)}</td></tr>`);
     html += `</tbody></table></div></div>`;
   }
   const done = items.filter(x => x.status === 'resolved').slice(0, 30);
-  if (done.length) { html += `<details class="notes"><summary>Recently resolved (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.company)} · ${fmtD(x.txn_date)} · ${esc(x.description)} ${money(x.amount)} — ${esc(x.resolution || '')} <span class="muted">(${esc((x.resolved_email || '').split('@')[0])} ${fmtD(x.resolved_at)})</span></li>`).join('')}</ul></details>`; }
+  if (done.length) { html += `<details class="notes"><summary>Recently resolved (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.company)} · ${fmtD(x.txn_date)} · ${esc(x.description)} ${money(x.amount)} — ${esc(x.resolution || '')}${x.applied_note ? ' · <i>Claude: ' + esc(x.applied_note) + '</i>' : ''} <span class="muted">(${esc((x.resolved_email || '').split('@')[0])} ${fmtD(x.resolved_at)})</span></li>`).join('')}</ul></details>`; }
   $('tab-bank').innerHTML = html;
   $('tab-bank').querySelectorAll('[data-res]').forEach(b => b.onclick = () => resolveBank(b.dataset.res));
+  $('tab-bank').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {
+    const { error } = await sb.from('acct_bank_items').update({ status: 'open', claude_instruction: null, actual_amount: null, requested_email: null, requested_at: null }).eq('id', b.dataset.undo);
+    if (error) return toast(error.message, 5000); await loadAll(); render(); toast('Moved back to Needs a look');
+  });
 }
 function resolveBank(id) {
   const it = S.items.find(x => String(x.id) === String(id)); if (!it) return;
+  const cash = it.kind === 'cash_variance' || /AMT TENDER|POST VERIFY|cash/i.test((it.description || '') + ' ' + (it.detail || ''));
   openModal(`<h2 style="margin-top:0">Resolve</h2><p>${esc(coName(it.company))} · ${fmtD(it.txn_date)} · ${esc(it.description)} ${money(it.amount)}</p>
-    <div class="form"><label class="wide">What did you do?<select id="resSel"><option>Entered it in QuickBooks</option><option>Fixed the amount in QuickBooks</option><option>Cleared in a later statement</option><option>Not ours / ignore</option><option value="">Other (type below)</option></select></label>
-    <label class="wide">Note<input id="resTxt" placeholder="optional"></label><div class="row"><button class="btn primary" id="resSave">Resolve</button><button class="btn" id="resCancel">Cancel</button></div></div>`);
+    <div class="form">
+      <h3 style="margin:6px 0 2px">Have Claude fix it in QuickBooks</h3>
+      ${cash ? `<label class="wide">Actual deposit amount (confirmed with the GM)<input id="resAmt" type="number" step="0.01" placeholder="e.g. ${Number(it.amount || 0).toFixed(2)}"></label>` : ''}
+      <label class="wide">Tell Claude what to do<textarea id="resInstr" rows="3" placeholder="${cash ? 'e.g. GM confirmed $860.53 was deposited for 12/03; book the difference to Cash Over/Short' : 'e.g. This is the Hartford policy payment – enter it as a bill to Hartford, 1029, Insurance'}"></textarea></label>
+      <div class="row"><button class="btn primary" id="resClaude">Resolve – Claude does it</button></div>
+      <h3 style="margin:14px 0 2px">…or I already fixed it</h3>
+      <label class="wide">What did you do?<select id="resSel"><option>Entered it in QuickBooks</option><option>Fixed the amount in QuickBooks</option><option>Cleared in a later statement</option><option>Not ours / ignore</option><option value="">Other (type below)</option></select></label>
+      <label class="wide">Note<input id="resTxt" placeholder="optional"></label>
+      <div class="row"><button class="btn" id="resSave">Mark resolved</button><button class="btn" id="resCancel">Cancel</button></div>
+    </div>`);
   $('resCancel').onclick = closeModal;
+  $('resClaude').onclick = async () => {
+    const instr = $('resInstr').value.trim(); const amtEl = $('resAmt'); const amt = amtEl && amtEl.value !== '' ? Number(amtEl.value) : null;
+    if (!instr && amt == null) return toast('Tell Claude what to do (or enter the actual amount)');
+    const { error } = await sb.from('acct_bank_items').update({ status: 'pending_claude', claude_instruction: instr || (amt != null ? 'Adjust to the actual deposit amount' : ''), actual_amount: amt, requested_email: S.me.email, requested_at: new Date().toISOString() }).eq('id', it.id);
+    if (error) return toast(error.message, 5000); closeModal(); await loadAll(); render(); toast('Sent to Claude – it will fix this in QuickBooks on its next run');
+  };
   $('resSave').onclick = async () => {
     const res = [$('resSel').value, $('resTxt').value.trim()].filter(Boolean).join(' — '); if (!res) return toast('Say what you did');
     const { error } = await sb.from('acct_bank_items').update({ status: 'resolved', resolution: res, resolved_by: S.me.user_id, resolved_email: S.me.email, resolved_at: new Date().toISOString() }).eq('id', it.id);

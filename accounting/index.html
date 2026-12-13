@@ -164,7 +164,7 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
 <header><div class="hwrap">
   <a class="brand" href="../"><img src="../cam/sonaya-logo.png" alt="Sonaya Group"><span class="t"><b>Accounting</b><small id="whoami"></small></span></a>
   <label class="pick">Company<select id="selCompany"><option value="">All companies</option></select></label>
-  <button class="btn sm primary" id="btnUpload" title="Invoices you downloaded from a vendor portal">⬆ Upload invoice</button>
+  <button class="btn sm primary" id="btnUpload" title="Invoices from a vendor portal, or DoorDash / Uber Eats / Grubhub / ezCater / Olo payout reports">⬆ Upload</button>
   <button class="btn sm" id="btnRefresh">Refresh</button>
   <button class="btn sm" id="btnSignOut">Sign out</button>
 </div>
@@ -327,15 +327,24 @@ async function openUpload(preFiles) {
   COMPANIES.forEach((c, i) => { const g = GROUP_OF(i); if (g !== grp) { if (grp) opts += '</optgroup>'; opts += `<optgroup label="${esc(g)}">`; grp = g; }
     opts += `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(c[0])}</option>`; });
   opts += '</optgroup>';
-  openModal(`<h2 style="margin-top:0">Upload an invoice</h2>
-    <p class="hint">For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.</p>
-    <div class="form"><label class="wide">Company<select id="upCo">${opts}</select></label>
+  const payAlerts = (S.items || []).filter(x => x.status === 'open' && x.kind === 'missing_in_qbo' && /doordash|uber|grubhub|ez ?cater|payoneer|olo/i.test(x.description || ''));
+  openModal(`<h2 style="margin-top:0">Upload</h2>
+    <div class="seg" style="display:flex;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button></div>
+    <p class="hint" id="upHint">For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.</p>
+    ${payAlerts.length ? `<div class="note warn" id="upPayAlerts" style="margin-bottom:8px"><b>Payout reports Claude is waiting for:</b><ul style="margin:4px 0 0 18px">${payAlerts.map(a => `<li>${esc(a.description || '')} · ${fmtD(a.txn_date)} · ${money(a.amount)}</li>`).join('')}</ul></div>` : ''}
+    <div class="form"><label class="wide" id="upPlatWrap" style="display:none">Which platform?<select id="upPlat"><option value="">Pick one…</option><option>DoorDash</option><option>Uber Eats</option><option>Grubhub</option><option>ezCater</option><option>Olo</option></select></label>
+    <label class="wide">Company<select id="upCo">${opts}</select></label>
     <div class="wide"><div class="drop" id="upDrop">Drag files here or <b>click to choose</b><div id="upPicked" style="margin-top:8px;color:var(--ink2)"></div></div>
       <input type="file" id="upFile" multiple accept=".pdf,.png,.jpg,.jpeg,.heic,.heif,.webp,.csv,.xls,.xlsx,.docx" style="display:none"></div>
     <label class="wide">Note for Claude (optional)<input id="upNote" placeholder="e.g. Comcast – 1364 Bernalillo, autopay on the 15th"></label>
     <div class="row wide"><button class="btn primary" id="upGo">Upload</button><button class="btn" id="upCancel">Close</button><span class="err" id="upErr" style="color:#B00020;font-size:13px"></span></div></div>
     <h2 style="font-size:14px;margin:22px 0 0">Recent uploads</h2><ul class="uplist" id="upRecent"><li class="muted">Loading…</li></ul>`);
-  let files = [];
+  let files = [], upKind = 'invoice';
+  const setKind = k => { upKind = k; $('upKindInv').classList.toggle('primary', k === 'invoice'); $('upKindPay').classList.toggle('primary', k === 'payout');
+    $('upPlatWrap').style.display = k === 'payout' ? '' : 'none';
+    $('upHint').textContent = k === 'payout' ? 'The weekly payout report (CSV or Excel) from DoorDash, Uber Eats, Grubhub or ezCater, or an Olo payout export. Claude books one journal entry per store per payout from it and matches it to the Wells Fargo deposit.' : 'For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.';
+    if (k === 'payout' && $('upCo').value === '') { const i = COMPANIES.findIndex(c => /Del Taco/.test(c[0])); if (i >= 0) $('upCo').value = String(i); } };
+  $('upKindInv').onclick = () => setKind('invoice'); $('upKindPay').onclick = () => setKind('payout');
   const show = () => { $('upPicked').innerHTML = files.map(f => esc(f.name) + ' <span class="muted">(' + Math.max(1, Math.round(f.size / 1024)) + ' KB)</span>').join('<br>'); };
   const add = list => { for (const f of list) { if (!UP_OK.test(f.name)) { $('upErr').textContent = f.name + ': only PDF, photos, Excel/CSV or Word files.'; continue; }
       if (f.size > UP_MAX) { $('upErr').textContent = f.name + ' is over 25 MB.'; continue; } if (!files.some(x => x.name === f.name && x.size === f.size)) files.push(f); } show(); };
@@ -351,9 +360,10 @@ async function openUpload(preFiles) {
     $('upErr').textContent = '';
     const ci = $('upCo').value; if (ci === '') { $('upErr').textContent = 'Pick the company first.'; return; }
     if (!files.length) { $('upErr').textContent = 'Choose at least one file.'; return; }
+    const plat = upKind === 'payout' ? $('upPlat').value : null; if (upKind === 'payout' && !plat) { $('upErr').textContent = 'Pick the platform (DoorDash, Uber Eats, Grubhub, ezCater or Olo).'; return; }
     const b = $('upGo'); b.disabled = true;
     const { data: { session } } = await sb.auth.getSession();
-    const company = COMPANIES[Number(ci)][0], note = $('upNote').value.trim() || null;
+    const company = COMPANIES[Number(ci)][0], note = [upKind === 'payout' ? 'DELIVERY PAYOUT – ' + plat : '', $('upNote').value.trim()].filter(Boolean).join(' · ') || null;
     let ok = 0;
     for (const f of files) {
       b.textContent = `Uploading ${ok + 1} of ${files.length}…`;
@@ -361,7 +371,7 @@ async function openUpload(preFiles) {
       const path = todayDen() + '/' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)) + '-' + safe;
       const { error: e1 } = await sb.storage.from('acct-uploads').upload(path, f, { contentType: f.type || undefined, upsert: false });
       if (e1) { $('upErr').textContent = f.name + ': ' + e1.message; continue; }
-      const { error: e2 } = await sb.from('acct_uploads').insert({ company, file_path: path, file_name: f.name, size_bytes: f.size, mime: f.type || null, note,
+      const { error: e2 } = await sb.from('acct_uploads').insert({ company, file_path: path, file_name: f.name, size_bytes: f.size, mime: f.type || null, note, kind: upKind, platform: plat,
         uploaded_by: session.user.id, uploaded_email: S.me.email || session.user.email });
       if (e2) { $('upErr').textContent = f.name + ': ' + e2.message; continue; }
       ok++;
@@ -565,7 +575,7 @@ function renderBank() {
     <div class="kpi credit"><div class="l">Last run</div><div class="v" style="font-size:18px">${runs[0] ? fmtDT(runs[0].run_at) : '—'}</div><div class="s">${Object.keys(latest).length} account(s)</div></div></div>`;
   if (open.length) {
     html += `<div class="card"><h2>Needs a look (${open.length})</h2><p class="hint">Fix it in QuickBooks (or confirm it's fine), then click Resolve and say what you did.</p><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Issue</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Detail</th><th></th></tr></thead><tbody>`;
-    open.forEach(x => html += `<tr><td>${esc(coName(x.company))}</td><td><span class="pill ${x.kind === 'missing_in_bank' ? 'review' : 'blue'}">${esc(KIND[x.kind][0])}</span></td><td>${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small muted" style="max-width:280px">${esc(x.detail || '')}</td><td><button class="btn sm" data-res="${x.id}">Resolve</button></td></tr>`);
+    open.forEach(x => html += `<tr><td>${esc(coName(x.company))}</td><td><span class="pill ${x.kind === 'missing_in_bank' ? 'review' : 'blue'}">${esc(KIND[x.kind][0])}</span></td><td>${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small muted" style="max-width:280px">${esc(x.detail || '')}</td><td><button class="btn sm" data-res="${x.id}">Resolve</button>${x.kind === 'missing_in_qbo' && /doordash|uber|grubhub|ez ?cater|payoneer|olo/i.test(x.description || '') ? ' <button class="btn sm primary" data-upl="1">Upload report</button>' : ''}</td></tr>`);
     html += `</tbody></table></div></div>`;
   }
   const pend = items.filter(x => x.status === 'pending_claude');
@@ -584,6 +594,7 @@ function renderBank() {
   if (done.length) { html += `<details class="notes"><summary>Recently resolved (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.company)} · ${fmtD(x.txn_date)} · ${esc(x.description)} ${money(x.amount)} — ${esc(x.resolution || '')}${x.applied_note ? ' · <i>Claude: ' + esc(x.applied_note) + '</i>' : ''} <span class="muted">(${esc((x.resolved_email || '').split('@')[0])} ${fmtD(x.resolved_at)})</span></li>`).join('')}</ul></details>`; }
   $('tab-bank').innerHTML = html;
   $('tab-bank').querySelectorAll('[data-res]').forEach(b => b.onclick = () => resolveBank(b.dataset.res));
+  $('tab-bank').querySelectorAll('[data-upl]').forEach(b => b.onclick = () => { openUpload(); setTimeout(() => $('upKindPay') && $('upKindPay').click(), 50); });
   $('tab-bank').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {
     const { error } = await sb.from('acct_bank_items').update({ status: 'open', claude_instruction: null, actual_amount: null, requested_email: null, requested_at: null }).eq('id', b.dataset.undo);
     if (error) return toast(error.message, 5000); await loadAll(); render(); toast('Moved back to Needs a look');

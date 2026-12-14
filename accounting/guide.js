@@ -52,7 +52,7 @@
       <li><b>Questions to answer</b> — Claude needs a decision to route an invoice. Pick an answer → <b>Send answer</b>.</li>
       <li><b>Missing or unusually high bills</b> — check with the vendor, then <b>Done</b>.</li>
       <li><b>Invoice not attached</b> — download it from the vendor link, forward to accounting@sonayagroup.com, then <b>Done</b>.</li>
-      <li><b>In QuickBooks — review & record</b> — Del Taco bills Claude has coded and records itself in QuickBooks. Glance over them; the hourly sync ticks them off once recorded.</li></ul>
+      <li><b>In QuickBooks — review & record</b> — Del Taco bills Claude codes and records itself — no review needed; they tick off once recorded. Bills Claude isn’t sure how to code come to you as questions instead.</li></ul>
       <p>Tick several rows and use the green button to mark them in one go.</p>` },
     { el: '#btnUpload', before: tab('todo'), title: 'Upload',
       body: `<p>For anything that doesn’t come by email:</p>

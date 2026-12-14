@@ -30,12 +30,13 @@
   .gt-warn{background:#FFF2CC;color:#7F6000;padding:8px 12px;border-radius:8px;margin:8px 0;font-size:13px}.gt-err{background:#FFC7CE;color:#9C0006;padding:8px 12px;border-radius:8px;margin:8px 0;font-size:13px}`;
   document.head.appendChild(st);
 
-  let G = { salons: [], rates: [], months: [], month: null, view: 'month' };
+  let G = { salons: [], rates: [], months: [], month: null, view: 'month', brand: (()=>{ try { return localStorage.getItem('grtBrand') || 'greatclips'; } catch (e) { return 'greatclips'; } })() };
+  const DT = () => G.brand === 'deltaco';
 
   function init() {
     const nav = $('tabs'), main = document.querySelector('main');
     if (!nav || !main || $('tab-grt')) return;
-    const btn = document.createElement('button'); btn.dataset.tab = 'grt'; btn.type = 'button'; btn.textContent = 'GC gross receipts tax';
+    const btn = document.createElement('button'); btn.dataset.tab = 'grt'; btn.type = 'button'; btn.textContent = 'Gross receipts tax';
     nav.insertBefore(btn, nav.querySelector('[data-tab=cam]') || null);
     const sec = document.createElement('section'); sec.id = 'tab-grt'; sec.className = 'hidden';
     const foot = $('syncFoot'); foot ? main.insertBefore(sec, foot) : main.appendChild(sec);
@@ -52,37 +53,39 @@
 
   async function loadBase() {
     const [a, b, c] = await Promise.all([
-      sb.from('acct_grt_salons').select('*').order('sort'),
+      sb.from('acct_grt_salons').select('*').eq('brand', G.brand).order('sort'),
       sb.from('acct_grt_rates').select('*').order('effective_from', { ascending: false }),
-      sb.from('acct_grt_months').select('*').order('month', { ascending: false })]);
+      sb.from('acct_grt_months').select('*').eq('brand', G.brand).order('month', { ascending: false })]);
     const err = a.error || b.error || c.error; if (err) throw err;
     G.salons = a.data; G.rates = b.data; G.months = c.data;
   }
-  const rateFor = (sn, mon) => { const r = G.rates.find(x => x.salon_no === sn && x.effective_from <= mon); return r ? Number(r.rate) : null; };
+  const rateFor = (sn, mon) => { const r = G.rates.filter(x => x.salon_no === sn && x.effective_from <= mon).sort((a, b) => a.effective_from < b.effective_from ? 1 : -1)[0]; return r ? Number(r.rate) : null; };
   const salon = sn => G.salons.find(x => x.salon_no === sn);
 
   async function render() {
     const sec = $('tab-grt'); sec.innerHTML = '<div class="card"><p class="hint">Loading…</p></div>';
     try { await loadBase(); } catch (er) { sec.innerHTML = `<div class="card"><h2>Couldn’t load</h2><p class="hint">${e(er.message)}</p></div>`; return; }
     if (!G.month || !G.months.find(x => x.month === G.month)) G.month = G.months[0] && G.months[0].month;
-    let h = `<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Great Clips gross receipts tax</h2>
+    let h = `<div class="card" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><h2 style="margin:0">Gross receipts tax</h2>
+      <span class="gt-sub" style="margin-left:0"><button class="btn sm ${G.brand === 'greatclips' ? 'on' : ''}" data-gtb="greatclips">Great Clips</button><button class="btn sm ${G.brand === 'deltaco' ? 'on' : ''}" data-gtb="deltaco">Del Taco</button></span>
       ${G.view === 'month' ? `<select id="gtMonth">${G.months.map(x => `<option value="${x.month}"${x.month === G.month ? ' selected' : ''}>${monLabel(x.month)}</option>`).join('')}</select>` : ''}
       <span class="gt-sub"><button class="btn sm ${G.view === 'month' ? 'on' : ''}" data-gtv="month">Month</button><button class="btn sm ${G.view === 'hist' ? 'on' : ''}" data-gtv="hist">12-month history</button>
-      <button class="btn sm primary" id="gtUp">⬆ Upload Salon Summary CSV</button></span></div>`;
+      <button class="btn sm primary" id="gtUp">${DT() ? '⬆ Upload the month’s files' : '⬆ Upload Salon Summary CSV'}</button></span></div>`;
     sec.innerHTML = h + '<div id="gtBody"><div class="card"><p class="hint">Loading…</p></div></div>';
     sec.querySelectorAll('[data-gtv]').forEach(b => b.onclick = () => { G.view = b.dataset.gtv; render(); });
-    $('gtUp').onclick = openUpload;
-    if ($('gtMonth')) $('gtMonth').onchange = ev => { G.month = ev.target.value; renderMonth(); };
-    if (!G.months.length) { $('gtBody').innerHTML = '<div class="card"><h2>No months yet</h2><p class="hint">Upload the Salon Summary CSV to start.</p></div>'; return; }
-    G.view === 'hist' ? renderHist() : renderMonth();
+    sec.querySelectorAll('[data-gtb]').forEach(b => b.onclick = () => { if (G.brand === b.dataset.gtb) return; G.brand = b.dataset.gtb; G.month = null; try { localStorage.setItem('grtBrand', G.brand); } catch (e) {} render(); });
+    $('gtUp').onclick = () => DT() ? openUploadDT() : openUpload();
+    if ($('gtMonth')) $('gtMonth').onchange = ev => { G.month = ev.target.value; DT() ? renderMonthDT() : renderMonth(); };
+    if (!G.months.length) { $('gtBody').innerHTML = '<div class="card"><h2>No months yet</h2><p class="hint">Upload the month’s files to start.</p></div>'; return; }
+    G.view === 'hist' ? renderHist() : (DT() ? renderMonthDT() : renderMonth());
   }
 
   async function renderMonth() {
     const body = $('gtBody'); const M = G.months.find(x => x.month === G.month);
-    const r = await sb.from('acct_grt_entries').select('*').eq('month', M.month);
+    const r = await sb.from('acct_grt_entries').select('*').eq('brand', G.brand).eq('month', M.month);
     if (r.error) { body.innerHTML = `<div class="card"><p class="hint">${e(r.error.message)}</p></div>`; return; }
     const prevMon = G.months.find(x => x.month < M.month);
-    const prev = prevMon ? (await sb.from('acct_grt_entries').select('salon_no,gross,grt_due').eq('month', prevMon.month)).data || [] : [];
+    const prev = prevMon ? (await sb.from('acct_grt_entries').select('salon_no,gross,grt_due').eq('brand', G.brand).eq('month', prevMon.month)).data || [] : [];
     const rows = r.data.slice().sort((a, b) => (salon(a.salon_no) || {}).sort - (salon(b.salon_no) || {}).sort);
     const tot = k => rows.reduce((s, x) => s + Number(x[k] || 0), 0);
     const tracked = M.month >= TRACK_FROM;
@@ -133,26 +136,184 @@
     const me = (typeof S !== 'undefined' && S.me) || {};
     const { error } = await sb.from('acct_grt_entries').update(on ? { filed_at: new Date().toISOString(), filed_email: me.email || null, updated_at: new Date().toISOString() } : { filed_at: null, filed_email: null, updated_at: new Date().toISOString() }).in('id', ids);
     if (error) return toastf('Couldn’t save: ' + error.message, 5000);
-    toastf(on ? (ids.length > 1 ? ids.length + ' salons marked entered' : 'Marked entered in the portal') : 'Undone'); renderMonth();
+    toastf(on ? (ids.length > 1 ? ids.length + ' marked entered' : 'Marked entered in the portal') : 'Undone'); DT() ? renderMonthDT() : renderMonth();
   }
 
   async function renderHist() {
     const body = $('gtBody'); const mons = G.months.slice(0, 12).map(x => x.month).reverse();
-    const r = await sb.from('acct_grt_entries').select('month,salon_no,gross,grt_due,paid_date,paid_amount').in('month', mons);
+    const r = await sb.from('acct_grt_entries').select('month,salon_no,gross,grt_due,paid_date,paid_amount').eq('brand', G.brand).in('month', mons);
     if (r.error) { body.innerHTML = `<div class="card"><p class="hint">${e(r.error.message)}</p></div>`; return; }
     const get = (sn, mo) => r.data.find(x => x.salon_no === sn && x.month === mo);
     const dot = x => { if (!x || x.month < TRACK_FROM) return ''; if (!x.paid_date) return '<span class="gt-dot no" title="Not paid yet"></span>'; return Math.abs(Number(x.paid_amount) - Number(x.grt_due)) < 0.005 ? '<span class="gt-dot ok" title="Paid, matches"></span>' : '<span class="gt-dot bad" title="Paid amount differs"></span>'; };
     let h = `<div class="card"><p class="hint" style="margin-top:0">GRT due by salon, last ${mons.length} months. Dot: <span class="gt-dot ok"></span> paid &amp; matches · <span class="gt-dot no"></span> not paid yet · <span class="gt-dot bad"></span> paid amount differs (payments tracked from Aug 2026). Click a month to open it.</p>
       <div class="scroll"><table class="tbl gt-hist"><thead><tr><th>Salon</th>${mons.map(mo => `<th class="n"><a href="#" data-gtm="${mo}">${monShort(mo)}</a></th>`).join('')}<th class="n">Total</th></tr></thead><tbody>`;
     G.salons.forEach(s => {
-      let t = 0; h += `<tr><td class="nw"><b>${e(s.salon_name)}</b> <span class="muted small">${e(s.entity.replace(', LLC', ''))}</span></td>`;
+      let t = 0; h += `<tr><td class="nw"><b>${e(s.salon_name)}</b> <span class="muted small">${DT() ? e(s.location_code) : e(s.entity.replace(', LLC', ''))}</span></td>`;
       mons.forEach(mo => { const x = get(s.salon_no, mo); t += x ? Number(x.grt_due) : 0; h += `<td class="n">${x ? m0(x.grt_due) + dot(x) : '<span class="muted">—</span>'}</td>`; });
       h += `<td class="n"><b>${m0(t)}</b></td></tr>`;
     });
     h += `<tr class="total"><td>GRT due</td>${mons.map(mo => `<td class="n">${m0(r.data.filter(x => x.month === mo).reduce((a, x) => a + Number(x.grt_due), 0))}</td>`).join('')}<td class="n">${m0(r.data.reduce((a, x) => a + Number(x.grt_due), 0))}</td></tr>
-      <tr class="total"><td>Gross receipts</td>${mons.map(mo => `<td class="n">${m0(r.data.filter(x => x.month === mo).reduce((a, x) => a + Number(x.gross), 0))}</td>`).join('')}<td class="n">${m0(r.data.reduce((a, x) => a + Number(x.gross), 0))}</td></tr></tbody></table></div></div>`;
+      <tr class="total"><td>${DT() ? 'Net taxable' : 'Gross receipts'}</td>${mons.map(mo => `<td class="n">${m0(r.data.filter(x => x.month === mo).reduce((a, x) => a + Number(x.gross), 0))}</td>`).join('')}<td class="n">${m0(r.data.reduce((a, x) => a + Number(x.gross), 0))}</td></tr></tbody></table></div></div>`;
     body.innerHTML = h;
     body.querySelectorAll('[data-gtm]').forEach(a => a.onclick = ev => { ev.preventDefault(); G.month = a.dataset.gtm; G.view = 'month'; render(); });
+  }
+
+  // ---------------------------------------------------------------- Del Taco (Patel DT LLC) — 10 stores
+  const DSP = [['ez', 'EZ Cater'], ['ue', 'Uber Eats'], ['gh', 'GrubHub'], ['dd', 'DoorDash']];
+  const COUNTIES = ['Bernalillo', 'Valencia', 'Sandoval (Rio Rancho)', 'Sandoval (Bernalillo)', 'Otero', 'McKinley', 'Sierra'];
+  async function renderMonthDT() {
+    const body = $('gtBody'); const M = G.months.find(x => x.month === G.month);
+    const r = await sb.from('acct_grt_entries').select('*').eq('brand', 'deltaco').eq('month', M.month);
+    if (r.error) { body.innerHTML = `<div class="card"><p class="hint">${e(r.error.message)}</p></div>`; return; }
+    const prevMon = G.months.find(x => x.month < M.month);
+    const prev = prevMon ? (await sb.from('acct_grt_entries').select('salon_no,gross,grt_due').eq('brand', 'deltaco').eq('month', prevMon.month)).data || [] : [];
+    const rows = r.data.slice().sort((a, b) => (salon(a.salon_no) || {}).sort - (salon(b.salon_no) || {}).sort);
+    const D = (x, k) => Number(((x.detail || {})[k]) || 0);
+    const tot = k => rows.reduce((s, x) => s + Number(x[k] || 0), 0), totD = k => rows.reduce((s, x) => s + D(x, k), 0);
+    const tracked = M.month >= TRACK_FROM, paid = rows.filter(x => x.paid_date), filed = rows.filter(x => x.filed_at || x.paid_date);
+    const due = dueDate(M.month), late = tracked && new Date() > new Date(due.getFullYear(), due.getMonth(), due.getDate() + 4) && paid.length < rows.length;
+    const wbDone = ['workbooks_updated', 'sent'].includes(M.status);
+    const stepCls = (done, now) => done ? 'done' : now ? 'now' : '';
+    let h = `<div class="gt-steps">
+      <div class="gt-step done"><b>1 · Files uploaded</b>${M.uploaded_at ? `${d(M.uploaded_at)} · ${e(M.uploaded_email || '')}` : 'from the workbook'}</div>
+      <div class="gt-step ${stepCls(wbDone, !wbDone)}"><b>2 · Drive workbook</b>${wbDone ? (M.workbooks_at ? 'Tab built ' + d(M.workbooks_at) : 'In 2026 Monthly Calculations') : 'Claude builds the month tab'}</div>
+      <div class="gt-step ${stepCls(filed.length === rows.length, wbDone && filed.length < rows.length)}"><b>3 · Filed (TAP)</b>${filed.length === rows.length ? 'Filed' : 'Not filed yet'}</div>
+      <div class="gt-step ${stepCls(paid.length === rows.length, filed.length && paid.length < rows.length)}"><b>4 · Paid (Wells Fargo)</b>${paid.length ? d(paid[0].paid_date) + ' · ' + m(paid.reduce((s, x) => s + Number(x.paid_amount || 0), 0)) : 'due ' + d(due.toISOString().slice(0, 10))}</div></div>`;
+    if (M.status === 'error' || (M.note && M.status === 'uploaded')) h += `<div class="${M.status === 'error' ? 'gt-err' : 'gt-warn'}">${e(M.note)}</div>`;
+    if (late) h += `<div class="gt-err">GRT for ${monLabel(M.month)} was due ${d(due.toISOString().slice(0, 10))} — no TRD payment in Patel DT's Wells Fargo yet.</div>`;
+    const dsp = DSP.reduce((s, [k]) => s + totD(k), 0);
+    h += `<div class="gt-kpis">
+      <div class="gt-kpi"><div class="l">Food sales (Power BI)</div><div class="v">${m0(totD('food'))}</div><div class="s">10 stores · net food sales</div></div>
+      <div class="gt-kpi"><div class="l">Less DSP sales</div><div class="v">${m0(dsp)}</div><div class="s">${DSP.map(([k, l]) => l + ' ' + m0(totD(k))).join(' · ')}</div></div>
+      <div class="gt-kpi"><div class="l">Net taxable</div><div class="v">${m0(tot('gross'))}</div><div class="s">${prev.length ? chg(tot('gross'), prev.reduce((s, x) => s + Number(x.gross || 0), 0)) + ' vs ' + monLabel(prevMon.month) : ''}</div></div>
+      <div class="gt-kpi"><div class="l">GRT due</div><div class="v">${m(tot('grt_due'))}</div><div class="s">${paid.length === rows.length ? '<span class="gt-ok">paid ✓</span>' : 'due the 25th of the next month'}</div></div></div>`;
+    h += `<div class="card"><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px"><b>By store</b><span class="hint" style="margin:0">Net taxable = Power BI net food sales − DSP sales (the delivery apps remit their own tax). GRT due = net taxable × the store's rate.</span>
+      <span style="margin-left:auto;display:flex;gap:6px">${tracked && filed.length < rows.length ? '<button class="btn sm" id="gtAllFiled">Mark filed in TAP</button>' : ''}<button class="btn sm" id="gtCopy">Copy table</button></span></div>
+      <div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>County</th><th class="n">Food sales</th>${DSP.map(([, l]) => `<th class="n">${l}</th>`).join('')}<th class="n">Net taxable</th><th class="n">vs last mo.</th><th class="n">Rate</th><th class="n">GRT due</th><th>Paid</th></tr></thead><tbody>`;
+    rows.forEach(x => {
+      const s = salon(x.salon_no) || {}; const p = prev.find(y => y.salon_no === x.salon_no);
+      const pd = x.paid_date ? (Math.abs(Number(x.paid_amount) - Number(x.grt_due)) < 0.005 ? `<span class="gt-ok">✓ ${d(x.paid_date)}</span>` : `<span class="gt-bad">${d(x.paid_date)} · ${m(x.paid_amount)}</span>`) : tracked ? '<span class="muted">not yet</span>' : '—';
+      h += `<tr><td class="nw"><b>${e(s.salon_name || x.salon_no)}</b></td><td class="small">${e(s.location_code || '')}</td><td class="n">${m(D(x, 'food'))}</td>${DSP.map(([k]) => `<td class="n">${D(x, k) ? m(D(x, k)) : '<span class="muted">—</span>'}</td>`).join('')}
+        <td class="n"><b>${m(x.gross)}</b></td><td class="n gt-chg">${p ? chg(x.gross, p.gross) : ''}</td><td class="n">${pct(x.rate)}</td><td class="n"><b>${m(x.grt_due)}</b></td><td class="nw">${pd}</td></tr>`;
+    });
+    h += `<tr class="total"><td>Total</td><td></td><td class="n">${m(totD('food'))}</td>${DSP.map(([k]) => `<td class="n">${m(totD(k))}</td>`).join('')}<td class="n">${m(tot('gross'))}</td><td></td><td></td><td class="n">${m(tot('grt_due'))}</td><td></td></tr></tbody></table></div></div>`;
+    // county summary + TAP
+    const tap = M.tap || {};
+    h += `<div class="card"><b>By county (as filed in TAP)</b><div class="scroll" style="margin-top:8px"><table class="tbl"><thead><tr><th>County</th><th>Stores</th><th class="n">Net taxable</th><th class="n">GRT due</th><th class="n">Per TAP</th><th class="n">Difference</th></tr></thead><tbody>`;
+    let tT = 0, tD = 0, tG = 0;
+    COUNTIES.forEach(c => { const rs = rows.filter(x => (salon(x.salon_no) || {}).location_code === c); const g = rs.reduce((s, x) => s + Number(x.gross), 0), du = rs.reduce((s, x) => s + Number(x.grt_due), 0); const t = tap[c]; tG += g; tD += du; if (t != null) tT += Number(t);
+      h += `<tr><td>${e(c)}</td><td class="small">${rs.map(x => x.salon_no).join(', ')}</td><td class="n">${m(g)}</td><td class="n">${m(du)}</td><td class="n">${t != null ? m(t) : '<span class="muted">not filed</span>'}</td><td class="n">${t != null ? (Math.abs(t - du) < 0.005 ? '<span class="gt-ok">✓</span>' : `<span class="gt-bad">${m(t - du)}</span>`) : ''}</td></tr>`; });
+    h += `<tr class="total"><td>Total</td><td></td><td class="n">${m(tG)}</td><td class="n">${m(tD)}</td><td class="n">${Object.keys(tap).length ? m(tT) : ''}</td><td></td></tr></tbody></table></div>
+      <p class="hint" style="margin-top:8px">QuickBooks: Claude books the month-end Sales Tax Adjustment (22000 Sales Tax Payable ↔ 69350, class Corporate) so the payable equals GRT due, and the payment journal (Checking → 22000 per store class) when the TRD debit clears.</p></div>`;
+    const qv = M.qbo_variance;
+    if (qv && qv.stores) {
+      h += `<div class="card"><b>QuickBooks check</b> <span class="hint" style="margin:0">QBO P&L total income less 40600 Other Income vs Power BI net food sales</span><div class="scroll" style="margin-top:8px"><table class="tbl"><thead><tr><th>Store</th><th class="n">QuickBooks</th><th class="n">Power BI</th><th class="n">Difference</th></tr></thead><tbody>`;
+      Object.keys(qv.stores).forEach(sid => { const v = qv.stores[sid]; const df = v.qbo - v.pbi; h += `<tr><td>${e((salon(sid) || {}).salon_name || sid)}</td><td class="n">${m(v.qbo)}</td><td class="n">${m(v.pbi)}</td><td class="n ${Math.abs(df) < 1 ? 'gt-ok' : 'gt-bad'}">${m(df)}</td></tr>`; });
+      h += `</tbody></table></div></div>`;
+    }
+    h += `<p class="hint">Source: ${e(M.source_file || '2026 Monthly Calculations workbook')}${M.note && M.status !== 'uploaded' ? ' · ' + e(M.note) : ''}</p>`;
+    body.innerHTML = h;
+    if ($('gtAllFiled')) $('gtAllFiled').onclick = () => setFiled(rows.filter(x => !x.filed_at && !x.paid_date).map(x => x.id), true);
+    $('gtCopy').onclick = async () => {
+      const txt = ['Store\tCounty\tFood sales\tEZ Cater\tUber Eats\tGrubHub\tDoorDash\tNet taxable\tRate\tGRT due'].concat(rows.map(x => { const s = salon(x.salon_no) || {}; return [s.salon_name, s.location_code, D(x, 'food'), D(x, 'ez'), D(x, 'ue'), D(x, 'gh'), D(x, 'dd'), x.gross, x.rate, x.grt_due].join('\t'); })).join('\n');
+      try { await navigator.clipboard.writeText(txt); $('gtCopy').textContent = 'Copied ✓'; setTimeout(() => $('gtCopy') && ($('gtCopy').textContent = 'Copy table'), 1800); } catch (er) { toastf('Copy blocked by the browser', 3000); }
+    };
+  }
+
+  function loadXLSX() { return new Promise((res, rej) => { if (window.XLSX) return res(); const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = res; s.onerror = () => rej(new Error('Could not load the Excel reader')); document.head.appendChild(s); }); }
+  const num = v => { const n = parseFloat(String(v ?? '').replace(/[$,\s"]/g, '')); return isNaN(n) ? 0 : n; };
+  const sid = s => { const mm = /(\d{3,4})/.exec(String(s || '')); return mm ? String(Number(mm[1])) : null; };
+  function rowsToObjs(rows) { const hi = rows.findIndex(r => r.filter(Boolean).length > 3); const H = rows[hi].map(x => String(x || '').replace(/^﻿/, '').trim()); return rows.slice(hi + 1).filter(r => r.some(v => v !== '' && v != null)).map(r => Object.fromEntries(H.map((h, i) => [h, r[i]]))); }
+  async function readDTFile(f) {
+    if (/\.xlsx?$/i.test(f.name)) {
+      await loadXLSX(); const wb = XLSX.read(await f.arrayBuffer(), { type: 'array', cellDates: true });
+      const ws = wb.Sheets['Export'] || wb.Sheets[wb.SheetNames[0]]; const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+      const objs = rowsToObjs(rows); if (objs.length && 'Net Food Sales' in objs[0] && 'Store Location' in objs[0]) return { kind: 'pbi', objs, size: f.size };
+      return { kind: 'unknown', note: 'Excel file without an “Export” sheet / Net Food Sales column' };
+    }
+    const text = (await f.text()).replace(/^﻿/, ''); const rows = parseCSV(text);
+    if (rows.some(r => r[0] === 'Total Income' || /Profit and Loss/i.test(r.join(' ')))) return { kind: 'qbo', rows };
+    const objs = rowsToObjs(rows); const H = Object.keys(objs[0] || {});
+    if (H.includes('Sales (excl. tax)')) return { kind: 'ue', objs };
+    if (H.includes('Store name') && H.includes('Subtotal')) return { kind: 'dd', objs };
+    if (H.includes('Restaurant') && H.includes('Subtotal')) return { kind: 'gh', objs };
+    if (/cater/i.test(f.name) || H.some(h => /ezcater|caterer/i.test(h))) return { kind: 'ez', objs };
+    return { kind: 'unknown', note: 'Columns not recognised: ' + H.slice(0, 6).join(', ') };
+  }
+  const KIND = { pbi: 'Power BI sales summary', dd: 'DoorDash', gh: 'GrubHub', ue: 'Uber Eats', ez: 'EZ Cater', qbo: 'QuickBooks P&L (check only)', unknown: 'Not recognised' };
+  function computeDT(files) {
+    const stores = G.salons.map(s => s.salon_no); const data = {}; const warn = [];
+    const pbi = files.find(x => x.kind === 'pbi'); if (!pbi) throw new Error('The Power BI sales summary (.xlsx) is required.');
+    const dates = pbi.objs.map(o => o.Date).filter(Boolean).map(v => v instanceof Date ? v : typeof v === 'number' ? new Date(Math.round((v - 25569) * 86400000) + 43200000) : new Date(v)).filter(x => !isNaN(x) && x.getFullYear() > 2000);
+    if (!dates.length) throw new Error('No dates found in the Power BI file (Date column).');
+    const mk = dates.map(x => x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0')); const month = mk.sort((a, b) => mk.filter(v => v === b).length - mk.filter(v => v === a).length)[0];
+    if (new Set(mk).size > 1) warn.push('The Power BI file has dates from more than one month — only ' + month + ' should be in it.');
+    pbi.objs.forEach(o => { const k = sid(o['Store Location']); if (!k || !stores.includes(k)) return; data[k] = data[k] || { food: 0, ez: 0, ue: 0, gh: 0, dd: 0 }; data[k].food += num(o['Net Food Sales']); });
+    const add = (kind, keyFn, amtCol) => { const f = files.find(x => x.kind === kind); if (!f) { if (kind !== 'ez') warn.push(KIND[kind] + ' file is missing — counted as $0.'); return; } f.objs.forEach(o => { const k = keyFn(o); if (k && data[k]) data[k][kind] += num(o[amtCol]); else if (k && !stores.includes(k)) warn.push(KIND[kind] + ': unknown store ' + k); }); };
+    add('dd', o => { const mm = /\((\d{3,4})\)/.exec(String(o['Store name'] || '')); return mm ? String(Number(mm[1])) : sid(o['Merchant store ID']); }, 'Subtotal');
+    add('gh', o => sid(o['Restaurant']), 'Subtotal');
+    add('ue', o => { const mm = /\| (\d{3,4})\)/.exec(String(o['Store Name'] || '')); return mm ? String(Number(mm[1])) : sid(o['Store ID'] || o['External Store ID']); }, 'Sales (excl. tax)');
+    const ez = files.find(x => x.kind === 'ez'); if (ez) { const col = Object.keys(ez.objs[0] || {}).find(h => /subtotal|food|sales/i.test(h)); ez.objs.forEach(o => { const k = sid(Object.values(o).join(' ')); if (k && data[k] && col) data[k].ez += num(o[col]); }); if (!col) warn.push('EZ Cater: no subtotal column found — check it.'); }
+    stores.forEach(k => { if (!data[k]) warn.push('Store ' + k + ' is not in the Power BI file.'); });
+    const mon = month + '-01';
+    Object.entries(data).forEach(([k, x]) => { Object.keys(x).forEach(c => x[c] = Math.round(x[c] * 100) / 100); x.net = Math.round((x.food - x.ez - x.ue - x.gh - x.dd) * 100) / 100; x.rate = rateFor(k, mon); x.due = x.rate != null ? Math.round(x.net * x.rate * 100) / 100 : null; });
+    let qv = null; const q = files.find(x => x.kind === 'qbo');
+    if (q) { try { const hi = q.rows.findIndex(r => r.filter(v => sid(v)).length >= 5); const H = q.rows[hi]; const col = {}; H.forEach((v, i) => { const k = sid(v); if (k && data[k] && col[k] == null) col[k] = i; });
+      const ti = q.rows.find(r => String(r[0]).trim() === 'Total Income'); const oi = q.rows.find(r => /40600/.test(r[0] + ' ' + r[1]) && /Other Income/i.test(r[0] + ' ' + r[1]));
+      qv = { stores: {} }; Object.entries(col).forEach(([k, i]) => { qv.stores[k] = { qbo: Math.round((num(ti && ti[i]) - num(oi && oi[i])) * 100) / 100, pbi: data[k].food }; }); } catch (er) { warn.push('Couldn’t read the QuickBooks P&L: ' + er.message); } }
+    return { month: mon, data, warn, qv };
+  }
+  function openUploadDT() {
+    openModal(`<h2 style="margin-top:0">Del Taco — upload the month's files</h2>
+      <p class="hint">Drop all of them at once: <b>Power BI sales summary</b> (.xlsx, Export sheet), <b>DoorDash</b>, <b>Uber Eats</b> and <b>GrubHub</b> CSVs — plus EZ Cater if there was any, and the <b>QuickBooks P&L</b> CSV if you want the sales check. Each file is recognised by its columns and the numbers are shown before anything is saved.</p>
+      <label class="gt-drop" id="gtDrop">Drop the files here or <u>choose files</u><input type="file" id="gtFile" multiple accept=".csv,.xlsx,.xls" style="display:none"></label>
+      <div id="gtPrev"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button class="btn" id="gtCancel">Cancel</button><button class="btn primary" id="gtSave" disabled>Save month</button></div>`);
+    let files = [], res = null, existing = [];
+    const drop = $('gtDrop'); $('gtCancel').onclick = closeModal;
+    $('gtFile').onchange = ev => take([...ev.target.files]);
+    drop.ondragover = ev => { ev.preventDefault(); drop.classList.add('over'); }; drop.ondragleave = () => drop.classList.remove('over');
+    drop.ondrop = ev => { ev.preventDefault(); drop.classList.remove('over'); take([...ev.dataTransfer.files]); };
+    async function take(list) {
+      const pv = $('gtPrev'); $('gtSave').disabled = true; pv.innerHTML = '<p class="hint">Reading…</p>';
+      for (const f of list) { try { const r = await readDTFile(f); r.file = f; files = files.filter(x => x.kind === 'unknown' || x.kind !== r.kind); files.push(r); } catch (er) { files.push({ kind: 'unknown', file: f, note: er.message }); } }
+      let h = `<table class="tbl" style="margin:10px 0"><thead><tr><th>File</th><th>Recognised as</th></tr></thead><tbody>${files.map(x => `<tr><td class="small">${e(x.file.name)}</td><td>${x.kind === 'unknown' ? `<span class="gt-bad">${e(KIND.unknown)}</span> <span class="small muted">${e(x.note || '')}</span>` : e(KIND[x.kind])}</td></tr>`).join('')}</tbody></table>`;
+      try { res = computeDT(files); } catch (er) { pv.innerHTML = h + `<div class="gt-err">${e(er.message)}</div>`; return; }
+      const ex = await sb.from('acct_grt_entries').select('*').eq('brand', 'deltaco').eq('month', res.month); existing = ex.data || [];
+      const M = G.months.find(x => x.month === res.month);
+      h += `<p style="margin:8px 0"><b>${monLabel(res.month)}</b>${existing.length ? ' — already saved; saving replaces it' + (M && M.status === 'sent' ? ' (already filed — Claude will flag the change)' : '') : ''}</p>`;
+      res.warn.forEach(w => h += `<div class="gt-warn">${e(w)}</div>`);
+      let tN = 0, tD = 0;
+      h += `<div class="scroll" style="max-height:330px"><table class="tbl"><thead><tr><th>Store</th><th class="n">Food</th><th class="n">DSP</th><th class="n">Net taxable</th><th class="n">Rate</th><th class="n">GRT due</th></tr></thead><tbody>`;
+      G.salons.forEach(s => { const x = res.data[s.salon_no]; if (!x) return; const old = existing.find(y => y.salon_no === s.salon_no); const diff = old && Math.abs(Number(old.grt_due) - x.due) > 0.005; tN += x.net; tD += x.due || 0;
+        h += `<tr${diff ? ' style="background:#FFF2CC"' : ''}><td>${e(s.salon_name)}${diff ? `<div class="small gt-bad">was ${m(old.grt_due)}</div>` : ''}</td><td class="n">${m(x.food)}</td><td class="n">${m(x.ez + x.ue + x.gh + x.dd)}</td><td class="n">${m(x.net)}</td><td class="n">${x.rate != null ? pct(x.rate) : '<span class="gt-bad">no rate</span>'}</td><td class="n">${m(x.due)}</td></tr>`; });
+      h += `<tr class="total"><td>Total</td><td></td><td></td><td class="n">${m(tN)}</td><td></td><td class="n">${m(tD)}</td></tr></tbody></table></div>`;
+      if (res.qv) h += `<p class="small muted">QuickBooks P&L check included (${Object.keys(res.qv.stores).length} stores).</p>`;
+      pv.innerHTML = h;
+      const missing = G.salons.filter(s => !res.data[s.salon_no]).length;
+      $('gtSave').disabled = !!missing; $('gtSave').textContent = (existing.length ? 'Replace ' : 'Save ') + monLabel(res.month);
+    }
+    $('gtSave').onclick = async () => {
+      const b = $('gtSave'); b.disabled = true; b.textContent = 'Saving…';
+      try {
+        const { data: { session } } = await sb.auth.getSession(); const email = ((typeof S !== 'undefined' && S.me) || {}).email || session.user.email; const now = new Date().toISOString();
+        const stamp = Date.now(); const paths = [];
+        for (const x of files.filter(x => x.kind !== 'unknown')) { const p = `grt/deltaco/${res.month.slice(0, 7)}/${stamp}-${x.kind}-${x.file.name.replace(/[^\w.() -]+/g, '_').slice(-80)}`; const up = await sb.storage.from('acct-uploads').upload(p, x.file, { upsert: false }); if (up.error) throw up.error; paths.push(p); }
+        const M = G.months.find(x => x.month === res.month);
+        const mrow = { period_text: monLabel(res.month), source_file: files.filter(x => x.kind !== 'unknown').map(x => x.file.name).join(' · '), csv_path: paths.join('\n'), uploaded_email: email, uploaded_at: now, status: 'uploaded', updated_at: now, qbo_variance: res.qv,
+          note: (M ? `Re-uploaded by ${email} — ` : '') + 'Waiting for Claude to build the month tab in 2026 Monthly Calculations.' + (res.warn.length ? ' Warnings: ' + res.warn.join(' / ') : '') };
+        const r1 = M ? await sb.from('acct_grt_months').update(mrow).eq('brand', 'deltaco').eq('month', res.month) : await sb.from('acct_grt_months').insert({ brand: 'deltaco', month: res.month, ...mrow });
+        if (r1.error) throw r1.error;
+        for (const s of G.salons) {
+          const x = res.data[s.salon_no]; if (!x) continue;
+          const vals = { service: x.net, product: 0, rate: x.rate, grt_due: x.due, detail: { food: x.food, ez: x.ez, ue: x.ue, gh: x.gh, dd: x.dd }, workbook_status: 'Waiting for Drive update', updated_at: now };
+          const old = existing.find(y => y.salon_no === s.salon_no);
+          const r2 = old ? await sb.from('acct_grt_entries').update(vals).eq('id', old.id) : await sb.from('acct_grt_entries').insert({ brand: 'deltaco', month: res.month, salon_no: s.salon_no, ...vals });
+          if (r2.error) throw r2.error;
+        }
+        closeModal(); toastf(`${monLabel(res.month)} saved — Claude will build the workbook tab`, 5000); G.month = res.month; G.view = 'month'; render();
+      } catch (er) { b.disabled = false; b.textContent = 'Try again'; $('gtPrev').insertAdjacentHTML('afterbegin', `<div class="gt-err">Couldn’t save: ${e(er.message)}</div>`); }
+    };
   }
 
   // ---------------------------------------------------------------- upload
@@ -203,7 +364,7 @@
       try { parsed = parseSummary(await f.text()); } catch (er) { pv.innerHTML = `<div class="gt-err">${e(er.message)}</div>`; return; }
       const known = G.salons.map(s => s.salon_no), got = Object.keys(parsed.salons);
       const missing = known.filter(k => !got.includes(k)), extra = got.filter(k => !known.includes(k));
-      const ex = await sb.from('acct_grt_entries').select('*').eq('month', parsed.month); existing = ex.data || [];
+      const ex = await sb.from('acct_grt_entries').select('*').eq('brand', 'greatclips').eq('month', parsed.month); existing = ex.data || [];
       const M = G.months.find(x => x.month === parsed.month);
       let h = `<p style="margin:12px 0 6px"><b>${monLabel(parsed.month)}</b> · ${e(parsed.period)} · ${got.length} salons · ${e(f.name)}</p>`;
       parsed.warn.forEach(w => h += `<div class="gt-warn">${e(w)}</div>`);
@@ -234,7 +395,7 @@
         const changedN = existing.filter(x => { const p = parsed.salons[x.salon_no]; return p && (Math.abs(p.svc - x.service) > 0.005 || Math.abs(p.prod - x.product) > 0.005); }).length;
         const mrow = { period_text: parsed.period, source_file: file.name, csv_path: path, uploaded_email: email, uploaded_at: now, status: 'uploaded', updated_at: now,
           note: M ? `Re-uploaded by ${email} — ${changedN} salon(s) changed; Claude will update the Drive workbooks${M.status === 'sent' ? ' and re-send Alejandra’s confirmation' : ''}.` : 'Waiting for Claude to update the Drive workbooks and email Alejandra.' };
-        const r1 = M ? await sb.from('acct_grt_months').update(mrow).eq('month', parsed.month) : await sb.from('acct_grt_months').insert({ month: parsed.month, ...mrow });
+        const r1 = M ? await sb.from('acct_grt_months').update(mrow).eq('brand', 'greatclips').eq('month', parsed.month) : await sb.from('acct_grt_months').insert({ month: parsed.month, ...mrow });
         if (r1.error) throw r1.error;
         for (const s of G.salons) {
           const p = parsed.salons[s.salon_no]; if (!p) continue; const rt = rateFor(s.salon_no, parsed.month);

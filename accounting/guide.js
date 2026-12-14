@@ -76,7 +76,7 @@
     { el: '#tabs [data-tab="grt"]', before: tab('todo'), title: 'GC gross receipts tax',
       body: `<p>Each month, upload the Great Clips <b>Salon Summary – Calendar Month</b> CSV (all 15 salons). The tab shows every salon's gross receipts and GRT due. Claude updates the Drive workbooks and sends Alejandra her confirmation. Alejandra ticks <b>Mark entered</b> as she files each CRS return, and Claude marks each salon <b>Paid</b> when the state's payment clears Wells Fargo.</p>` },
     { el: '#tabs [data-tab="cam"]', before: tab('todo'), title: 'CAM reconciliation',
-      body: `<p>Common-area charges for the Paisano building tenants. Only people with CAM access use this.</p>` },
+      body: `<p>Common-area (CAM) expenses and year-end tenant statements for the Paisano building and the other properties. Pick the property and year, then use its own tabs: Summary, Add invoices, To review, All invoices, Tenant statements, Setup. Claude adds CAM expenses automatically whenever it enters a bill for Patel Paisano or Patel Real Estate. Only people with CAM access see the data.</p>` },
     { el: '#tabs [data-tab="payroll"]', before: tab('todo'), title: 'DT payroll check',
       body: `<p>Before each Del Taco payroll: drop in the Paychex Import CSV, the Employee Listing and the Payroll Journal PDF, then <b>Run check</b>. It confirms every employee ID matches and everyone in the import was paid, and gives a summary to copy.</p>` },
     { el: '#tabs [data-tab="overtime"]', before: tab('todo'), title: 'GC overtime',

@@ -41,6 +41,7 @@
       <ul><li><b style="color:#9C0006">Red</b> — reconciliation issues or questions waiting on you. Do these first.</li>
       <li><b style="color:#7F6000">Amber</b> — other open items (missing bills, links, bills to record).</li>
       <li><b style="color:#0B6A0B">Green ✓</b> — reviewed today, nothing open.</li></ul>
+      <p><b>bank late</b> on a tile means Claude didn’t clear that company’s bank on its scheduled day — tell Pranav.</p>
       <p>The bottom line shows who reviewed it and when the bank was last cleared. <b>Click a tile</b> to work that company.</p>
       <p class="small">Claude clears Del Taco and Koala Mon–Fri, Great Clips Tue–Fri, and Sonaya, Paisano and Real Estate on Wednesdays — so “bank 2 days ago” on those is normal.</p>` },
     { el: '.focusbar', before: tab('todo'), title: 'Work one company, then sign it off',
@@ -49,10 +50,10 @@
     { el: 'details.sec.amber:not([data-sec])', before: tab('todo'), title: 'From Claude',
       body: `<p>Notes from Claude: things it needs help with (🙋), suggestions (💡) or something it learned (📘). Read them, bring anything unclear to Pranav, then click <b>Done</b> or <b>Dismiss</b>.</p>` },
     { el: 'details.sec[data-sec]', before: tab('todo'), title: 'The review sections (top = most urgent)',
-      body: `<ul><li><b>Reconciliation issues</b> — bank and QuickBooks disagree. Click <b>Resolve</b>.</li>
-      <li><b>Questions to answer</b> — Claude needs a decision to route an invoice. Pick an answer → <b>Send answer</b>.</li>
+      body: `<ul><li><b>Reconciliation issues</b> — bank and QuickBooks disagree, grouped by company. Click <b>Resolve</b>, or <b>Asked GM</b> to park a cash difference until the GM answers. The green bar accepts every cash difference under $1 in one click.</li>
+      <li><b>Questions to answer</b> — Claude needs a decision. Click the answer button (or <b>Something else…</b> and type it).</li>
       <li><b>Missing or unusually high bills</b> — check with the vendor, then <b>Done</b>.</li>
-      <li><b>Invoice not attached</b> — download it from the vendor link, forward to accounting@sonayagroup.com, then <b>Done</b>.</li>
+      <li><b>Invoice not attached</b> — download it from the vendor link, forward to accounting@sonayagroup.com, then <b>Done</b>. <b>Company unknown</b> rows: pick the company, or click <b>Not an invoice</b>.</li>
       <li><b>In QuickBooks — review & record</b> — Del Taco bills Claude codes and records itself — no review needed; they tick off once recorded. Bills Claude isn’t sure how to code come to you as questions instead.</li></ul>
       <p>Tick several rows and use the green button to mark them in one go.</p>` },
     { el: '#btnUpload', before: tab('todo'), title: 'Upload',
@@ -144,18 +145,19 @@
     <li><b>Sonaya Group, Patel Paisano, Patel Real Estate</b> — Wednesdays only.</li></ul>
     <p>Review a company on the days it was updated; on other days its tile usually has nothing new.</p></div></details>
   <details><summary>Tile colors</summary><div class="b legend"><p><span style="background:#FFC7CE;color:#9C0006">Red</span> reconciliation issue or question — urgent.
-    <span style="background:#FFEB9C;color:#7F6000">Amber</span> other open items. <span style="background:#C6EFCE;color:#0B6A0B">Green</span> reviewed, nothing open.
+    <span style="background:#FFEB9C;color:#7F6000">Amber</span> other open items. <span style="background:#C6EFCE;color:#0B6A0B">Green</span> reviewed, nothing open. A <b>bank late</b> tag means the bank wasn’t cleared on that company’s scheduled day.
     Each tile also shows who signed it off and how many days since the bank was cleared.</p></div></details>
-  <details><summary>Answering Claude’s questions</summary><div class="b"><p>Pick an answer from the list (or <i>Something else</i> and type it) → <b>Send answer</b>. The row shows <i>Saved — applies in ≤15 min</i>; Claude routes the invoice on its next pass. You don’t need to do anything in QuickBooks.</p></div></details>
+  <details><summary>Answering Claude’s questions</summary><div class="b"><p>Click the answer button (or <i>Something else…</i>, type it and press Enter). The row shows <i>Saved — applies in ≤15 min</i>; Claude routes the invoice on its next pass. You don’t need to do anything in QuickBooks.</p></div></details>
   <details><summary>Bank clearing — Resolve</summary><div class="b"><ul>
     <li><b>In the bank, not in QuickBooks</b> — a charge or deposit nobody entered. Tell Claude what it is (vendor, account, company) with <b>Resolve – Claude does it</b>.</li>
     <li><b>In QuickBooks, not cleared at the bank yet</b> — usually just timing (a check not cashed). Mark resolved once you’ve confirmed.</li>
     <li><b>Amount doesn’t match</b> — tell Claude the correct amount and why.</li>
-    <li><b>Cash deposit doesn’t match</b> — confirm the deposit with the GM / salon manager, then enter the confirmed amount.</li></ul>
+    <li><b>Cash deposit doesn’t match</b> — confirm the deposit with the GM / salon manager, then enter the confirmed amount. While you wait for the GM, click <b>Asked GM</b>: it moves to <b>Waiting on GM</b> so it stops cluttering the urgent list. When they answer, click <b>GM answered → Resolve</b>.</li>
+    <li><b>Small differences</b> — the green <b>Accept N small cash differences under $1</b> bar closes them all at once (click twice to confirm). Ones Claude already booked to Cash Over/Short close immediately; the rest Claude books on its next run.</li></ul>
     <p>If you already fixed it in QuickBooks yourself, use <b>Mark resolved</b> and say what you did. <b>Undo</b> takes back an instruction Claude hasn’t applied yet.</p></div></details>
   <details><summary>Bills in QuickBooks (Del Taco)</summary><div class="b"><p>Claude codes each bill (vendor, account, store class, attachment) in QuickBooks → Expenses → Bills → <b>For review</b>, checks for duplicates and records it. The dashboard ticks it off automatically within the hour. If something looks wrong on a recorded bill, leave a note for Pranav — don’t delete it.</p></div></details>
   <details><summary>Missing bills and invoice links</summary><div class="b"><p><b>Missing / unusually high</b>: a regular bill didn’t arrive or is much higher than normal — check with the vendor, then <b>Done</b>.<br>
-    <b>Invoice not attached</b>: the email only had a link. A yellow <b>Company unknown</b> tag means the email didn’t say which company — open it to check; receipts that aren’t business invoices can just be marked <b>Done</b>. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
+    <b>Invoice not attached</b>: the email only had a link. A yellow <b>Company unknown</b> tag means the email didn’t say which company — open it, then pick the company in <b>Assign company…</b> (Claude files it there), or click <b>Not an invoice</b> (twice to confirm) for receipts that aren’t business invoices. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
   <details><summary>Uploading files</summary><div class="b"><p><b>⬆ Upload</b> takes invoices from vendor portals, delivery/catering payout reports, the monthly AMEX statement and bank statements (PDF, image, CSV, Excel). Pick the company, drop the file, Upload. <i>Recent uploads</i> shows when Claude picked it up.</p></div></details>
   <details><summary>Finding something</summary><div class="b"><p><b>All invoices</b> lists everything received (press <kbd>/</kbd> to search). <b>History</b> shows who answered, resolved or entered what — check it before redoing something.</p></div></details>
   <details><summary>Other tabs</summary><div class="b"><ul><li><b>DT payroll check</b> — before each Del Taco payroll, drop the Paychex Import CSV, Employee Listing and Payroll Journal PDF, then <b>Run check</b>.</li>

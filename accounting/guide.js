@@ -52,7 +52,7 @@
       <li><b>Questions to answer</b> — Claude needs a decision to route an invoice. Pick an answer → <b>Send answer</b>.</li>
       <li><b>Missing or unusually high bills</b> — check with the vendor, then <b>Done</b>.</li>
       <li><b>Invoice not attached</b> — download it from the vendor link, forward to accounting@sonayagroup.com, then <b>Done</b>.</li>
-      <li><b>In QuickBooks — review & record</b> — Del Taco bills already coded in Bills → For review. Click <b>Record</b> in QuickBooks; the hourly sync ticks them here.</li></ul>
+      <li><b>In QuickBooks — review & record</b> — Del Taco bills Claude has coded and records itself in QuickBooks. Glance over them; the hourly sync ticks them off once recorded.</li></ul>
       <p>Tick several rows and use the green button to mark them in one go.</p>` },
     { el: '#btnUpload', before: tab('todo'), title: 'Upload',
       body: `<p>For anything that doesn’t come by email:</p>
@@ -146,7 +146,7 @@
     <li><b>Amount doesn’t match</b> — tell Claude the correct amount and why.</li>
     <li><b>Cash deposit doesn’t match</b> — confirm the deposit with the GM / salon manager, then enter the confirmed amount.</li></ul>
     <p>If you already fixed it in QuickBooks yourself, use <b>Mark resolved</b> and say what you did. <b>Undo</b> takes back an instruction Claude hasn’t applied yet.</p></div></details>
-  <details><summary>Bills in QuickBooks (Del Taco)</summary><div class="b"><p>Claude codes each bill (vendor, account, store class, attachment) in QuickBooks → Expenses → Bills → <b>For review</b>. Open it there, check it, click <b>Record</b>. The dashboard ticks it automatically within the hour — or tick it here.</p></div></details>
+  <details><summary>Bills in QuickBooks (Del Taco)</summary><div class="b"><p>Claude codes each bill (vendor, account, store class, attachment) in QuickBooks → Expenses → Bills → <b>For review</b>, checks for duplicates and records it. The dashboard ticks it off automatically within the hour. If something looks wrong on a recorded bill, leave a note for Pranav — don’t delete it.</p></div></details>
   <details><summary>Missing bills and invoice links</summary><div class="b"><p><b>Missing / unusually high</b>: a regular bill didn’t arrive or is much higher than normal — check with the vendor, then <b>Done</b>.<br>
     <b>Invoice not attached</b>: the email only had a link. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
   <details><summary>Uploading files</summary><div class="b"><p><b>⬆ Upload</b> takes invoices from vendor portals, delivery/catering payout reports, the monthly AMEX statement and bank statements (PDF, image, CSV, Excel). Pick the company, drop the file, Upload. <i>Recent uploads</i> shows when Claude picked it up.</p></div></details>

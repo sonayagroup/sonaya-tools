@@ -30,7 +30,7 @@ const prop = () => S.properties.find((p) => p.id === S.propId) || {};
 const catName = (id) => (S.categories.find((c) => c.id === id) || {}).name || '— Uncategorized —';
 const STATUS_LABEL = { confirmed: 'Counted', needs_review: 'To review', excluded: 'Not CAM' };
 const STATUS_PILL = { confirmed: 'ok', needs_review: 'review', excluded: 'ex' };
-const SOURCE_LABEL = { import: 'From workbook', upload: 'Uploaded', drive: 'Found in Drive', manual: 'Typed in' };
+const SOURCE_LABEL = { import: 'From workbook', upload: 'Uploaded', drive: 'Found in Drive', manual: 'Typed in', qbo: 'From QuickBooks (Claude)' };
 const statusPill = (s) => `<span class="pill ${STATUS_PILL[s] || ''}">${STATUS_LABEL[s] || esc(s)}</span>`;
 const isLeaseOnlyWarning = (w) => /^Lease-wording/.test(w);
 // Prevent the browser from opening a file that is dropped outside the drop zone.

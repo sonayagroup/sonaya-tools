@@ -9,7 +9,8 @@
   const SB_URL = 'https://vcukhvjwsuaqxgqzotwb.supabase.co';
   const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZjdWtodmp3c3VhcXhncXpvdHdiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODYxODM0MzcsImV4cCI6MjEwMTc1OTQzN30.Ae-OUd1ZF9kxficp2U17flloRZ43xkcrbP_QqufhVXE';
   const ALLOWED_ROLES = ['owner', 'finance'];
-  const TABS = [['payroll', 'DT payroll check'], ['overtime', 'GC overtime']];
+  const TABS = [['payroll', 'Payroll Tools']]; // one menu item; DT payroll check + GC overtime are picked inside it (Pranav 2026-12-14)
+  const SUBS = [['payroll', 'DT Payroll Check'], ['overtime', 'GC Overtime']];
   const $ = id => document.getElementById(id);
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const fmt2 = n => (Math.round(n * 100) / 100).toFixed(2);
@@ -89,6 +90,7 @@
   const panes = `
     <!-- ============ Del Taco payroll check ============ -->
     <section id="tab-payroll" class="hrx hidden">
+      <div class="subsw"><span class="lbl">Tool:</span>${SUBS.map(([k, l]) => `<button type="button" data-hrsub="${k}">${l}</button>`).join('')}</div>
       <div class="card">
         <h2>Del Taco payroll check</h2>
         <p class="sub">Drop the three files for the pay period. The check confirms everyone in the Import was paid, that every paid employee is on the Paychex roster, and that anyone paid outside the Import is salaried.</p>
@@ -111,6 +113,7 @@
 
     <!-- ============ Great Clips overtime ============ -->
     <section id="tab-overtime" class="hrx hidden">
+      <div class="subsw"><span class="lbl">Tool:</span>${SUBS.map(([k, l]) => `<button type="button" data-hrsub="${k}">${l}</button>`).join('')}</div>
       <div class="card">
         <h2>Great Clips overtime</h2>
         <p class="sub">Drop the weekly hours CSVs (one per week ending). Stylists are added up across every salon they worked, so overtime that only shows when salons are combined is flagged in yellow.</p>
@@ -126,14 +129,21 @@
     const b = document.createElement('button'); b.dataset.tab = k; b.textContent = label; b.className = 'hidden hrx-tab'; b.type = 'button';
     nav.insertBefore(b, $('tabUsers') || null); return b;
   });
-  const myPanes = TABS.map(([k]) => $('tab-' + k));
-  function openTab(b) {
+  const myPanes = SUBS.map(([k]) => $('tab-' + k));
+  function openTab(b, sub) {
+    if (!sub) { try { sub = localStorage.getItem('hrSub'); } catch (e) {} }
+    if (!SUBS.some(([k]) => k === sub)) sub = 'payroll';
+    try { localStorage.setItem('hrSub', sub); } catch (e) {}
     try { const st = acctS(); if (st) st.tab = b.dataset.tab; } catch (e) {}
+    window.scrollTo(0, 0);
     nav.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    main.querySelectorAll(':scope > section[id^="tab-"]').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
+    main.querySelectorAll(':scope > section[id^="tab-"]').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + sub));
+    const hs = document.getElementById('histSw'); if (hs) hs.classList.add('hidden');
+    main.querySelectorAll('[data-hrsub]').forEach(x => x.classList.toggle('on', x.dataset.hrsub === sub));
     const sel = $('selCompany'); if (sel && sel.parentElement) sel.parentElement.classList.add('hidden');
-    try { history.replaceState(null, '', '#' + b.dataset.tab); } catch (e) {}
+    try { history.replaceState(null, '', '#' + sub); } catch (e) {}
   }
+  main.querySelectorAll('[data-hrsub]').forEach(x => x.addEventListener('click', () => openTab(myBtns[0], x.dataset.hrsub)));
   myBtns.forEach(b => b.addEventListener('click', () => openTab(b)));
   // Accounting's own tab buttons: hide our sections when one of them is clicked
   nav.addEventListener('click', e => { const b = e.target.closest('button'); if (b && !myBtns.includes(b)) myPanes.forEach(p => p.classList.add('hidden')); }, true);
@@ -149,7 +159,7 @@
     }
     if (!me || me.active === false || !ALLOWED_ROLES.includes(me.role)) return;
     myBtns.forEach(b => b.classList.remove('hidden'));
-    const h = location.hash.slice(1); const want = myBtns.find(b => b.dataset.tab === h); if (want) openTab(want);
+    const h = location.hash.slice(1); if (SUBS.some(([k]) => k === h)) openTab(myBtns[0], h);
   })();
 
   /* ---------- run log (hr_runs) ---------- */

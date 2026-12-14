@@ -61,26 +61,22 @@
       <ul><li><b>Invoice</b> from a vendor portal</li><li><b>Delivery / catering payout report</b> (DoorDash, Uber Eats, Grubhub, ezCater, Olo)</li>
       <li><b>AMEX statement</b> (asked for from the 1st of each month)</li><li><b>Bank statement</b></li></ul>
       <p>Claude picks it up within about 15 minutes and enters it like an emailed invoice. Never email passwords or card numbers.</p>` },
-    { el: '#tabs [data-tab="bank"]', before: tab('bank'), title: 'Bank clearing',
+    { el: '#tabs [data-tab="bank"]', before: tab('bank'), title: 'Bank Clearing',
       body: `<p>Claude matches every Wells Fargo transaction to QuickBooks each weekday morning.</p>
       <p><b>Needs a look</b> lists what didn’t match. Click <b>Resolve</b> and either:</p>
       <ul><li><b>Resolve – Claude does it</b>: tell Claude what to do (for a cash deposit difference, type the amount the GM confirmed). Claude fixes it in QuickBooks on its next run.</li>
       <li><b>Mark resolved</b>: you already fixed it yourself.</li></ul>
       <p><b>Waiting for Claude</b> shows instructions you’ve sent that aren’t done yet.</p>` },
-    { el: '#tabs [data-tab="log"]', before: tab('log'), title: 'All invoices',
-      body: `<p>Every invoice the system has received, with its status, company, amount and a link to the PDF. Use the search box to find one — <kbd>/</kbd> jumps here from anywhere.</p>` },
     { el: '#tabs [data-tab="hist"]', before: tab('hist'), title: 'History',
-      body: `<p>Who did what and when: answers, items marked done, bills reviewed, and what Claude entered in QuickBooks. Filter by person or type. Use it to check something was handled before doing it twice.</p>` },
-    { el: '#tabs [data-tab="chase"]', before: tab('todo'), title: 'Chase reimbursement',
-      body: `<p>Each month: what every company owes Pranav for business charges on his Chase card, checked three ways (monthly workbook = stamped journal rows = the QuickBooks entry). Shows what's entered, what's paid from the bank, and the charges left as Pranav's. <b>Copy ACH list</b> gives the amounts to send.</p>` },
-    { el: '#tabs [data-tab="grt"]', before: tab('todo'), title: 'Gross receipts tax',
+      body: `<p>Pick what to search at the top: <b>Activity</b> — who did what and when (answers, items marked done, bills reviewed, what Claude entered in QuickBooks) — or <b>Invoices received</b> — every invoice with its status, company, amount and PDF link. <kbd>/</kbd> jumps to the invoice search from anywhere.</p>` },
+    { el: '#tabs [data-tab="grt"]', before: tab('todo'), title: 'Gross Receipts Tax',
       body: `<p>One tab for both brands — switch between <b>Great Clips</b> and <b>Del Taco</b> at the top. Great Clips: upload the Salon Summary – Calendar Month CSV. Del Taco: upload the month's Power BI sales summary plus the DoorDash, Uber Eats and GrubHub files (and the QuickBooks P&L for a sales check). You see every salon/store's taxable sales and GRT due before saving; Claude updates the Drive workbooks, and payments show as they clear Wells Fargo.</p>` },
-    { el: '#tabs [data-tab="cam"]', before: tab('todo'), title: 'CAM reconciliation',
+    { el: '#tabs [data-tab="payroll"]', before: tab('todo'), title: 'Payroll Tools',
+      body: `<p>Two tools — pick one at the top. <b>DT Payroll Check</b>: before each Del Taco payroll, drop in the Paychex Import CSV, the Employee Listing and the Payroll Journal PDF, then <b>Run check</b>. <b>GC Overtime</b>: load each week's Great Clips hours files to see who worked over 40 hours across salons.</p>` },
+    { el: '#tabs [data-tab="chase"]', before: tab('todo'), title: 'Chase Reimbursement',
+      body: `<p>Each month: what every company owes Pranav for business charges on his Chase card, checked three ways (monthly workbook = stamped journal rows = the QuickBooks entry). Shows what's entered, what's paid from the bank, and the charges left as Pranav's. <b>Copy ACH list</b> gives the amounts to send.</p>` },
+    { el: '#tabs [data-tab="cam"]', before: tab('todo'), title: 'CAM Reconciliation',
       body: `<p>Common-area (CAM) expenses and year-end tenant statements for the Paisano building and the other properties. Pick the property and year, then use its own tabs: Summary, Add invoices, To review, All invoices, Tenant statements, Setup. Claude adds CAM expenses automatically whenever it enters a bill for Patel Paisano or Patel Real Estate. Only people with CAM access see the data.</p>` },
-    { el: '#tabs [data-tab="payroll"]', before: tab('todo'), title: 'DT payroll check',
-      body: `<p>Before each Del Taco payroll: drop in the Paychex Import CSV, the Employee Listing and the Payroll Journal PDF, then <b>Run check</b>. It confirms every employee ID matches and everyone in the import was paid, and gives a summary to copy.</p>` },
-    { el: '#tabs [data-tab="overtime"]', before: tab('todo'), title: 'GC overtime',
-      body: `<p>Weekly Great Clips overtime: load each salon’s hours files and it shows who worked over 40 hours across salons.</p>` },
     { el: '#tabs [data-tab="users"]', owner: true, before: tab('todo'), title: 'Users (owners only)',
       body: `<p>Invite people (they get an email to set a password), choose <b>Owner</b> or <b>Finance</b>, give CAM access, or switch someone off.</p>` },
     { el: '#tgBtn', before: tab('todo'), title: 'That’s it',
@@ -162,10 +158,10 @@
   <details><summary>Missing bills and invoice links</summary><div class="b"><p><b>Missing / unusually high</b>: a regular bill didn’t arrive or is much higher than normal — check with the vendor, then <b>Done</b>.<br>
     <b>Invoice not attached</b>: the email only had a link. A yellow <b>Company unknown</b> tag means the email didn’t say which company — open it, then pick the company in <b>Assign company…</b> (Claude files it there), or click <b>Not an invoice</b> (twice to confirm) for receipts that aren’t business invoices. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
   <details><summary>Uploading files</summary><div class="b"><p><b>⬆ Upload</b> takes invoices from vendor portals, delivery/catering payout reports, the monthly AMEX statement and bank statements (PDF, image, CSV, Excel). Pick the company, drop the file, Upload. <i>Recent uploads</i> shows when Claude picked it up.</p></div></details>
-  <details><summary>Finding something</summary><div class="b"><p><b>All invoices</b> lists everything received (press <kbd>/</kbd> to search). <b>History</b> shows who answered, resolved or entered what — check it before redoing something.</p></div></details>
-  <details><summary>Other tabs</summary><div class="b"><ul><li><b>DT payroll check</b> — before each Del Taco payroll, drop the Paychex Import CSV, Employee Listing and Payroll Journal PDF, then <b>Run check</b>.</li>
-    <li><b>GC overtime</b> — weekly Great Clips hours files → who went over 40 hours across salons.</li>
-    <li><b>CAM reconciliation</b> — Paisano building common-area charges (CAM access only).</li>
+  <details><summary>Finding something</summary><div class="b"><p><b>History</b> has two views — pick one at the top: <b>Invoices received</b> lists everything received (press <kbd>/</kbd> to search), and <b>Activity</b> shows who answered, resolved or entered what — check it before redoing something.</p></div></details>
+  <details><summary>Other tabs</summary><div class="b"><ul><li><b>Payroll Tools → DT Payroll Check</b> — before each Del Taco payroll, drop the Paychex Import CSV, Employee Listing and Payroll Journal PDF, then <b>Run check</b>.</li>
+    <li><b>Payroll Tools → GC Overtime</b> — weekly Great Clips hours files → who went over 40 hours across salons.</li>
+    <li><b>CAM Reconciliation</b> — Paisano building common-area charges (CAM access only).</li>
     <li><b>Users</b> — owners only: invite people, set Owner/Finance, switch access off.</li></ul></div></details>
   <details><summary>Gross receipts tax (GRT) — Great Clips and Del Taco</summary><div class="b"><p>Pick <b>Great Clips</b> or <b>Del Taco</b> at the top of the tab; the month list, upload and history follow that choice.</p><p><b>Great Clips upload:</b> run <i>Salon Summary – Calendar Month</i> for all 15 salons for last month, export as CSV, and use <b>Upload Salon Summary CSV</b>. Claude enters the sales in each salon's Monthly Calculations workbook, adds the month to GRT Confirmations.xlsx and emails Alejandra. Alejandra clicks <b>Mark entered</b> as she files each LLC.</p><p><b>Del Taco upload:</b> use <b>Upload the month's files</b> and drop them all at once — the Power BI sales summary (.xlsx, Export sheet), DoorDash, Uber Eats and GrubHub CSVs (EZ Cater if any) and, optionally, the QuickBooks P&L CSV for the sales check. Each file is recognised by its columns. Net taxable = Power BI net food sales − delivery-app sales; GRT due = net taxable × the store's rate. Claude builds the month's tab in 2026 Monthly Calculations (Del Taco › Accounting › CRS Tax › 2026). The county table shows what was filed in TAP once Claude records it.</p><p><b>Paid:</b> due the 25th of the next month. Claude matches the state's “TAX_REV_GRT … TRD PMNT” debit in Wells Fargo and books the month-end adjustment and the payment in QuickBooks by copying last month's entries. A red amount means the bank debit differs from GRT due. <b>12-month history</b> shows every salon or store side by side.</p></div></details>
   <details><summary>Chase reimbursement</summary><div class="b"><p>Read-only. Each company’s line must show ✓ in all three columns (workbook, journal, QuickBooks). The green bar at the top confirms companies + Pranav’s share = the Chase bill. Click a company to see its QuickBooks lines. Charges at the bottom aren’t coded to any company — if one is a business expense, add it to that company’s transaction journal and tell Claude.</p></div></details>

@@ -110,6 +110,7 @@ details.notes ul{margin:8px 0 0;padding:10px 14px 10px 32px;background:#fff;bord
 .drop{border:2px dashed #c4ccd6;border-radius:10px;padding:22px;text-align:center;color:var(--muted);background:var(--soft);cursor:pointer;font-size:13px}
 .drop.over{border-color:var(--navy2);background:#eef3fb;color:var(--navy)}
 .uplist{margin:10px 0 0;padding:0;list-style:none;font-size:13px}.uplist li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #eef1f4}
+.subsw{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 12px}.subsw .lbl{font-size:12.5px;color:var(--ink2);font-weight:600;margin-right:4px}.subsw button{border:1px solid #d6dbe2;background:#fff;border-radius:999px;padding:5px 14px;font-size:13px;cursor:pointer;color:var(--navy);font-weight:600}.subsw button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;z-index:60;padding:40px 16px;overflow:auto}
 .modal .box{background:#fff;border-radius:12px;padding:22px 24px;width:min(720px,100%);box-shadow:0 8px 32px rgba(0,0,0,.18)}
 .modal h2{color:var(--navy);font-size:17px}
@@ -186,17 +187,18 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
   <button class="btn sm" id="btnSignOut">Sign out</button>
 </div>
 <nav id="tabs">
-  <button data-tab="todo" class="on">Daily review<span class="count hidden" id="todoCount"></span></button>
-  <button data-tab="bank">Bank clearing<span class="count hidden" id="bankCount"></span></button>
-  <button data-tab="log">All invoices</button>
+  <button data-tab="todo" class="on">Daily Review<span class="count hidden" id="todoCount"></span></button>
+  <button data-tab="bank">Bank Clearing<span class="count hidden" id="bankCount"></span></button>
+  <button data-tab="log" class="hidden">All Invoices</button>
   <button data-tab="hist">History</button>
-  <button data-tab="cam">CAM reconciliation</button>
+  <button data-tab="cam">CAM Reconciliation</button>
   <button data-tab="users" class="hidden" id="tabUsers">Users</button>
 </nav></header>
 
 <main>
   <section id="tab-todo"></section>
   <section id="tab-bank" class="hidden"></section>
+  <div id="histSw" class="subsw hidden"><span class="lbl">Search history of:</span><button type="button" data-hv="activity">Activity — who did what</button><button type="button" data-hv="invoices">Invoices received</button></div>
   <section id="tab-log" class="hidden"></section>
   <section id="tab-hist" class="hidden"></section>
   <section id="tab-users" class="hidden"></section>
@@ -252,7 +254,7 @@ const coName = raw => { const l = coList(raw); if (!l.length) return String(raw 
 };
 const coDetail = raw => { const m = String(raw || '').match(/\d+\s+stores?:\s*(.+)$/i); return m ? m[1] : ''; };
 const coSort = raw => { const l = coList(raw); return l.length ? Math.min(...l) : 99; };
-const S = { notes: [], me: null, todo: [], pending: {}, log: [], runs: [], items: [], hist: [], reviews: [], reviewsOk: false, sync: null, tab: 'todo', company: '' };
+const S = { hv: (function () { try { return localStorage.getItem('histView') || 'activity'; } catch (e) { return 'activity'; } })(), notes: [], me: null, todo: [], pending: {}, log: [], runs: [], items: [], hist: [], reviews: [], reviewsOk: false, sync: null, tab: 'todo', company: '' };
 const GROUPS = [
   { ord: 1, title: 'Questions to answer', hint: 'Pick an answer (or type your own). Claude routes the invoice on its next pass.' },
   { ord: 2, title: 'In QuickBooks — review & record', hint: 'Already sent to QuickBooks with vendor, category and class filled in — nothing to type. In QuickBooks → Expenses → Bills → For review, check each one and click Record. Then tick them here (top box selects all) and click Mark reviewed; the PDF files itself into the company folder.' },
@@ -320,11 +322,30 @@ $('btnRefresh').onclick = async () => { await loadAll(); render(); toast('Update
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { window.scrollTo(0, 0); S.tab = b.dataset.tab; $('selCompany').parentElement.classList.toggle('hidden', S.tab === 'cam' || S.tab === 'users'); if (location.hash) history.replaceState(null, '', location.pathname + location.search); document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b)); render(); });
 
 const CORE_TABS = ['todo', 'bank', 'log', 'hist', 'cam', 'users'];
+document.querySelectorAll('#histSw [data-hv]').forEach(b => b.onclick = () => { S.hv = b.dataset.hv; try { localStorage.setItem('histView', S.hv); } catch (e) {} window.scrollTo(0, 0); render(); });
+// Menu order + Title Case labels (add-on tabs insert themselves; this keeps the order fixed) — Pranav 2026-12-14
+const TAB_ORDER = ['todo', 'bank', 'hist', 'log', 'grt', 'payroll', 'overtime', 'chase', 'cam', 'users'];
+const TAB_LABEL = { todo: 'Daily Review', bank: 'Bank Clearing', hist: 'History', grt: 'Gross Receipts Tax', payroll: 'Payroll Tools', chase: 'Chase Reimbursement', cam: 'CAM Reconciliation', users: 'Users' };
+function orderTabs() {
+  const nav = $('tabs'); if (!nav) return;
+  const btns = [...nav.querySelectorAll(':scope > button[data-tab]')];
+  btns.forEach(b => { const l = TAB_LABEL[b.dataset.tab]; const tn = [...b.childNodes].find(n => n.nodeType === 3); if (l && tn && tn.nodeValue !== l) tn.nodeValue = l; });
+  const rank = b => { const i = TAB_ORDER.indexOf(b.dataset.tab); return i < 0 ? 50 : i; };
+  const want = btns.slice().sort((a, b) => rank(a) - rank(b));
+  if (want.some((b, i) => b !== btns[i])) want.forEach(b => nav.appendChild(b));
+}
+orderTabs(); new MutationObserver(() => orderTabs()).observe($('tabs'), { childList: true });
+$('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b && b.dataset.tab !== 'hist') $('histSw').classList.add('hidden'); }, true);
 function render() {
   // Add-on tabs (Chase, GRT, DT payroll, GC overtime) own their section: keep S.tab in step with the highlighted tab so a background refresh never re-shows Daily review under them
   const onB = document.querySelector('#tabs button.on'); if (onB && onB.dataset.tab) S.tab = onB.dataset.tab;
+  if (S.tab === 'log') { S.tab = 'hist'; S.hv = 'invoices'; }
   const addon = !CORE_TABS.includes(S.tab);
-  CORE_TABS.forEach(t => $('tab-' + t).classList.toggle('hidden', S.tab !== t));
+  // History tab holds two views: activity (tab-hist) and invoices received (tab-log)
+  const view = S.tab === 'hist' && S.hv === 'invoices' ? 'log' : S.tab;
+  CORE_TABS.forEach(t => $('tab-' + t).classList.toggle('hidden', view !== t));
+  $('histSw').classList.toggle('hidden', S.tab !== 'hist');
+  $('histSw').querySelectorAll('[data-hv]').forEach(b => b.classList.toggle('on', b.dataset.hv === (S.hv === 'invoices' ? 'invoices' : 'activity')));
   if (S.tab === 'cam') { window.CamModule && CamModule.open(); return; } else { window.CamModule && CamModule.close(); $('syncFoot').classList.remove('hidden'); }
   const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length;
   $('todoCount').textContent = open; $('todoCount').classList.toggle('hidden', !open);
@@ -334,7 +355,7 @@ function render() {
   const stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
   $('syncFoot').innerHTML = `Invoice list updated ${ago(sy.last_push)}${stale ? ' <b style="color:#B00020">— the invoice script hasn’t synced lately; tell Pranav</b>' : ''} · © 2026 Sonaya Group LLC · Internal use only`;
   if (addon) return;
-  if (S.tab === 'todo') renderReview(); else if (S.tab === 'bank') renderBank(); else if (S.tab === 'log') renderLog(); else if (S.tab === 'hist') renderHist(); else if (S.tab === 'users') renderUsers();
+  if (view === 'todo') renderReview(); else if (view === 'bank') renderBank(); else if (view === 'log') renderLog(); else if (view === 'hist') renderHist(); else if (S.tab === 'users') renderUsers();
 }
 const byCo = arr => S.company === '' ? arr : arr.filter(x => coList(x.company || x.entity).includes(Number(S.company)));
 
@@ -595,7 +616,7 @@ document.addEventListener('keydown', e => {
   if (k === 'n') { e.preventDefault(); nextCompany(); }
   else if (k === 'a') { S.company = ''; $('selCompany').value = ''; render(); }
   else if (k === 'r') { e.preventDefault(); markReviewed(); }
-  else if (k === '/') { e.preventDefault(); document.querySelector('#tabs [data-tab=log]').click(); setTimeout(() => $('logQ') && $('logQ').focus(), 50); }
+  else if (k === '/') { e.preventDefault(); S.hv = 'invoices'; document.querySelector('#tabs [data-tab=hist]').click(); setTimeout(() => $('logQ') && $('logQ').focus(), 50); }
 });
 
 async function actMany(keys, label = 'done') {
@@ -845,10 +866,10 @@ boot();
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
-<script src="hr-tools.js"></script>
+<script src="hr-tools.js?v=20261214a"></script>
 <script src="chase.js?v=20261214e"></script>
 <script src="grt.js?v=20261214c"></script>
 <script src="cam-module.js?v=20261214b"></script>
-<script src="guide.js?v=20261214q"></script>
+<script src="guide.js?v=20261214r"></script>
 </body>
 </html>

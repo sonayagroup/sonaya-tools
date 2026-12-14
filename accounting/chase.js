@@ -11,9 +11,10 @@
   .cr-ok{color:#0B6A0B;font-weight:700}.cr-bad{color:#9C0006;font-weight:700}.cr-wait{color:#7F6000;font-weight:700}
   .cr-tie{padding:10px 14px;border-radius:10px;margin-bottom:14px;font-weight:600}.cr-tie.ok{background:#C6EFCE;color:#0B6A0B}.cr-tie.bad{background:#FFC7CE;color:#9C0006}
   .cr-lines td{background:#fafbfc;font-size:12.5px}.cr-lines td:first-child{padding-left:28px}
-  tr.cr-row{cursor:pointer}tr.cr-row:hover td{background:#f5f8fc}`;
+  tr.cr-row{cursor:pointer}.cr-cp{border:1px solid #d6dbe2;background:#fff;border-radius:6px;font-size:11px;padding:1px 6px;margin-left:6px;cursor:pointer;color:#1F3864}.cr-cp:hover{background:#eef3fa}.cr-cp.ok{background:#C6EFCE;color:#0B6A0B;border-color:#C6EFCE}tr.cr-row:hover td{background:#f5f8fc}`;
   document.head.appendChild(st);
 
+  const cpb = v => `<button type="button" class="cr-cp" data-crcopy="${Number(v || 0).toFixed(2)}" title="Copy amount">Copy</button>`;
   function init() {
     const nav = $('tabs'), main = document.querySelector('main');
     if (!nav || !main || $('tab-chase')) return;
@@ -62,7 +63,7 @@
       const okJ = Math.abs(Number(x.workbook_amount) - Number(x.journal_total)) < 0.005;
       const okQ = x.qbo_amount != null && Math.abs(Number(x.qbo_amount) - Number(x.workbook_amount)) < 0.005;
       const stt = x.bank_paid_date ? '<span class="pill ok">Paid</span>' : x.qbo_verified ? '<span class="pill ok">Entered</span>' : x.status === 'flagged' ? '<span class="pill review">Needs a look</span>' : '<span class="pill blue">Pending</span>';
-      h += `<tr class="cr-row" data-cr="${x.id}"><td><b>${e(x.company)}</b></td><td class="n">${m(x.workbook_amount)}</td>
+      h += `<tr class="cr-row" data-cr="${x.id}"><td><b>${e(x.company)}</b></td><td class="n nw">${m(x.workbook_amount)}${cpb(x.workbook_amount)}</td>
         <td class="n ${okJ ? '' : 'cr-bad'}">${m(x.journal_total)} <span class="muted small">(${x.journal_rows})</span> ${okJ ? '<span class="cr-ok">✓</span>' : '✗'}</td>
         <td class="n">${x.qbo_amount != null ? `${m(x.qbo_amount)} ${okQ ? '<span class="cr-ok">✓</span>' : '<span class="cr-bad">✗</span>'}` : '<span class="muted">—</span>'}</td>
         <td class="small">${x.qbo_date ? `${d(x.qbo_date)} · ${e(x.qbo_payee || '')}${x.qbo_verified ? ' · <span class="cr-ok">in register</span>' : ''}` : `<span class="muted">${e(x.note || '')}</span>`}</td>
@@ -70,14 +71,16 @@
       h += `<tr class="cr-lines hidden" data-crl="${x.id}"><td colspan="7"><table style="width:100%">${(x.lines || []).map(l => `<tr><td style="padding:2px 8px">${e(l.description)}</td><td style="padding:2px 8px">${e(l.account)}</td><td style="padding:2px 8px;text-align:right">${m(l.amount)}</td></tr>`).join('') || '<tr><td>No lines</td></tr>'}</table></td></tr>`;
     });
     h += `<tr class="total"><td>Companies total</td><td class="n">${m(total)}</td><td class="n">${m(rows.reduce((s, x) => s + Number(x.journal_total || 0), 0))}</td><td class="n">${m(rows.reduce((s, x) => s + Number(x.qbo_amount || 0), 0))}</td><td colspan="3"></td></tr>
-      <tr><td><b>You owe personally</b></td><td class="n"><b>${m(M.personal_total)}</b></td><td colspan="5" class="small muted">personal / not charged to a company (${(M.exceptions || []).length} items, list below)</td></tr>
-      <tr class="total"><td>Chase bill</td><td class="n">${m(M.chase_bill)}</td><td colspan="5" class="small">${tieOk ? '<span class="cr-ok">✓ companies + your share = statement new balance</span>' : `<span class="cr-bad">✗ off by ${m(Number(M.chase_bill || 0) - total - Number(M.personal_total || 0))}</span>`} · statement ${d(M.statement_date)}</td></tr></tbody></table></div>
+      <tr><td><b>You owe personally</b></td><td class="n nw"><b>${m(M.personal_total)}</b>${cpb(M.personal_total)}</td><td colspan="5" class="small muted">personal / not charged to a company (${(M.exceptions || []).length} items, list below)</td></tr>
+      <tr class="total"><td>Chase bill</td><td class="n nw">${m(M.chase_bill)}${cpb(M.chase_bill)}</td><td colspan="5" class="small">${tieOk ? '<span class="cr-ok">✓ companies + your share = statement new balance</span>' : `<span class="cr-bad">✗ off by ${m(Number(M.chase_bill || 0) - total - Number(M.personal_total || 0))}</span>`} · statement ${d(M.statement_date)}</td></tr></tbody></table></div>
       <p class="hint" style="margin-top:8px">Click a company to see its QuickBooks lines. Workbook = “Pranav Monthly Credit Card Reimbursement” (Sonaya Group › Accounting), journal = rows stamped with the reimbursement date.</p></div>`;
     const ex = M.exceptions || [];
     if (ex.length) h += `<details class="sec amber" open><summary>On the statement but not charged to a company <span class="n">${ex.length}</span><span class="why">${m(ex.reduce((s, x) => s + Number(x.amount || 0), 0))} — counted as Pranav’s. If one is a business expense, add it to that company’s journal and tell Claude.</span></summary><div class="secbody"><div class="scroll"><table class="tbl"><thead><tr><th>Date</th><th>Merchant</th><th class="n">Amount</th></tr></thead><tbody>${ex.map(x => `<tr><td class="nw">${e(x.date)}</td><td>${e(x.merchant)}</td><td class="n">${m(x.amount)}</td></tr>`).join('')}</tbody></table></div></div></details>`;
     if (M.note) h += `<p class="small muted">${e(M.note)}</p>`;
     sec.innerHTML = h;
     $('crMonth').onchange = ev => { month = ev.target.value; render(); };
+    sec.querySelectorAll('[data-crcopy]').forEach(b => b.onclick = async ev => { ev.stopPropagation();
+      try { await navigator.clipboard.writeText(b.dataset.crcopy); b.textContent = 'Copied ✓'; b.classList.add('ok'); setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('ok'); }, 1500); } catch (er) { (typeof toast === 'function' ? toast('Copy blocked by the browser', 3000) : alert('Copy blocked')); } });
     sec.querySelectorAll('[data-cr]').forEach(tr => tr.onclick = () => sec.querySelector(`[data-crl="${tr.dataset.cr}"]`).classList.toggle('hidden'));
     $('crCopy').onclick = async () => {
       const txt = rows.filter(x => Number(x.workbook_amount)).map(x => `${x.company}\t${Number(x.workbook_amount).toFixed(2)}`).join('\n') + `\nTOTAL\t${total.toFixed(2)}`;

@@ -79,8 +79,14 @@
     if (M.note) h += `<p class="small muted">${e(M.note)}</p>`;
     sec.innerHTML = h;
     $('crMonth').onchange = ev => { month = ev.target.value; render(); };
-    sec.querySelectorAll('[data-crcopy]').forEach(b => b.onclick = async ev => { ev.stopPropagation();
-      try { await navigator.clipboard.writeText(b.dataset.crcopy); b.textContent = 'Copied ✓'; b.classList.add('ok'); setTimeout(() => { b.textContent = 'Copy'; b.classList.remove('ok'); }, 1500); } catch (er) { (typeof toast === 'function' ? toast('Copy blocked by the browser', 3000) : alert('Copy blocked')); } });
+    // Copy toggles: first click copies + stays checked (remembered per month in this browser); clicking again unchecks
+    const ck = 'crCopied:' + M.month; let done = {}; try { done = JSON.parse(localStorage.getItem(ck) || '{}'); } catch (er) {}
+    const paint = b => { const on = !!done[b.dataset.crkey]; b.textContent = on ? 'Copied ✓' : 'Copy'; b.classList.toggle('ok', on); b.title = on ? 'Click to uncheck' : 'Copy amount'; };
+    sec.querySelectorAll('[data-crcopy]').forEach((b, i) => { b.dataset.crkey = (b.closest('tr').dataset.cr || b.closest('tr').innerText.split('\t')[0].trim() || i); paint(b);
+      b.onclick = async ev => { ev.stopPropagation();
+        if (done[b.dataset.crkey]) { delete done[b.dataset.crkey]; }
+        else { try { await navigator.clipboard.writeText(b.dataset.crcopy); } catch (er) { (typeof toast === 'function' ? toast('Copy blocked by the browser', 3000) : alert('Copy blocked')); return; } done[b.dataset.crkey] = 1; }
+        try { localStorage.setItem(ck, JSON.stringify(done)); } catch (er) {} paint(b); }; });
     sec.querySelectorAll('[data-cr]').forEach(tr => tr.onclick = () => sec.querySelector(`[data-crl="${tr.dataset.cr}"]`).classList.toggle('hidden'));
     $('crCopy').onclick = async () => {
       const txt = rows.filter(x => Number(x.workbook_amount)).map(x => `${x.company}\t${Number(x.workbook_amount).toFixed(2)}`).join('\n') + `\nTOTAL\t${total.toFixed(2)}`;

@@ -30,7 +30,7 @@
     { el: null, before: tab('todo'), title: 'Welcome to Accounting 👋',
       body: `<p>This is where we review the books for all 20 companies (15 Great Clips salons, Del Taco, Koala, Sonaya, Paisano and Real Estate).</p>
       <p><b>Claude does the data entry</b> — invoices, bank clearing, reconciliations. <b>Your job</b> is to answer its questions, check what it flags, and sign off each company every day.</p>
-      <p>This 2-minute tour shows where everything is. You can reopen it anytime with <b>? Guide</b> at the top.</p>` },
+      <p>This 2-minute tour shows where everything is. You can reopen it anytime with <b>Guide</b> at the top.</p>` },
     { el: '#selCompany', before: tab('todo'), title: 'Pick a company',
       body: `<p>Every tab follows this picker. <b>All companies</b> shows everything; pick one to see only its items.</p>` },
     { el: '.dr-top', before: tab('todo'), title: 'Today’s progress',
@@ -41,7 +41,8 @@
       <ul><li><b style="color:#9C0006">Red</b> — reconciliation issues or questions waiting on you. Do these first.</li>
       <li><b style="color:#7F6000">Amber</b> — other open items (missing bills, links, bills to record).</li>
       <li><b style="color:#0B6A0B">Green ✓</b> — reviewed today, nothing open.</li></ul>
-      <p>The bottom line shows who reviewed it and when the bank was last cleared. <b>Click a tile</b> to work that company.</p>` },
+      <p>The bottom line shows who reviewed it and when the bank was last cleared. <b>Click a tile</b> to work that company.</p>
+      <p class="small">Claude clears Del Taco and Koala Mon–Fri, Great Clips Tue–Fri, and Sonaya, Paisano and Real Estate on Wednesdays — so “bank 2 days ago” on those is normal.</p>` },
     { el: '.focusbar', before: tab('todo'), title: 'Work one company, then sign it off',
       body: `<p>With a company picked, clear its items below, then click <b>✓ Mark reviewed for today</b>.</p>
       <p><b>Next →</b> jumps to the next company that isn’t signed off. Keyboard: <kbd>N</kbd> next, <kbd>R</kbd> mark reviewed, <kbd>A</kbd> all companies.</p>` },
@@ -79,7 +80,7 @@
       body: `<p>Invite people (they get an email to set a password), choose <b>Owner</b> or <b>Finance</b>, give CAM access, or switch someone off.</p>` },
     { el: '#tgBtn', before: tab('todo'), title: 'That’s it',
       body: `<p>A normal day: <b>red tiles first → answer questions → resolve bank items → clear the rest → Mark reviewed</b> for each company.</p>
-      <p>Not sure about something? Leave it open and ask Pranav — Claude will keep it on the list. The full guide is under <b>? Guide</b>.</p>` },
+      <p>Not sure about something? Leave it open and ask Pranav — Claude will keep it on the list. The full guide is under <b>Guide</b>.</p>` },
   ];
 
   let i = 0, steps = [], dim, hole, pop;
@@ -136,6 +137,12 @@
     <li>Work the amber sections (missing bills, links, bills to record).</li>
     <li>Click <b>✓ Mark reviewed for today</b>, then <b>Next →</b> (or press <kbd>N</kbd>).</li>
     <li>Repeat until the bar says all companies are reviewed.</li></ol></div></details>
+  <details><summary>When Claude updates each company</summary><div class="b"><ul>
+    <li><b>Del Taco</b> — every weekday morning, plus bill coding every hour during the day.</li>
+    <li><b>Koala</b> — every weekday morning.</li>
+    <li><b>Great Clips (15 salons)</b> — Tuesday to Friday (managers deposit Mondays and Fridays).</li>
+    <li><b>Sonaya Group, Patel Paisano, Patel Real Estate</b> — Wednesdays only.</li></ul>
+    <p>Review a company on the days it was updated; on other days its tile usually has nothing new.</p></div></details>
   <details><summary>Tile colors</summary><div class="b legend"><p><span style="background:#FFC7CE;color:#9C0006">Red</span> reconciliation issue or question — urgent.
     <span style="background:#FFEB9C;color:#7F6000">Amber</span> other open items. <span style="background:#C6EFCE;color:#0B6A0B">Green</span> reviewed, nothing open.
     Each tile also shows who signed it off and how many days since the bank was cleared.</p></div></details>
@@ -148,14 +155,14 @@
     <p>If you already fixed it in QuickBooks yourself, use <b>Mark resolved</b> and say what you did. <b>Undo</b> takes back an instruction Claude hasn’t applied yet.</p></div></details>
   <details><summary>Bills in QuickBooks (Del Taco)</summary><div class="b"><p>Claude codes each bill (vendor, account, store class, attachment) in QuickBooks → Expenses → Bills → <b>For review</b>, checks for duplicates and records it. The dashboard ticks it off automatically within the hour. If something looks wrong on a recorded bill, leave a note for Pranav — don’t delete it.</p></div></details>
   <details><summary>Missing bills and invoice links</summary><div class="b"><p><b>Missing / unusually high</b>: a regular bill didn’t arrive or is much higher than normal — check with the vendor, then <b>Done</b>.<br>
-    <b>Invoice not attached</b>: the email only had a link. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
+    <b>Invoice not attached</b>: the email only had a link. A yellow <b>Company unknown</b> tag means the email didn’t say which company — open it to check; receipts that aren’t business invoices can just be marked <b>Done</b>. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
   <details><summary>Uploading files</summary><div class="b"><p><b>⬆ Upload</b> takes invoices from vendor portals, delivery/catering payout reports, the monthly AMEX statement and bank statements (PDF, image, CSV, Excel). Pick the company, drop the file, Upload. <i>Recent uploads</i> shows when Claude picked it up.</p></div></details>
   <details><summary>Finding something</summary><div class="b"><p><b>All invoices</b> lists everything received (press <kbd>/</kbd> to search). <b>History</b> shows who answered, resolved or entered what — check it before redoing something.</p></div></details>
   <details><summary>Other tabs</summary><div class="b"><ul><li><b>DT payroll check</b> — before each Del Taco payroll, drop the Paychex Import CSV, Employee Listing and Payroll Journal PDF, then <b>Run check</b>.</li>
     <li><b>GC overtime</b> — weekly Great Clips hours files → who went over 40 hours across salons.</li>
     <li><b>CAM reconciliation</b> — Paisano building common-area charges (CAM access only).</li>
     <li><b>Users</b> — owners only: invite people, set Owner/Finance, switch access off.</li></ul></div></details>
-  <details><summary>Keyboard shortcuts</summary><div class="b"><p><kbd>N</kbd> next company · <kbd>A</kbd> all companies · <kbd>R</kbd> mark reviewed · <kbd>/</kbd> search invoices</p></div></details>
+  <details><summary>Keyboard shortcuts</summary><div class="b"><p><kbd>N</kbd> next company · <kbd>A</kbd> all companies · <kbd>R</kbd> mark reviewed · <kbd>/</kbd> search invoices · <kbd>Esc</kbd> closes any pop-up. On long pages, <b>↑ Top</b> (bottom right) jumps back up.</p></div></details>
   <details><summary>Rules</summary><div class="b"><ul><li>Don’t pay or schedule payments from the dashboard or QuickBooks — that stays with Pranav’s process.</li>
     <li>Don’t edit reconciled (R) transactions in QuickBooks; send Claude an instruction instead.</li>
     <li>Not sure? Leave the item open and ask Pranav. Nothing is lost by waiting a day.</li></ul></div></details>
@@ -176,7 +183,7 @@
 
   function addButton() {
     if ($('tgBtn')) return; const anchor = $('btnRefresh'); if (!anchor) return;
-    const b = document.createElement('button'); b.className = 'btn sm'; b.id = 'tgBtn'; b.textContent = '? Guide'; b.title = 'How to use this dashboard';
+    const b = document.createElement('button'); b.className = 'btn sm'; b.id = 'tgBtn'; b.textContent = 'Guide'; b.title = 'How to use this dashboard';
     b.onclick = openGuide; anchor.parentNode.insertBefore(b, anchor);
   }
   addButton();

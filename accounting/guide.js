@@ -45,7 +45,9 @@
     { el: '.focusbar', before: tab('todo'), title: 'Work one company, then sign it off',
       body: `<p>With a company picked, clear its items below, then click <b>✓ Mark reviewed for today</b>.</p>
       <p><b>Next →</b> jumps to the next company that isn’t signed off. Keyboard: <kbd>N</kbd> next, <kbd>R</kbd> mark reviewed, <kbd>A</kbd> all companies.</p>` },
-    { el: 'details.sec', before: tab('todo'), title: 'The review sections (top = most urgent)',
+    { el: 'details.sec.amber:not([data-sec])', before: tab('todo'), title: 'From Claude',
+      body: `<p>Notes from Claude: things it needs help with (🙋), suggestions (💡) or something it learned (📘). Read them, bring anything unclear to Pranav, then click <b>Done</b> or <b>Dismiss</b>.</p>` },
+    { el: 'details.sec[data-sec]', before: tab('todo'), title: 'The review sections (top = most urgent)',
       body: `<ul><li><b>Reconciliation issues</b> — bank and QuickBooks disagree. Click <b>Resolve</b>.</li>
       <li><b>Questions to answer</b> — Claude needs a decision to route an invoice. Pick an answer → <b>Send answer</b>.</li>
       <li><b>Missing or unusually high bills</b> — check with the vendor, then <b>Done</b>.</li>
@@ -69,6 +71,10 @@
       body: `<p>Who did what and when: answers, items marked done, bills reviewed, and what Claude entered in QuickBooks. Filter by person or type. Use it to check something was handled before doing it twice.</p>` },
     { el: '#tabs [data-tab="cam"]', before: tab('todo'), title: 'CAM reconciliation',
       body: `<p>Common-area charges for the Paisano building tenants. Only people with CAM access use this.</p>` },
+    { el: '#tabs [data-tab="payroll"]', before: tab('todo'), title: 'DT payroll check',
+      body: `<p>Before each Del Taco payroll: drop in the Paychex Import CSV, the Employee Listing and the Payroll Journal PDF, then <b>Run check</b>. It confirms every employee ID matches and everyone in the import was paid, and gives a summary to copy.</p>` },
+    { el: '#tabs [data-tab="overtime"]', before: tab('todo'), title: 'GC overtime',
+      body: `<p>Weekly Great Clips overtime: load each salon’s hours files and it shows who worked over 40 hours across salons.</p>` },
     { el: '#tabs [data-tab="users"]', owner: true, before: tab('todo'), title: 'Users (owners only)',
       body: `<p>Invite people (they get an email to set a password), choose <b>Owner</b> or <b>Finance</b>, give CAM access, or switch someone off.</p>` },
     { el: '#tgBtn', before: tab('todo'), title: 'That’s it',
@@ -85,14 +91,14 @@
     const s = steps[i]; const el = find(s.el);
     if (el) {
       el.scrollIntoView({ block: 'center', behavior: 'instant' in document.documentElement.style ? 'instant' : 'auto' });
-      const r = el.getBoundingClientRect(), pad = 6;
+      dim.style.background = 'transparent'; const r = el.getBoundingClientRect(), pad = 6;
       Object.assign(hole.style, { display: 'block', left: r.left - pad + 'px', top: r.top - pad + 'px', width: r.width + pad * 2 + 'px', height: Math.min(r.height, innerHeight * 0.6) + pad * 2 + 'px' });
       const pw = pop.offsetWidth, ph = pop.offsetHeight, below = r.top + Math.min(r.height, innerHeight * 0.6) + 16;
       let top = below + ph < innerHeight ? below : r.top - ph - 16; if (top < 8) top = Math.max(8, innerHeight - ph - 12);
       let left = Math.min(Math.max(8, r.left), innerWidth - pw - 12);
       Object.assign(pop.style, { top: top + 'px', left: left + 'px', transform: 'none' });
     } else {
-      Object.assign(hole.style, { display: 'block', left: '50%', top: '50%', width: '0px', height: '0px' });
+      hole.style.display = 'none'; dim.style.background = 'rgba(20,28,40,.58)';
       Object.assign(pop.style, { top: '50%', left: '50%', transform: 'translate(-50%,-50%)' });
     }
   }
@@ -145,6 +151,10 @@
     <b>Invoice not attached</b>: the email only had a link. Open it, download the PDF, forward it to <b>accounting@sonayagroup.com</b> (or use <b>Upload</b>), then <b>Done</b>.</p></div></details>
   <details><summary>Uploading files</summary><div class="b"><p><b>⬆ Upload</b> takes invoices from vendor portals, delivery/catering payout reports, the monthly AMEX statement and bank statements (PDF, image, CSV, Excel). Pick the company, drop the file, Upload. <i>Recent uploads</i> shows when Claude picked it up.</p></div></details>
   <details><summary>Finding something</summary><div class="b"><p><b>All invoices</b> lists everything received (press <kbd>/</kbd> to search). <b>History</b> shows who answered, resolved or entered what — check it before redoing something.</p></div></details>
+  <details><summary>Other tabs</summary><div class="b"><ul><li><b>DT payroll check</b> — before each Del Taco payroll, drop the Paychex Import CSV, Employee Listing and Payroll Journal PDF, then <b>Run check</b>.</li>
+    <li><b>GC overtime</b> — weekly Great Clips hours files → who went over 40 hours across salons.</li>
+    <li><b>CAM reconciliation</b> — Paisano building common-area charges (CAM access only).</li>
+    <li><b>Users</b> — owners only: invite people, set Owner/Finance, switch access off.</li></ul></div></details>
   <details><summary>Keyboard shortcuts</summary><div class="b"><p><kbd>N</kbd> next company · <kbd>A</kbd> all companies · <kbd>R</kbd> mark reviewed · <kbd>/</kbd> search invoices</p></div></details>
   <details><summary>Rules</summary><div class="b"><ul><li>Don’t pay or schedule payments from the dashboard or QuickBooks — that stays with Pranav’s process.</li>
     <li>Don’t edit reconciled (R) transactions in QuickBooks; send Claude an instruction instead.</li>

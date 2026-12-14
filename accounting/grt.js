@@ -16,6 +16,18 @@
   const dueDate = s => { const [y, mo] = String(s).split('-').map(Number); const n = new Date(y, mo, 25); return n; }; // 25th of the following month
   const TRACK_FROM = '2026-08-01'; // first month whose payment is in the bank files we keep
   const toastf = (t, ms) => (typeof toast === 'function' ? toast(t, ms) : alert(t));
+  // Bank date = TRD portal payment date + 2 days, then rolled to the next business day (weekends + Federal Reserve holidays)
+  const iso = x => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
+  const nthDow = (y, mo, dow, n) => { const f = new Date(y, mo, 1); const day = 1 + ((dow - f.getDay() + 7) % 7) + (n - 1) * 7; return new Date(y, mo, day); };
+  const lastDow = (y, mo, dow) => { const l = new Date(y, mo + 1, 0); return new Date(y, mo, l.getDate() - ((l.getDay() - dow + 7) % 7)); };
+  function fedHolidays(y) {
+    const fixed = [[0, 1], [5, 19], [6, 4], [10, 11], [11, 25]].map(([mo, dd]) => { const x = new Date(y, mo, dd); if (x.getDay() === 0) x.setDate(x.getDate() + 1); return x; }); // Sunday → Monday; Saturday not observed by the Fed
+    const moving = [nthDow(y, 0, 1, 3), nthDow(y, 1, 1, 3), lastDow(y, 4, 1), nthDow(y, 8, 1, 1), nthDow(y, 9, 1, 2), nthDow(y, 10, 4, 4)];
+    return new Set(fixed.concat(moving).map(iso));
+  }
+  const isBizDay = x => x.getDay() !== 0 && x.getDay() !== 6 && !fedHolidays(x.getFullYear()).has(iso(x));
+  function bankDateFor(payIso) { const x = new Date(payIso + 'T12:00:00'); x.setDate(x.getDate() + 2); while (!isBizDay(x)) x.setDate(x.getDate() + 1); return iso(x); }
+  window.grtBankDateFor = bankDateFor;
 
   const st = document.createElement('style');
   st.textContent = `.gt-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:14px}
@@ -113,8 +125,8 @@
       <div class="scroll"><table class="tbl"><thead><tr><th>#</th><th>Entity (CRS filer)</th><th>Salon</th><th>Location</th><th class="n">Service</th><th class="n">Product</th><th class="n">Gross receipts</th><th class="n">vs last mo.</th><th class="n">Rate</th><th class="n">GRT due</th><th>Entered in portal</th><th>Paid</th></tr></thead><tbody>`;
     rows.forEach(x => {
       const s = salon(x.salon_no) || {}; const p = prev.find(y => y.salon_no === x.salon_no);
-      const pd = x.paid_date ? (Math.abs(Number(x.paid_amount) - Number(x.grt_due)) < 0.005 ? `<span class="gt-ok">✓ ${d(x.paid_date)}</span>` : `<span class="gt-bad" title="Bank ${m(x.paid_amount)} vs due ${m(x.grt_due)}">${d(x.paid_date)} · ${m(x.paid_amount)}</span>`) : tracked ? '<span class="muted">not yet</span>' : '<span class="muted">—</span>';
-      const fl = x.filed_at ? `<span class="gt-ok" title="${e(x.filed_email || '')}">✓ ${d(x.filed_at)}</span> <button class="btn sm" data-gtun="${x.id}" title="Undo">↺</button>` : x.paid_date ? '<span class="gt-ok">✓ (paid)</span>' : tracked ? `<button class="btn sm" data-gtfile="${x.id}">Mark entered</button>` : '<span class="muted">—</span>';
+      const pd = x.paid_date ? (Math.abs(Number(x.paid_amount) - Number(x.grt_due)) < 0.005 ? `<span class="gt-ok">✓ ${d(x.paid_date)}</span>` : `<span class="gt-bad" title="Bank ${m(x.paid_amount)} vs due ${m(x.grt_due)}">${d(x.paid_date)} · ${m(x.paid_amount)}</span>`) : tracked ? (x.bank_date ? `<span class="gt-wait" title="Expected Wells Fargo debit">expected ${d(x.bank_date)}</span>` : '<span class="muted">not yet</span>') : '<span class="muted">—</span>';
+      const fl = x.filed_at ? `<span class="gt-ok" title="${e(x.filed_email || '')} · entered ${d(x.filed_at)}">✓ ${x.pay_date ? 'pays ' + d(x.pay_date) : d(x.filed_at)}</span>${x.bank_date ? ` <span class="small muted">bank ${d(x.bank_date)}</span>` : ''} <button class="btn sm" data-gtun="${x.id}" title="Undo">↺</button>` : x.paid_date ? '<span class="gt-ok">✓ (paid)</span>' : tracked ? `<button class="btn sm" data-gtfile="${x.id}">Mark entered</button>` : '<span class="muted">—</span>';
       h += `<tr><td>${s.folder_no || ''}</td><td><b>${e(s.entity || x.salon_no)}</b></td><td>${e(s.salon_name || '')} <span class="muted small">#${e(x.salon_no)}</span></td><td class="small">${e(s.location_name || '')} <span class="muted">${e(s.location_code || '')}</span></td>
         <td class="n">${m(x.service)}</td><td class="n">${m(x.product)}</td><td class="n"><b>${m(x.gross)}</b></td><td class="n gt-chg">${p ? chg(x.gross, p.gross) : ''}</td><td class="n">${pct(x.rate)}</td><td class="n"><b>${m(x.grt_due)}</b></td><td class="nw">${fl}</td><td class="nw">${pd}</td></tr>`;
     });
@@ -131,10 +143,26 @@
   }
   const chg = (a, b) => { a = Number(a); b = Number(b); if (!b) return ''; const p = (a - b) / b * 100; return `<span style="color:${p >= 0 ? '#0B6A0B' : '#9C0006'}">${p >= 0 ? '▲' : '▼'} ${Math.abs(p).toFixed(1)}%</span>`; };
 
+  function askPayDate(n) {
+    return new Promise(res => {
+      const M = G.months.find(x => x.month === G.month) || {}; const due = M.month ? iso(dueDate(M.month)) : iso(new Date());
+      const def = iso(new Date()) > due ? iso(new Date()) : due;
+      openModal(`<h2 style="margin-top:0">${DT() ? 'Filed in TAP' : 'Entered in the TRD portal'}${n > 1 ? ` — ${n} ${DT() ? 'stores' : 'salons'}` : ''}</h2>
+        <p class="hint">Pick the payment date you scheduled in the portal. The money leaves Wells Fargo two days later, or the next business day if that falls on a weekend or bank holiday. Claude books the QuickBooks payment on that bank date and checks it against the actual debit.</p>
+        <div style="display:flex;gap:18px;align-items:flex-end;flex-wrap:wrap;margin:12px 0"><label><div class="small muted">Payment date (portal)</div><input type="date" id="gtPay" value="${def}"></label>
+        <div><div class="small muted">Comes out of the bank</div><div id="gtBank" style="font-weight:600;font-size:16px"></div></div></div>
+        <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="gtPc">Cancel</button><button class="btn primary" id="gtPs">Save</button></div>`);
+      const show = () => { const v = $('gtPay').value; $('gtBank').textContent = v ? new Date(bankDateFor(v) + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) : '—'; $('gtPs').disabled = !v; };
+      $('gtPay').oninput = show; show();
+      $('gtPc').onclick = () => { closeModal(); res(null); };
+      $('gtPs').onclick = () => { const v = $('gtPay').value; closeModal(); res({ pay_date: v, bank_date: bankDateFor(v) }); };
+    });
+  }
   async function setFiled(ids, on) {
     if (!ids.length) return;
     const me = (typeof S !== 'undefined' && S.me) || {};
-    const { error } = await sb.from('acct_grt_entries').update(on ? { filed_at: new Date().toISOString(), filed_email: me.email || null, updated_at: new Date().toISOString() } : { filed_at: null, filed_email: null, updated_at: new Date().toISOString() }).in('id', ids);
+    let pd = null; if (on) { pd = await askPayDate(ids.length); if (!pd) return; }
+    const { error } = await sb.from('acct_grt_entries').update(on ? { filed_at: new Date().toISOString(), filed_email: me.email || null, pay_date: pd.pay_date, bank_date: pd.bank_date, updated_at: new Date().toISOString() } : { filed_at: null, filed_email: null, pay_date: null, bank_date: null, updated_at: new Date().toISOString() }).in('id', ids);
     if (error) return toastf('Couldn’t save: ' + error.message, 5000);
     toastf(on ? (ids.length > 1 ? ids.length + ' marked entered' : 'Marked entered in the portal') : 'Undone'); DT() ? renderMonthDT() : renderMonth();
   }
@@ -177,7 +205,7 @@
     let h = `<div class="gt-steps">
       <div class="gt-step done"><b>1 · Files uploaded</b>${M.uploaded_at ? `${d(M.uploaded_at)} · ${e(M.uploaded_email || '')}` : 'from the workbook'}</div>
       <div class="gt-step ${stepCls(wbDone, !wbDone)}"><b>2 · Drive workbook</b>${wbDone ? (M.workbooks_at ? 'Tab built ' + d(M.workbooks_at) : 'In 2026 Monthly Calculations') : 'Claude builds the month tab'}</div>
-      <div class="gt-step ${stepCls(filed.length === rows.length, wbDone && filed.length < rows.length)}"><b>3 · Filed (TAP)</b>${filed.length === rows.length ? 'Filed' : 'Not filed yet'}</div>
+      <div class="gt-step ${stepCls(filed.length === rows.length, wbDone && filed.length < rows.length)}"><b>3 · Filed (TAP)</b>${filed.length === rows.length ? (rows[0] && rows[0].pay_date ? 'Pays ' + d(rows[0].pay_date) + ' · bank ' + d(rows[0].bank_date) + ` <button class="btn sm" id="gtUnDT" title="Undo">↺</button>` : 'Filed') : 'Not filed yet'}</div>
       <div class="gt-step ${stepCls(paid.length === rows.length, filed.length && paid.length < rows.length)}"><b>4 · Paid (Wells Fargo)</b>${paid.length ? d(paid[0].paid_date) + ' · ' + m(paid.reduce((s, x) => s + Number(x.paid_amount || 0), 0)) : 'due ' + d(due.toISOString().slice(0, 10))}</div></div>`;
     if (M.status === 'error' || (M.note && M.status === 'uploaded')) h += `<div class="${M.status === 'error' ? 'gt-err' : 'gt-warn'}">${e(M.note)}</div>`;
     if (late) h += `<div class="gt-err">GRT for ${monLabel(M.month)} was due ${d(due.toISOString().slice(0, 10))} — no TRD payment in Patel DT's Wells Fargo yet.</div>`;
@@ -192,7 +220,7 @@
       <div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>County</th><th class="n">Food sales</th>${DSP.map(([, l]) => `<th class="n">${l}</th>`).join('')}<th class="n">Net taxable</th><th class="n">vs last mo.</th><th class="n">Rate</th><th class="n">GRT due</th><th>Paid</th></tr></thead><tbody>`;
     rows.forEach(x => {
       const s = salon(x.salon_no) || {}; const p = prev.find(y => y.salon_no === x.salon_no);
-      const pd = x.paid_date ? (Math.abs(Number(x.paid_amount) - Number(x.grt_due)) < 0.005 ? `<span class="gt-ok">✓ ${d(x.paid_date)}</span>` : `<span class="gt-bad">${d(x.paid_date)} · ${m(x.paid_amount)}</span>`) : tracked ? '<span class="muted">not yet</span>' : '—';
+      const pd = x.paid_date ? (Math.abs(Number(x.paid_amount) - Number(x.grt_due)) < 0.005 ? `<span class="gt-ok">✓ ${d(x.paid_date)}</span>` : `<span class="gt-bad">${d(x.paid_date)} · ${m(x.paid_amount)}</span>`) : tracked ? (x.bank_date ? `<span class="gt-wait" title="Expected Wells Fargo debit">expected ${d(x.bank_date)}</span>` : '<span class="muted">not yet</span>') : '—';
       h += `<tr><td class="nw"><b>${e(s.salon_name || x.salon_no)}</b></td><td class="small">${e(s.location_code || '')}</td><td class="n">${m(D(x, 'food'))}</td>${DSP.map(([k]) => `<td class="n">${D(x, k) ? m(D(x, k)) : '<span class="muted">—</span>'}</td>`).join('')}
         <td class="n"><b>${m(x.gross)}</b></td><td class="n gt-chg">${p ? chg(x.gross, p.gross) : ''}</td><td class="n">${pct(x.rate)}</td><td class="n"><b>${m(x.grt_due)}</b></td><td class="nw">${pd}</td></tr>`;
     });
@@ -214,6 +242,7 @@
     h += `<p class="hint">Source: ${e(M.source_file || '2026 Monthly Calculations workbook')}${M.note && M.status !== 'uploaded' ? ' · ' + e(M.note) : ''}</p>`;
     body.innerHTML = h;
     if ($('gtAllFiled')) $('gtAllFiled').onclick = () => setFiled(rows.filter(x => !x.filed_at && !x.paid_date).map(x => x.id), true);
+    if ($('gtUnDT')) $('gtUnDT').onclick = () => setFiled(rows.filter(x => x.filed_at && !x.paid_date).map(x => x.id), false);
     $('gtCopy').onclick = async () => {
       const txt = ['Store\tCounty\tFood sales\tEZ Cater\tUber Eats\tGrubHub\tDoorDash\tNet taxable\tRate\tGRT due'].concat(rows.map(x => { const s = salon(x.salon_no) || {}; return [s.salon_name, s.location_code, D(x, 'food'), D(x, 'ez'), D(x, 'ue'), D(x, 'gh'), D(x, 'dd'), x.gross, x.rate, x.grt_due].join('\t'); })).join('\n');
       try { await navigator.clipboard.writeText(txt); $('gtCopy').textContent = 'Copied ✓'; setTimeout(() => $('gtCopy') && ($('gtCopy').textContent = 'Copy table'), 1800); } catch (er) { toastf('Copy blocked by the browser', 3000); }

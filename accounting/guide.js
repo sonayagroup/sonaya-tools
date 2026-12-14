@@ -71,6 +71,8 @@
       body: `<p>Every invoice the system has received, with its status, company, amount and a link to the PDF. Use the search box to find one — <kbd>/</kbd> jumps here from anywhere.</p>` },
     { el: '#tabs [data-tab="hist"]', before: tab('hist'), title: 'History',
       body: `<p>Who did what and when: answers, items marked done, bills reviewed, and what Claude entered in QuickBooks. Filter by person or type. Use it to check something was handled before doing it twice.</p>` },
+    { el: '#tabs [data-tab="chase"]', before: tab('todo'), title: 'Chase reimbursement',
+      body: `<p>Each month: what every company owes Pranav for business charges on his Chase card, checked three ways (monthly workbook = stamped journal rows = the QuickBooks entry). Shows what's entered, what's paid from the bank, and the charges left as Pranav's. <b>Copy ACH list</b> gives the amounts to send.</p>` },
     { el: '#tabs [data-tab="cam"]', before: tab('todo'), title: 'CAM reconciliation',
       body: `<p>Common-area charges for the Paisano building tenants. Only people with CAM access use this.</p>` },
     { el: '#tabs [data-tab="payroll"]', before: tab('todo'), title: 'DT payroll check',
@@ -164,6 +166,7 @@
     <li><b>GC overtime</b> — weekly Great Clips hours files → who went over 40 hours across salons.</li>
     <li><b>CAM reconciliation</b> — Paisano building common-area charges (CAM access only).</li>
     <li><b>Users</b> — owners only: invite people, set Owner/Finance, switch access off.</li></ul></div></details>
+  <details><summary>Chase reimbursement</summary><div class="b"><p>Read-only. Each company’s line must show ✓ in all three columns (workbook, journal, QuickBooks). The green bar at the top confirms companies + Pranav’s share = the Chase bill. Click a company to see its QuickBooks lines. Charges at the bottom aren’t coded to any company — if one is a business expense, add it to that company’s transaction journal and tell Claude.</p></div></details>
   <details><summary>Keyboard shortcuts</summary><div class="b"><p><kbd>N</kbd> next company · <kbd>A</kbd> all companies · <kbd>R</kbd> mark reviewed · <kbd>/</kbd> search invoices · <kbd>Esc</kbd> closes any pop-up. On long pages, <b>↑ Top</b> (bottom right) jumps back up.</p></div></details>
   <details><summary>Rules</summary><div class="b"><ul><li>Don’t pay or schedule payments from the dashboard or QuickBooks — that stays with Pranav’s process.</li>
     <li>Don’t edit reconciled (R) transactions in QuickBooks; send Claude an instruction instead.</li>

@@ -532,12 +532,13 @@
     <div class="footer-stat">
       <div><div class="fs-label">MTD Close Rate</div><div class="fs-value" id="mtdCloseRate">—</div></div>
     </div>
-    <!-- Commercial Bids YTD (2026-12-11, per Pranav): goal $30M bid a year, 15% won. See refreshCommercialBids(). -->
+    <!-- Commercial Bids, running 12 months (2026-12-15, per Pranav): goal $2.5M bid a month on a running basis, no reset
+         on Jan 1; 15% won. See refreshCommercialBids(). -->
     <div class="footer-stat">
       <div>
-        <div class="fs-label">Commercial Bids YTD</div>
+        <div class="fs-label">Commercial Bids · Last 12 Mo</div>
         <div class="fs-value" id="cbYtdValue">—</div>
-        <div class="fs-sub"><span id="cbYtdGoal">goal $30M a year</span> · won <span id="cbYtdWin">—</span> <span style="opacity:.75">(goal 15%)</span></div>
+        <div class="fs-sub"><span id="cbYtdGoal">goal $2.5M a month</span> · won <span id="cbYtdWin">—</span> <span style="opacity:.75">(goal 15%)</span></div>
       </div>
     </div>
     <div class="ticker-wrap">
@@ -1574,11 +1575,11 @@
   }
 
   // ---- slow refresh: full proposal history -> close rate / estimates sent ----
-  // ---- Commercial Bids YTD (2026-12-11, per Pranav) ----
-  // ServiceMinder proposals whose Service is B2B or Commercial (New Installation / Retrofit), sent this year, Voided left
+  // ---- Commercial Bids, running 12 months (2026-12-11; goal changed 12/15 per Pranav to $2.5M a month, no Jan 1 reset) ----
+  // ServiceMinder proposals whose Service is B2B or Commercial (New Installation / Retrofit), sent in the last 12 months, Voided left
   // out; value = Subtotal, like every other proposal number here. Service types come from sm_proposal_services (kept
   // current by the koala-sm-services edge function), joined on proposal id. Same rule as the dashboard's Commercial Bids.
-  const CB_GOAL_YEAR = 30000000, CB_WIN_GOAL = 0.15;
+  const CB_GOAL_MONTH = 2500000, CB_WIN_GOAL = 0.15;
   const CB_SERVICES = ['B2B New Installation', 'B2B Retrofit', 'Commercial New Installation', 'Commercial Retrofit'];
   const CB_WON = new Set(['Accepted', 'Scheduled', 'Invoiced', 'Complete']);
   let cbServiceMap = null, cbServiceAt = 0;
@@ -1593,22 +1594,30 @@
       }
       cbServiceMap = map; cbServiceAt = Date.now();
     }
-    const todayISO = todayLocalISO(), year = todayISO.slice(0, 4);
+    // Running 12 months ending today (Dec 15, 2026 → from Dec 16, 2025).
+    const todayISO = todayLocalISO(), addDay = (iso, n) => { const x = new Date(iso + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+    const fromISO = addDay(`${+todayISO.slice(0, 4) - 1}-${todayISO.slice(5) === '02-29' ? '02-28' : todayISO.slice(5)}`, 1);
     let total = 0, won = 0;
     for (const p of allProposalsCache) {
       const [value, status, , , , sent, , id] = p;
       if (status === 'Voided' || !cbServiceMap.has(String(id))) continue;
-      const d = parseSMDate(sent); if (!d || String(d.getFullYear()) !== year) continue;
+      const d = parseSMDate(sent); if (!d) continue;
+      const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (iso < fromISO || iso > todayISO) continue;
       const v = Number(value) || 0; total += v; if (CB_WON.has(status)) won += v;
     }
-    const y = Number(year), yearDays = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 366 : 365;
-    const dayOfYear = Math.round((new Date(todayISO + 'T12:00:00Z') - new Date(year + '-01-01T12:00:00Z')) / 864e5) + 1;
-    const goalToDate = CB_GOAL_YEAR * dayOfYear / yearDays;
+    // Goal: $2.5M per calendar month, pro-rated by the days of each month in the window (= $30M over a full 12 months).
+    let goalToDate = 0;
+    for (let s = fromISO; s <= todayISO;) {
+      const mDays = new Date(Date.UTC(+s.slice(0, 4), +s.slice(5, 7), 0)).getUTCDate(), me = s.slice(0, 8) + String(mDays).padStart(2, '0'), e = me < todayISO ? me : todayISO;
+      goalToDate += CB_GOAL_MONTH * (Math.round((new Date(e + 'T12:00:00Z') - new Date(s + 'T12:00:00Z')) / 864e5) + 1) / mDays;
+      s = addDay(e, 1);
+    }
     const short = n => n >= 1e6 ? '$' + (n / 1e6).toFixed(1) + 'M' : '$' + Math.round(n / 1000) + 'K';
     const valEl = document.getElementById('cbYtdValue');
     valEl.textContent = short(total);
     valEl.style.color = total >= goalToDate ? 'var(--status-good)' : total >= goalToDate * 0.85 ? '' : 'var(--status-critical)';
-    document.getElementById('cbYtdGoal').textContent = `of ${short(goalToDate)} goal to date (${short(CB_GOAL_YEAR)}/yr)`;
+    document.getElementById('cbYtdGoal').textContent = `avg ${short(total / 12)}/mo · goal ${short(CB_GOAL_MONTH)}/mo`;
     const winEl = document.getElementById('cbYtdWin');
     winEl.textContent = total ? fmtPct(won / total) : '—';
     winEl.style.color = total && won / total >= CB_WIN_GOAL ? 'var(--status-good)' : '';

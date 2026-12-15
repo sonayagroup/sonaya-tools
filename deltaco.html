@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.15a -->
+<!-- v2026.12.15b -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -838,6 +838,28 @@ body {
 .gmcl-item label { flex:1; font-size:14px; color:var(--text-primary); cursor:pointer; line-height:1.4; }
 .gmcl-item.checked label { text-decoration:line-through; color:var(--text-secondary); }
 .gmcl-item .gmcl-note { font-size:11px; color:var(--text-secondary); font-style:italic; }
+.gmcl-item.gmcl-dep { align-items:flex-start; }
+.gmcl-item.gmcl-dep input[type="checkbox"] { margin-top:2px; }
+.gmcl-dep-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:6px; }
+.gmcl-item.gmcl-dep.checked .gmcl-dep-sum { text-decoration:none; }
+.gmcl-dep-sum { font-size:12px; color:var(--text-secondary); line-height:1.5; }
+.gmcl-dep-sum.ok { color:var(--brand-green); font-weight:600; }
+.gmcl-dep-sum .neg { color:var(--brand-red); }
+.gmcl-dep-sum .pos { color:var(--text-primary); }
+.gmcl-dep-link { font-size:12px; color:var(--brand-red); margin-left:6px; }
+.gmcl-dep-form { display:flex; flex-direction:column; gap:10px; padding:10px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--surface-bg, var(--card-bg)); }
+.gmcl-dep-q { font-size:13px; font-weight:600; color:var(--text-primary); }
+.gmcl-dep-btns { display:flex; flex-wrap:wrap; gap:8px; }
+.gmcl-dep-btn { font:inherit; font-size:13px; padding:7px 12px; border-radius:6px; border:1px solid var(--border-color); background:var(--card-bg); color:var(--text-primary); cursor:pointer; }
+.gmcl-dep-btn.yes { background:var(--brand-green); border-color:var(--brand-green); color:#fff; font-weight:600; }
+.gmcl-dep-btn.no { border-color:var(--brand-red); color:var(--brand-red); font-weight:600; }
+.gmcl-dep-btn.ghost { background:transparent; color:var(--text-secondary); }
+.gmcl-dep-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+.gmcl-dep-f { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--text-secondary); cursor:default; }
+.gmcl-dep-f.wide { grid-column:1 / -1; }
+.gmcl-dep-f input { font:inherit; font-size:14px; padding:7px 9px; border:1px solid var(--border-color); border-radius:6px; background:var(--card-bg); color:var(--text-primary); min-width:0; }
+.gmcl-dep-err { font-size:12px; color:var(--brand-red); min-height:0; }
+.gmcl-dep-err:empty { display:none; }
 .gmcl-progress { display:flex; align-items:center; gap:8px; padding:8px 16px; background:var(--surface-bg, var(--card-bg)); border-bottom:1px solid var(--border-color); }
 .gmcl-progress-bar { flex:1; height:6px; background:var(--border-color); border-radius:3px; overflow:hidden; }
 .gmcl-progress-fill { height:100%; background:var(--brand-green); border-radius:3px; transition:width .3s; }
@@ -14986,7 +15008,8 @@ document.querySelector('[data-tab="contacts"]').addEventListener('click', () => 
 const GMCL_ITEMS = {
   daily: [
     { key: 'eod_ipos',       text: 'End of day & Push Ipos' },
-    { key: 'deposit',        text: 'Deposit to bank', note: 'Email accounting@sonayagroup.com if over/short' },
+    { key: 'deposit',        text: 'Deposit to bank' },
+    { key: 'deposit_match',  text: 'Deposit matches POS', note: 'If not, enter the actual amount deposited and the day it was off', since: '2026-12-15' },
     { key: 'jolt_temps',     text: 'Jolt temperatures' },
     { key: 'red_times',      text: 'Check red times' },
     { key: 'taco_talk_1',    text: '1 Taco Talk per day' },
@@ -15064,8 +15087,10 @@ function gmclPctColor(pct) {
   if (pct >= 50) return 'var(--brand-gold)';
   return 'var(--brand-red)';
 }
+/* Daily items that apply on a given date (items with `since` only count from that date on) */
+function gmclDaily(dateStr) { return GMCL_ITEMS.daily.filter(it => !it.since || !dateStr || dateStr >= it.since); }
 function gmclDailyPct(storeId, dateStr) {
-  const items = GMCL_ITEMS.daily;
+  const items = gmclDaily(dateStr);
   let done = 0;
   items.forEach(it => { if (gmclState[storeId + '|' + it.key + '|' + dateStr] === true) done++; });
   return items.length > 0 ? Math.round((done / items.length) * 100) : 0;
@@ -15369,11 +15394,11 @@ async function gmclLoadAllStores() {
     (data || []).forEach(r => { gmclState[r.store_id + '|' + r.item_key + '|' + r.period_date] = r.completed; });
   } catch (e) { console.error('GMCL overview load error:', e); }
   gmclStreaks = {};
-  const dailyKeys = GMCL_ITEMS.daily.map(it => it.key);
   STORES.forEach(store => {
     let streak = 0;
     for (let i = 0; i < 7; i++) {
       const ds = clAddDays(todayStr, -i);
+      const dailyKeys = gmclDaily(ds).map(it => it.key);
       if (dailyKeys.every(k => gmclState[store.id + '|' + k + '|' + ds] === true)) streak++;
       else break;
     }
@@ -15526,6 +15551,7 @@ async function gmclLoadData() {
     Object.keys(gmclState).forEach(k => { if (k.startsWith(storeId + '|')) delete gmclState[k]; });
     cached.forEach(r => { gmclState[storeId + '|' + r.item_key + '|' + r.period_date] = r.completed; });
     gmclLoaded = true;
+    await gmclDepLoad(storeId, monthStart, monthEnd);
     return;
   }
   try {
@@ -15537,6 +15563,7 @@ async function gmclLoadData() {
     Object.keys(gmclState).forEach(k => { if (k.startsWith(storeId + '|')) delete gmclState[k]; });
     (data || []).forEach(r => { gmclState[storeId + '|' + r.item_key + '|' + r.period_date] = r.completed; });
     gmclLoaded = true;
+    await gmclDepLoad(storeId, monthStart, monthEnd);
     setTabRefreshed('gmchecklist');
   } catch (e) { console.error('GM Checklist load error:', e); }
 }
@@ -15566,8 +15593,8 @@ function gmclRender() {
   ];
   sectionConfigs.forEach(function(cfg) {
     const container = document.getElementById('gmcl' + cfg.type.charAt(0).toUpperCase() + cfg.type.slice(1));
-    const items = GMCL_ITEMS[cfg.type];
     const periodDate = gmclGetPeriodDate(cfg.type);
+    const items = cfg.type === 'daily' ? gmclDaily(periodDate) : GMCL_ITEMS[cfg.type];
     const checked = items.filter(it => gmclState[storeId + '|' + it.key + '|' + periodDate]);
     const pct = items.length > 0 ? Math.round((checked.length / items.length) * 100) : 0;
     const isCollapsed = gmclCollapsed[cfg.type];
@@ -15585,6 +15612,7 @@ function gmclRender() {
       const overdue = gmclIsOverdue(cfg.type, it.key, isChecked, selectedDate);
       const badge = overdue ? '<span class="gmcl-overdue-badge">OVERDUE</span>' : '';
       const dueTag = cfg.type === 'weekly' ? gmclDueTag(it.key) : '';
+      if (it.key === 'deposit_match') { html += gmclDepRenderItem(storeId, periodDate, it, isChecked, badge); return; }
       html += '<div class="gmcl-item' + (isChecked ? ' checked' : '') + '">' +
         '<input type="checkbox" id="gmcl_' + it.key + '" ' + (isChecked ? 'checked' : '') + ' onchange="gmclToggle(\'' + storeId + '\',\'' + it.key + '\',\'' + periodDate + '\',\'' + cfg.type + '\',this.checked)">' +
         '<label for="gmcl_' + it.key + '">' + it.text + badge + dueTag + (it.note ? '<br><span class="gmcl-note">' + it.note + '</span>' : '') + '</label></div>';
@@ -15592,6 +15620,129 @@ function gmclRender() {
     container.innerHTML = html;
     container.classList.toggle('collapsed', isCollapsed);
   });
+}
+
+/* ---- Deposit matches POS (feeds dt_deposit_check -> accounting dashboard) ---- */
+let gmclDep = {};          // storeId|checklistDate -> row
+let gmclDepOpenKey = null; // storeId|checklistDate whose form is open
+let gmclDepMode = null;    // 'no' when the "it was off" form is showing
+function gmclDepMoney(v) { const n = Number(v); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function gmclDepMD(d) { const p = String(d || '').split('-'); return p.length === 3 ? (+p[1]) + '/' + (+p[2]) : d; }
+async function gmclDepLoad(storeId, fromDate, toDate) {
+  try {
+    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=gte.' + fromDate + '&checklist_date=lte.' + toDate + '&select=*', {
+      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() }
+    });
+    const rows = await res.json();
+    Object.keys(gmclDep).forEach(k => { if (k.startsWith(storeId + '|')) delete gmclDep[k]; });
+    (Array.isArray(rows) ? rows : []).forEach(r => { gmclDep[r.store_id + '|' + r.checklist_date] = r; });
+  } catch (e) { console.error('Deposit check load error:', e); }
+}
+function gmclDepRenderItem(storeId, periodDate, it, isChecked, badge) {
+  const dk = storeId + '|' + periodDate;
+  const row = gmclDep[dk];
+  const open = gmclDepOpenKey === dk;
+  const locked = row && row.status === 'adjusted';
+  let h = '<div class="gmcl-item gmcl-dep' + (isChecked && !open ? ' checked' : '') + '">' +
+    '<input type="checkbox" id="gmcl_' + it.key + '" ' + (isChecked ? 'checked' : '') + ' onclick="event.preventDefault();gmclDepOpen(\'' + storeId + '\',\'' + periodDate + '\')">' +
+    '<div class="gmcl-dep-body"><label for="gmcl_' + it.key + '">' + it.text + badge + '</label>';
+  if (row && !open) {
+    if (row.matches) {
+      h += '<div class="gmcl-dep-sum ok"><span>Matched POS</span>';
+    } else {
+      h += '<div class="gmcl-dep-sum off"><span>Off on</span> <b>' + gmclDepMD(row.business_date) + '</b> · <span>Deposited</span> ' + gmclDepMoney(row.actual_amount) +
+        (row.pos_amount != null ? ' · <span>POS</span> ' + gmclDepMoney(row.pos_amount) : '') +
+        (row.over_short != null ? ' · <b class="' + (row.over_short < 0 ? 'neg' : 'pos') + '">' + (row.over_short < 0 ? 'Short' : 'Over') + ' ' + gmclDepMoney(Math.abs(row.over_short)) + '</b>' : '') +
+        '<br><span class="gmcl-note">' + (locked ? 'Adjusted by accounting' : 'Sent to accounting') + '</span>';
+    }
+    if (!locked) h += ' <a href="#" class="gmcl-dep-link" onclick="event.preventDefault();gmclDepOpen(\'' + storeId + '\',\'' + periodDate + '\')">Change</a>';
+    h += '</div>';
+  } else if (!open) {
+    h += '<span class="gmcl-note">' + it.note + '</span>';
+  }
+  if (open) {
+    h += '<div class="gmcl-dep-form">';
+    if (gmclDepMode !== 'no') {
+      h += '<div class="gmcl-dep-q"><span>Did the bank deposit match the POS?</span></div><div class="gmcl-dep-btns">' +
+        '<button type="button" class="gmcl-dep-btn yes" onclick="gmclDepSave(\'' + storeId + '\',\'' + periodDate + '\',true)">Yes, it matches</button>' +
+        '<button type="button" class="gmcl-dep-btn no" onclick="gmclDepMode=\'no\';gmclRender()">No, it was off</button>' +
+        (row ? '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepClear(\'' + storeId + '\',\'' + periodDate + '\')">Clear answer</button>' : '') +
+        '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepOpenKey=null;gmclDepMode=null;gmclRender()">Cancel</button></div>';
+    } else {
+      const bd = (row && !row.matches && row.business_date) || clAddDays(periodDate, -1);
+      h += '<div class="gmcl-dep-grid">' +
+        '<label class="gmcl-dep-f"><span>Day it was off</span><input type="date" id="gmclDepDay" value="' + bd + '" max="' + periodDate + '"></label>' +
+        '<label class="gmcl-dep-f"><span>POS deposit amount</span><input type="number" step="0.01" min="0" inputmode="decimal" id="gmclDepPos" placeholder="0.00" value="' + (row && row.pos_amount != null ? row.pos_amount : '') + '"></label>' +
+        '<label class="gmcl-dep-f"><span>Actual amount deposited</span><input type="number" step="0.01" min="0" inputmode="decimal" id="gmclDepAct" placeholder="0.00" value="' + (row && !row.matches && row.actual_amount != null ? row.actual_amount : '') + '"></label>' +
+        '<label class="gmcl-dep-f wide"><span>Note (optional)</span><input type="text" id="gmclDepNote" maxlength="300" placeholder="What happened?" value="' + (row && row.note ? String(row.note).replace(/"/g, '&quot;') : '') + '"></label>' +
+        '</div><div class="gmcl-dep-err" id="gmclDepErr"></div><div class="gmcl-dep-btns">' +
+        '<button type="button" class="gmcl-dep-btn yes" onclick="gmclDepSave(\'' + storeId + '\',\'' + periodDate + '\',false)">Save &amp; send to accounting</button>' +
+        '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepMode=null;gmclRender()">Back</button></div>';
+    }
+    h += '</div>';
+  }
+  h += '</div></div>';
+  return h;
+}
+function gmclDepOpen(storeId, periodDate) {
+  if (periodDate > clTodayStr()) { const st = document.getElementById('gmclSaveStatus'); if (st) { st.textContent = "Can't check off a future date"; setTimeout(function() { st.textContent = ''; }, 2500); } return; }
+  const row = gmclDep[storeId + '|' + periodDate];
+  if (row && row.status === 'adjusted') return;
+  gmclDepOpenKey = storeId + '|' + periodDate;
+  gmclDepMode = row && !row.matches ? 'no' : null;
+  gmclRender();
+}
+async function gmclDepSave(storeId, periodDate, matches) {
+  let who = 'GM';
+  try { who = (currentPerms && currentPerms.name) || (currentUser && currentUser.email) || 'GM'; } catch (e) {}
+  const body = { store_id: storeId, checklist_date: periodDate, matches: matches, submitted_by: who, submitted_at: new Date().toISOString(),
+    business_date: null, pos_amount: null, actual_amount: null, note: null, status: matches ? 'n/a' : 'open' };
+  if (!matches) {
+    const err = document.getElementById('gmclDepErr');
+    const day = (document.getElementById('gmclDepDay') || {}).value;
+    const pos = parseFloat((document.getElementById('gmclDepPos') || {}).value);
+    const act = parseFloat((document.getElementById('gmclDepAct') || {}).value);
+    const note = ((document.getElementById('gmclDepNote') || {}).value || '').trim();
+    if (!day) { err.textContent = 'Pick the day the deposit was off.'; return; }
+    if (day > periodDate) { err.textContent = 'The day can\'t be after the checklist date.'; return; }
+    if (!(pos >= 0)) { err.textContent = 'Enter the POS deposit amount.'; return; }
+    if (!(act >= 0)) { err.textContent = 'Enter the actual amount deposited.'; return; }
+    if (Math.abs(act - pos) < 0.005) { err.textContent = 'Those amounts match. Use "Yes, it matches" instead.'; return; }
+    Object.assign(body, { business_date: day, pos_amount: +pos.toFixed(2), actual_amount: +act.toFixed(2), note: note || null });
+  }
+  const st = document.getElementById('gmclSaveStatus');
+  if (st) st.textContent = 'Saving...';
+  try {
+    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?on_conflict=store_id,checklist_date', {
+      method: 'POST',
+      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken(), 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=representation' },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const out = await res.json();
+    gmclDep[storeId + '|' + periodDate] = (out && out[0]) || body;
+    gmclDepOpenKey = null; gmclDepMode = null;
+    _cacheInvalidate('gmcl');
+    gmclToggle(storeId, 'deposit_match', periodDate, 'daily', true);
+    if (st) { st.textContent = matches ? 'Saved' : 'Saved, sent to accounting'; setTimeout(function() { st.textContent = ''; }, 2500); }
+  } catch (e) {
+    console.error('Deposit check save error:', e);
+    const err = document.getElementById('gmclDepErr');
+    if (err) err.textContent = 'Save failed. Try again.';
+    if (st) { st.textContent = 'Save failed'; setTimeout(function() { st.textContent = ''; }, 2500); }
+  }
+}
+async function gmclDepClear(storeId, periodDate) {
+  try {
+    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=eq.' + periodDate + '&status=neq.adjusted', {
+      method: 'DELETE', headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() }
+    });
+    if (!res.ok) throw new Error(await res.text());
+    delete gmclDep[storeId + '|' + periodDate];
+    gmclDepOpenKey = null; gmclDepMode = null;
+    _cacheInvalidate('gmcl');
+    gmclToggle(storeId, 'deposit_match', periodDate, 'daily', false);
+  } catch (e) { console.error('Deposit check clear error:', e); }
 }
 
 // --- Debounced batch save + undo for GM checklist ---
@@ -15641,6 +15792,7 @@ async function gmclToggle(storeId, itemKey, periodDate, periodType, completed) {
     if (st) { st.textContent = "Can't check off a future date"; setTimeout(function() { st.textContent = ''; }, 2500); }
     gmclRender(); return;
   }
+  if (itemKey === 'deposit_match' && completed && !gmclDep[storeId + '|' + periodDate]) { gmclDepOpen(storeId, periodDate); return; }
   const k = storeId + '|' + itemKey + '|' + periodDate;
   const prevState = gmclState[k];
   gmclState[k] = completed;
@@ -15666,8 +15818,11 @@ function gmclMarkAllSection(sectionType) {
   const items = GMCL_ITEMS[sectionType];
   if (!items || items.length === 0) return;
   const periodDate = gmclGetPeriodDate(sectionType);
+  let _depSkipped = false;
   items.forEach(function(it) {
+    if (it.since && periodDate < it.since) return;
     const k = storeId + '|' + it.key + '|' + periodDate;
+    if (it.key === 'deposit_match' && !gmclDep[storeId + '|' + periodDate]) { _depSkipped = true; return; }
     if (!gmclState[k]) {
       gmclState[k] = true;
       const body = { store_id: storeId, item_key: it.key, period_type: sectionType, period_date: periodDate, completed: true, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() };
@@ -15676,6 +15831,7 @@ function gmclMarkAllSection(sectionType) {
   });
   gmclRender();
   gmclRenderOverview();
+  if (_depSkipped) { gmclDepOpenKey = storeId + '|' + periodDate; gmclRender(); const st = document.getElementById('gmclSaveStatus'); if (st) { st.textContent = 'Answer "Deposit matches POS" to finish'; setTimeout(function() { st.textContent = ''; }, 4000); } }
   clearTimeout(_gmclFlushTimer);
   _gmclFlushTimer = setTimeout(_gmclFlush, 1500);
 }
@@ -15686,7 +15842,7 @@ async function gmclShowIncompleteBanner() {
   if (!banner) return;
   try {
     const yStr = clAddDays(clTodayStr(), -1);
-    const dailyKeys = GMCL_ITEMS.daily.map(it => it.key);
+    const dailyKeys = gmclDaily(yStr).map(it => it.key);
     const totalDaily = dailyKeys.length;
     const res = await fetch(SUPABASE_URL + '/rest/v1/dt_gm_checklist?period_date=eq.' + yStr + '&period_type=eq.daily&completed=eq.true&select=store_id,item_key', {
       headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() }
@@ -15860,7 +16016,7 @@ async function dmclLoadHistory() {
 
 /* ---- GM Checklist Summary (for daily update emails) ---- */
 async function getGMChecklistSummary(dateStr) {
-  const dailyKeys = GMCL_ITEMS.daily.map(it => it.key);
+  const dailyKeys = gmclDaily(dateStr).map(it => it.key);
   const totalDaily = dailyKeys.length;
   const h = { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() };
   const res = await fetch(SUPABASE_URL + '/rest/v1/dt_gm_checklist?period_date=eq.' + dateStr + '&period_type=eq.daily&completed=eq.true&select=store_id,item_key', { headers: h });
@@ -17612,6 +17768,24 @@ async function adminSaveUser(userId) {
 "Delivery Online": "Entrega en línea",
 "Deployment chart is in use, proper deployment is being followed and MIC is in the \"MIC Zone\".": "La tabla de posiciones está en uso, se sigue la asignación correcta y el MIC está en la \"zona MIC\".",
 "Deposit to bank": "Depósito al banco",
+"Deposit matches POS": "El depósito coincide con el POS",
+"If not, enter the actual amount deposited and the day it was off": "Si no, ingrese la cantidad real depositada y el día que no cuadró",
+"Did the bank deposit match the POS?": "¿El depósito al banco coincidió con el POS?",
+"Yes, it matches": "Sí, coincide",
+"No, it was off": "No, no cuadró",
+"Clear answer": "Borrar respuesta",
+"Day it was off": "Día que no cuadró",
+"POS deposit amount": "Cantidad de depósito en el POS",
+"Actual amount deposited": "Cantidad real depositada",
+"Note (optional)": "Nota (opcional)",
+"Save & send to accounting": "Guardar y enviar a contabilidad",
+"Matched POS": "Coincidió con el POS",
+"Off on": "No cuadró el",
+"Deposited": "Depositado",
+"Sent to accounting": "Enviado a contabilidad",
+"Adjusted by accounting": "Ajustado por contabilidad",
+"Change": "Cambiar",
+"Back": "Atrás",
 "Description": "Descripción",
 "Details": "Detalles",
 "Details →": "Detalles →",

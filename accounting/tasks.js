@@ -32,24 +32,61 @@
     }
   }
   const st = document.createElement('style');
-  st.textContent = `.tk-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}
-  .tk-bar select{padding:5px 8px;border:1px solid #d6dbe2;border-radius:8px;font-size:13px}
-  .tk-grp{margin:14px 0 6px;font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#6b7480}.tk-grp.red{color:#9C0006}
-  .tk-row{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;border:1px solid #e8eaed;border-radius:10px;background:#fff;margin-bottom:6px}
-  .tk-row.over{border-color:#FFC7CE;background:#FFF5F6}.tk-row.done{opacity:.75}
-  .tk-row input[type=checkbox]{width:18px;height:18px;margin-top:2px;cursor:pointer;flex:none}
-  .tk-main{flex:1;min-width:0}.tk-t{font-weight:600;color:#1F3864}.tk-m{font-size:12px;color:#6b7480;margin-top:2px}
-  .tk-how{font-size:12.5px;color:#444;margin-top:6px;display:none;white-space:pre-wrap}.tk-row.open-how .tk-how{display:block}
-  .tk-pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;font-weight:600}
-  .tk-p-Claude{background:#E9DDF7;color:#5B2C91}.tk-p-Alejandra{background:#DCE9F8;color:#1F4E89}.tk-p-Pranav{background:#FBE3CF;color:#8A4A12}
-  .tk-due{font-size:12.5px;white-space:nowrap;color:#444}.tk-due.red{color:#9C0006;font-weight:700}
-  .tk-auto{font-size:11px;color:#5B2C91}
+  st.textContent = `
+  .tk-head{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:14px}
+  .tk-head h2{margin:0}
+  .tk-seg{display:inline-flex;background:#eef1f5;border-radius:10px;padding:3px}
+  .tk-seg button{border:0;background:transparent;padding:6px 14px;border-radius:8px;font-weight:600;font-size:13px;color:#42505f;cursor:pointer}
+  .tk-seg button.on{background:#fff;color:#1F3864;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+  .tk-seg .n{font-weight:500;color:#8a94a0;margin-left:5px}
+  .tk-seg button.on .n{color:#6b7480}
+  .tk-act{margin-left:auto}
+  .tk-filt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 0 4px;border-top:1px solid #eef0f3}
+  .tk-chip{display:inline-flex;align-items:center;gap:6px;border:1px solid #dfe3e8;background:#fff;border-radius:999px;padding:3px 11px 3px 4px;font-size:12.5px;font-weight:600;color:#42505f;cursor:pointer}
+  .tk-chip.all{padding:4px 12px}
+  .tk-chip.on{border-color:#1F3864;background:#1F3864;color:#fff}
+  .tk-chip .c{font-weight:500;opacity:.7}
+  .tk-filt select{margin-left:auto;padding:5px 8px;border:1px solid #dfe3e8;border-radius:8px;font-size:12.5px;color:#42505f;background:#fff}
+  .tk-av{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-size:11px;font-weight:700;flex:none}
+  .tk-av-Claude{background:#EDE4F8;color:#5B2C91}.tk-av-Alejandra{background:#DCE9F8;color:#1F4E89}.tk-av-Pranav{background:#FBE7D6;color:#8A4A12}
+  .tk-chip.on .tk-av{box-shadow:0 0 0 2px #fff}
+  .tk-grp{display:flex;align-items:center;gap:8px;margin:18px 0 6px;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#8a94a0}
+  .tk-grp.red{color:#B42318}.tk-grp .n{background:#eef1f5;color:#6b7480;border-radius:999px;padding:0 7px;font-size:11px}
+  .tk-grp.red .n{background:#FDE8E8;color:#B42318}
+  .tk-list{border:1px solid #e8eaed;border-radius:10px;overflow:hidden;background:#fff}
+  .tk-item{border-top:1px solid #f0f2f5}.tk-item:first-child{border-top:0}
+  .tk-line{display:flex;align-items:center;gap:12px;padding:9px 14px;min-height:24px}
+  .tk-line:hover{background:#fafbfc}
+  .tk-ck{width:18px;height:18px;border:2px solid #c3cad3;border-radius:50%;background:#fff;cursor:pointer;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-size:11px;padding:0}
+  .tk-ck:hover{border-color:#2e7d32;color:#2e7d32}
+  .tk-ck.dn{background:#2e7d32;border-color:#2e7d32;color:#fff}
+  .tk-body{flex:1;min-width:0;cursor:pointer}
+  .tk-t{color:#1c2430;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tk-sub{font-size:12px;color:#8a94a0;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tk-item.dn .tk-t{color:#8a94a0;text-decoration:line-through}
+  .tk-auto{font-size:11px;color:#6b4fa0;background:#F4EEFB;border-radius:4px;padding:0 5px;margin-left:6px;font-weight:600}
+  .tk-due{font-size:12.5px;color:#6b7480;white-space:nowrap;min-width:84px;text-align:right}
+  .tk-due.red{color:#B42318;font-weight:600}.tk-due.today{color:#1F3864;font-weight:600}
+  .tk-chev{color:#b0b8c2;font-size:11px;width:12px;transition:transform .15s}
+  .tk-item.open .tk-chev{transform:rotate(90deg)}
+  .tk-det{display:none;padding:0 14px 12px 44px;font-size:12.5px;color:#42505f}
+  .tk-item.open .tk-det{display:block}
+  .tk-det .how{white-space:pre-wrap;background:#f7f8fa;border-radius:8px;padding:8px 10px;margin-bottom:6px}
+  .tk-det a{margin-right:12px}
+  .tk-empty{padding:28px;text-align:center;color:#8a94a0}
+  .tk-need{font-size:11px;font-weight:700;color:#8a5a00;background:#FFF1D6;border-radius:4px;padding:1px 6px}
+  .tk-rec .tk-line{cursor:default}.tk-rec.edit .tk-line{cursor:pointer}
+  .tk-sched{font-size:12.5px;color:#6b7480;white-space:nowrap;text-align:right}
   .tk-strip{display:flex;gap:10px;align-items:center;padding:9px 14px;border-radius:10px;margin-bottom:12px;background:#F4F6FA;border:1px solid #e3e7ee;font-size:13.5px}
   .tk-strip.red{background:#FFF5F6;border-color:#FFC7CE}.tk-strip b{color:#1F3864}
-  .tk-tbl td{vertical-align:top}.tk-need{background:#FFF8E1}`;
+  .tk-undo{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1c2430;color:#fff;border-radius:10px;padding:10px 14px;font-size:13.5px;display:flex;gap:14px;align-items:center;box-shadow:0 6px 20px rgba(0,0,0,.2);z-index:999}
+  .tk-undo button{background:none;border:0;color:#9EC1FF;font-weight:700;cursor:pointer;font-size:13.5px}`;
   document.head.appendChild(st);
 
   let view = 'open', fOwner = '', fCo = '', tasks = [], templates = [];
+  const openIds = new Set();
+  const av = o => `<span class="tk-av tk-av-${e(o)}" title="${e(o)}">${e((o || '?')[0])}</span>`;
+  const AUTO_TXT = { grt_gc_upload: 'when the month is uploaded on the GRT tab', grt_dt_upload: 'when the month is uploaded on the GRT tab', grt_gc_filed: 'when every salon is marked filed', grt_dt_filed: 'when it is marked filed', grt_gc_paid: 'when every salon shows paid', grt_dt_paid: 'when it shows paid', chase_tie: 'when the Chase tab ties out and every entry is in QuickBooks' };
 
   function init() {
     const nav = $('tabs'), main = document.querySelector('main');
@@ -86,12 +123,10 @@
     badge(); if (window.TasksStrip) TasksStrip();
     if (show || !$('tab-tasks').classList.contains('hidden')) render();
   }
-  function dueNow() { const t = today(); return tasks.filter(x => x.status === 'open' && x.due_date <= t); }
   function badge() {
-    const n = dueNow().filter(x => x.owner !== 'Claude').length, c = $('tasksCount');
+    const t = today(), n = tasks.filter(x => x.status === 'open' && x.due_date <= t && x.owner !== 'Claude').length, c = $('tasksCount');
     if (c) { c.textContent = n; c.classList.toggle('hidden', !n); }
   }
-  // Daily Review strip (called by index.html after it renders Daily Review)
   window.TasksStrip = function () {
     const host = $('tab-todo'); if (!host || !tasks.length) return;
     let el = $('tkStrip'); if (!el) { el = document.createElement('div'); el.id = 'tkStrip'; }
@@ -100,75 +135,140 @@
     const open = tasks.filter(x => x.status === 'open' && x.owner !== 'Claude');
     const over = open.filter(x => x.due_date < t), tod = open.filter(x => x.due_date === t);
     const claudeLate = tasks.filter(x => x.status === 'open' && x.owner === 'Claude' && x.due_date < t);
-    if (!over.length && !tod.length && !claudeLate.length) { el.className = 'tk-strip'; el.innerHTML = `<b>Tasks</b> <span>nothing due today</span><a href="#tasks" data-gototasks style="margin-left:auto">Open Tasks →</a>`; }
-    else {
-      const mineN = mine ? open.filter(x => x.owner === mine && x.due_date <= t).length : 0;
-      el.className = 'tk-strip' + (over.length || claudeLate.length ? ' red' : '');
-      el.innerHTML = `<b>Tasks</b> <span>${over.length ? `<b style="color:#9C0006">${over.length} overdue</b> · ` : ''}${tod.length} due today${mine ? ` · ${mineN} yours` : ''}${claudeLate.length ? ` · <span style="color:#9C0006">${claudeLate.length} of Claude’s late</span>` : ''}</span><a href="#tasks" data-gototasks style="margin-left:auto">Open Tasks →</a>`;
-    }
+    const mineN = mine ? open.filter(x => x.owner === mine && x.due_date <= t).length : 0;
+    el.className = 'tk-strip' + (over.length || claudeLate.length ? ' red' : '');
+    el.innerHTML = `<b>Tasks</b> <span>${!over.length && !tod.length && !claudeLate.length ? 'nothing due today' : `${over.length ? `<b style="color:#B42318">${over.length} overdue</b> · ` : ''}${tod.length} due today${mine ? ` · ${mineN} yours` : ''}${claudeLate.length ? ` · <span style="color:#B42318">${claudeLate.length} of Claude’s late</span>` : ''}`}</span><a href="#tasks" data-gototasks style="margin-left:auto">Open Tasks →</a>`;
     el.querySelector('[data-gototasks]').onclick = ev => { ev.preventDefault(); document.querySelector('#tabs [data-tab=tasks]').click(); };
   };
 
-  function filtered(list) { return list.filter(x => (!fOwner || x.owner === fOwner) && (!fCo || x.company === fCo)); }
+  function dueLabel(iso, done) {
+    const t = today(), diff = Math.round((new Date(iso + 'T12:00:00') - new Date(t + 'T12:00:00')) / 864e5);
+    if (done) return { txt: fd(iso), cls: '' };
+    if (diff < 0) return { txt: diff === -1 ? '1 day late' : (-diff) + ' days late', cls: 'red' };
+    if (diff === 0) return { txt: 'Today', cls: 'today' };
+    if (diff === 1) return { txt: 'Tomorrow', cls: '' };
+    if (diff < 7) return { txt: new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long' }), cls: '' };
+    return { txt: new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), cls: '' };
+  }
+  const passOwner = x => !fOwner || x.owner === fOwner;
+  const passCo = x => !fCo || x.company === fCo;
+
   function render() {
     const sec = $('tab-tasks'); if (!sec) return;
-    const cos = [...new Set(templates.map(x => x.company))].sort((a, b) => (a === 'Cross-company') - (b === 'Cross-company') || 0);
-    let h = `<div class="card"><div class="tk-bar"><h2 style="margin:0">Tasks</h2>
-      <div class="subsw" style="margin:0 0 0 8px">${[['open', 'Open'], ['done', 'Done'], ['rec', 'Recurring']].map(([k, l]) => `<button type="button" data-tkv="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-      <span style="margin-left:auto;display:flex;gap:6px;align-items:center">
-        <select id="tkOwner"><option value="">Everyone</option>${OWNERS.map(o => `<option${fOwner === o ? ' selected' : ''}>${o}</option>`).join('')}</select>
+    const cos = [...new Set(templates.map(x => x.company))].sort((a, b) => (a === 'Cross-company') - (b === 'Cross-company'));
+    const nOpen = tasks.filter(x => x.status === 'open').length, nRec = templates.filter(x => x.active).length;
+    const pool = view === 'rec' ? templates.filter(x => x.active) : tasks.filter(x => x.status === (view === 'done' ? 'done' : 'open'));
+    const cnt = o => pool.filter(x => (!o || x.owner === o) && passCo(x)).length;
+    const action = view === 'rec' ? (isOwnerRole() ? '<button class="btn primary" data-tkedit="0">+ New recurring task</button>' : '') : '<button class="btn primary" id="tkAdd">+ Add task</button>';
+    let h = `<div class="card">
+      <div class="tk-head"><h2>Tasks</h2>
+        <div class="tk-seg">${[['open', 'Open', nOpen], ['done', 'Done', ''], ['rec', 'Recurring', nRec]].map(([k, l, n]) => `<button type="button" data-tkv="${k}" class="${view === k ? 'on' : ''}">${l}${n !== '' ? `<span class="n">${n}</span>` : ''}</button>`).join('')}</div>
+        <span class="tk-act">${action}</span></div>
+      <div class="tk-filt">
+        <button type="button" class="tk-chip all${!fOwner ? ' on' : ''}" data-tkown="">Everyone <span class="c">${cnt('')}</span></button>
+        ${OWNERS.map(o => `<button type="button" class="tk-chip${fOwner === o ? ' on' : ''}" data-tkown="${o}">${av(o)}${o}${o === myName() ? ' (me)' : ''} <span class="c">${cnt(o)}</span></button>`).join('')}
         <select id="tkCo"><option value="">All companies</option>${cos.map(c => `<option${fCo === c ? ' selected' : ''}>${e(c)}</option>`).join('')}</select>
-        ${view !== 'rec' ? '<button class="btn sm" id="tkAdd">+ One-off task</button>' : ''}</span></div>`;
-    if (view === 'open') h += openHtml(); else if (view === 'done') h += doneHtml(); else h += recHtml();
-    h += `</div>`;
-    sec.innerHTML = h;
+      </div>`;
+    h += view === 'open' ? openHtml() : view === 'done' ? doneHtml() : recHtml();
+    sec.innerHTML = h + '</div>';
     sec.querySelectorAll('[data-tkv]').forEach(b => b.onclick = () => { view = b.dataset.tkv; render(); });
-    $('tkOwner').onchange = ev => { fOwner = ev.target.value; render(); };
+    sec.querySelectorAll('[data-tkown]').forEach(b => b.onclick = () => { fOwner = b.dataset.tkown; render(); });
     $('tkCo').onchange = ev => { fCo = ev.target.value; render(); };
     if ($('tkAdd')) $('tkAdd').onclick = addOneOff;
-    sec.querySelectorAll('[data-tkdone]').forEach(cb => cb.onchange = () => markDone(+cb.dataset.tkdone, cb));
-    sec.querySelectorAll('[data-tkreopen]').forEach(b => b.onclick = () => reopen(+b.dataset.tkreopen));
-    sec.querySelectorAll('[data-tkhow]').forEach(b => b.onclick = () => b.closest('.tk-row').classList.toggle('open-how'));
-    sec.querySelectorAll('[data-tkedit]').forEach(b => b.onclick = () => editTemplate(+b.dataset.tkedit));
-  }
-  function row(x, opts) {
-    const t = today(), over = x.status === 'open' && x.due_date < t, tp = templates.find(y => y.id === x.template_id) || {};
-    const how = tp.how || '';
-    return `<div class="tk-row${over ? ' over' : ''}${x.status === 'done' ? ' done' : ''}">
-      ${x.status === 'open' ? `<input type="checkbox" data-tkdone="${x.id}" title="Mark done">` : '<span style="width:18px;flex:none;color:#0B6A0B;font-weight:700">✓</span>'}
-      <div class="tk-main"><div class="tk-t">${e(x.title)}</div>
-        <div class="tk-m">${e(x.company)} · <span class="tk-pill tk-p-${e(x.owner)}">${e(x.owner)}</span>${x.auto_key || x.owner === 'Claude' ? ' <span class="tk-auto">· closes itself</span>' : ''}${how ? ` · <a href="javascript:void 0" data-tkhow>how</a>` : ''}
-        ${x.status === 'done' ? ` · done ${fdt(x.done_at)} by ${e(PEOPLE[(x.done_email || '').toLowerCase()] || (x.done_email === 'claude' ? 'Claude' : x.done_email || ''))}${x.done_note ? ' — ' + e(x.done_note) : ''} · <a href="javascript:void 0" data-tkreopen="${x.id}">reopen</a>` : ''}</div>
-        ${how ? `<div class="tk-how">${e(how)}</div>` : ''}</div>
-      <div class="tk-due${over ? ' red' : ''}">${over ? 'Overdue · ' : ''}${fd(x.due_date)}</div></div>`;
-  }
-  function openHtml() {
-    const t = today(), wk = addDays(t, 7), list = filtered(tasks.filter(x => x.status === 'open'));
-    if (!list.length) return '<p class="hint">Nothing open. 🎉</p>';
-    const groups = [['Overdue', x => x.due_date < t, 'red'], ['Due today', x => x.due_date === t], ['Next 7 days', x => x.due_date > t && x.due_date <= wk], ['Later', x => x.due_date > wk]];
-    return groups.map(([n, f, cls]) => { const g = list.filter(f); return g.length ? `<div class="tk-grp ${cls || ''}">${n} · ${g.length}</div>` + g.map(x => row(x)).join('') : ''; }).join('');
-  }
-  function doneHtml() {
-    const list = filtered(tasks.filter(x => x.status === 'done')).sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
-    return list.length ? `<p class="hint">Done in the last 60 days.</p>` + list.map(x => row(x)).join('') : '<p class="hint">Nothing done in the last 60 days.</p>';
-  }
-  function recHtml() {
-    const list = templates.filter(x => (!fOwner || x.owner === fOwner) && (!fCo || x.company === fCo));
-    const need = list.filter(x => x.active && (!x.schedule || !x.schedule.type || x.schedule.type === 'none'));
-    let h = `<p class="hint">The recurring list. Each one makes its next task on its own${isOwnerRole() ? '; click Edit to change the owner, schedule or instructions' : ''}.${need.length ? ` <b style="color:#7F6000">${need.length} still need a date</b> — they won’t appear until one is set.` : ''}</p>`;
-    h += `<div class="scroll"><table class="tbl tk-tbl"><thead><tr><th>Company</th><th>Task</th><th>Owner</th><th>Schedule</th><th>Notes</th>${isOwnerRole() ? '<th></th>' : ''}</tr></thead><tbody>`;
-    list.forEach(x => { const nd = !x.schedule || x.schedule.type === 'none';
-      h += `<tr class="${nd && x.active ? 'tk-need' : ''}" style="${x.active ? '' : 'opacity:.5'}"><td class="small">${e(x.company)}</td><td><b>${e(x.title)}</b>${x.active ? '' : ' <span class="muted small">(off)</span>'}</td><td><span class="tk-pill tk-p-${e(x.owner)}">${e(x.owner)}</span></td><td class="small">${e(schedText(x.schedule))}</td><td class="small">${e(x.how || '')}</td>${isOwnerRole() ? `<td><button class="btn sm" data-tkedit="${x.id}">Edit</button></td>` : ''}</tr>`; });
-    return h + `</tbody></table></div>${isOwnerRole() ? '<p style="margin-top:8px"><button class="btn sm" data-tkedit="0">+ New recurring task</button></p>' : ''}`;
+    sec.querySelectorAll('[data-tkck]').forEach(b => b.onclick = ev => { ev.stopPropagation(); markDone(+b.dataset.tkck); });
+    sec.querySelectorAll('[data-tkun]').forEach(b => b.onclick = ev => { ev.stopPropagation(); reopen(+b.dataset.tkun); });
+    sec.querySelectorAll('[data-tkopen]').forEach(b => b.onclick = () => { const id = b.dataset.tkopen; openIds.has(id) ? openIds.delete(id) : openIds.add(id); b.closest('.tk-item').classList.toggle('open'); });
+    sec.querySelectorAll('[data-tkedit]').forEach(b => b.onclick = ev => { ev.stopPropagation(); editTemplate(+b.dataset.tkedit); });
+    sec.querySelectorAll('[data-tknote]').forEach(b => b.onclick = ev => { ev.preventDefault(); addNote(+b.dataset.tknote); });
+    sec.querySelectorAll('[data-tkmove]').forEach(b => b.onclick = ev => { ev.preventDefault(); moveDate(+b.dataset.tkmove); });
   }
 
-  async function markDone(id, cb) {
+  function item(x) {
+    const done = x.status === 'done', d = dueLabel(x.due_date, done), tp = templates.find(y => y.id === x.template_id) || {};
+    const auto = x.auto_key && AUTO_TXT[x.auto_key];
+    const sub = done
+      ? `Done ${fdt(x.done_at)} by ${e(PEOPLE[(x.done_email || '').toLowerCase()] || (x.done_email === 'claude' ? 'Claude' : x.done_email || ''))}${x.done_note ? ' — ' + e(x.done_note) : ''}`
+      : e(x.company);
+    const det = [
+      tp.how ? `<div class="how">${e(tp.how)}</div>` : '',
+      auto && !done ? `<div style="margin-bottom:6px">Closes automatically ${e(auto)}.</div>` : '',
+      tp.schedule ? `<div class="muted" style="margin-bottom:6px">${e(schedText(tp.schedule))} · ${e(x.owner)}</div>` : `<div class="muted" style="margin-bottom:6px">One-off · ${e(x.owner)}</div>`,
+      done ? `<a href="javascript:void 0" data-tkun="${x.id}">Reopen</a>` : `<a href="javascript:void 0" data-tknote="${x.id}">Done with a note…</a><a href="javascript:void 0" data-tkmove="${x.id}">Change due date</a>`,
+    ].join('');
+    const k = 't' + x.id;
+    return `<div class="tk-item${done ? ' dn' : ''}${openIds.has(k) ? ' open' : ''}"><div class="tk-line">
+      <button type="button" class="tk-ck${done ? ' dn' : ''}" ${done ? `data-tkun="${x.id}" title="Reopen"` : `data-tkck="${x.id}" title="Mark done"`}>✓</button>
+      <div class="tk-body" data-tkopen="${k}"><div class="tk-t">${e(x.title)}${auto && !done ? '<span class="tk-auto" title="Closes automatically">auto</span>' : ''}</div><div class="tk-sub">${sub}</div></div>
+      ${av(x.owner)}<span class="tk-due ${d.cls}">${d.txt}</span><span class="tk-chev" data-tkopen="${k}">▶</span></div>
+      <div class="tk-det">${det}</div></div>`;
+  }
+  const group = (name, list, cls) => list.length ? `<div class="tk-grp ${cls || ''}">${name}<span class="n">${list.length}</span></div><div class="tk-list">${list.map(item).join('')}</div>` : '';
+
+  function openHtml() {
+    const t = today(), wk = addDays(t, 7), list = tasks.filter(x => x.status === 'open' && passOwner(x) && passCo(x));
+    if (!list.length) return '<div class="tk-empty">Nothing open 🎉</div>';
+    return group('Overdue', list.filter(x => x.due_date < t), 'red') + group('Today', list.filter(x => x.due_date === t)) +
+      group('This week', list.filter(x => x.due_date > t && x.due_date <= wk)) + group('Later', list.filter(x => x.due_date > wk));
+  }
+  function doneHtml() {
+    const t = today(), y = addDays(t, -1), day = x => String(new Date(x.done_at).toLocaleDateString('en-CA'));
+    const list = tasks.filter(x => x.status === 'done' && passOwner(x) && passCo(x)).sort((a, b) => String(b.done_at).localeCompare(String(a.done_at)));
+    if (!list.length) return '<div class="tk-empty">Nothing done in the last 60 days.</div>';
+    return group('Today', list.filter(x => day(x) === t)) + group('Yesterday', list.filter(x => day(x) === y)) + group('Earlier (last 60 days)', list.filter(x => day(x) < y));
+  }
+  function recHtml() {
+    const list = templates.filter(x => passOwner(x) && passCo(x)), edit = isOwnerRole();
+    if (!list.length) return '<div class="tk-empty">No recurring tasks.</div>';
+    const cos = [...new Set(list.map(x => x.company))].sort((a, b) => (a === 'Cross-company') - (b === 'Cross-company'));
+    const need = list.filter(x => x.active && (!x.schedule || x.schedule.type === 'none')).length;
+    let h = need ? `<p class="hint" style="margin:12px 0 0">${need} still need a date — they won’t show up under Open until one is set.${edit ? ' Click a row to set it.' : ''}</p>` : '';
+    cos.forEach(c => {
+      const rows = list.filter(x => x.company === c);
+      h += `<div class="tk-grp">${e(c)}<span class="n">${rows.length}</span></div><div class="tk-list">` + rows.map(x => {
+        const nd = !x.schedule || x.schedule.type === 'none';
+        return `<div class="tk-item tk-rec${edit ? ' edit' : ''}"${x.active ? '' : ' style="opacity:.5"'}><div class="tk-line" ${edit ? `data-tkedit="${x.id}" title="Edit"` : ''}>
+          <div class="tk-body" style="cursor:inherit"><div class="tk-t">${e(x.title)}${x.auto_key && AUTO_TXT[x.auto_key] ? '<span class="tk-auto">auto</span>' : ''}${x.active ? '' : ' <span class="muted">(off)</span>'}</div>${x.how ? `<div class="tk-sub">${e(x.how)}</div>` : ''}</div>
+          ${av(x.owner)}<span class="tk-sched">${nd ? '<span class="tk-need">Needs a date</span>' : e(schedText(x.schedule))}</span>${edit ? '<span class="tk-chev">✎</span>' : ''}</div></div>`;
+      }).join('') + '</div>';
+    });
+    return h;
+  }
+
+  function undoBar(text, fn) {
+    document.querySelectorAll('.tk-undo').forEach(x => x.remove());
+    const b = document.createElement('div'); b.className = 'tk-undo'; b.innerHTML = `<span>${e(text)}</span><button type="button">Undo</button>`;
+    document.body.appendChild(b); const tm = setTimeout(() => b.remove(), 6000);
+    b.querySelector('button').onclick = () => { clearTimeout(tm); b.remove(); fn(); };
+  }
+  async function setDone(id, note) {
+    const { error } = await sb.from('acct_tasks').update({ status: 'done', done_at: new Date().toISOString(), done_email: me().email || null, done_note: note || null }).eq('id', id);
+    if (error) { toast('Couldn’t save: ' + error.message, 5000); return false; }
+    const x = tasks.find(y => y.id === id); if (x) Object.assign(x, { status: 'done', done_at: new Date().toISOString(), done_email: me().email, done_note: note || null });
+    badge(); render(); return true;
+  }
+  async function markDone(id) {
     const x = tasks.find(y => y.id === id); if (!x) return;
-    const note = (window.prompt('Done — add a note? (optional)', '') ?? null);
-    if (note === null) { cb.checked = false; return; }
-    const { error } = await sb.from('acct_tasks').update({ status: 'done', done_at: new Date().toISOString(), done_email: me().email || null, done_note: note.trim() || null }).eq('id', id);
-    if (error) { cb.checked = false; return toast('Couldn’t save: ' + error.message, 5000); }
-    toast('Done ✓'); load(true);
+    if (await setDone(id, null)) undoBar('Done: ' + x.title, () => reopen(id));
+  }
+  function addNote(id) {
+    const x = tasks.find(y => y.id === id); if (!x) return;
+    openModal(`<h2 style="margin-top:0">Mark done</h2><p class="muted" style="margin-top:-6px">${e(x.title)}</p>
+      <p><textarea id="tkN" rows="3" style="width:100%" placeholder="Note (e.g. paid 12/17, conf #1234)"></textarea></p>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="tkNx">Cancel</button><button class="btn primary" id="tkNs">Mark done</button></div>`);
+    $('tkNx').onclick = closeModal; setTimeout(() => $('tkN').focus(), 50);
+    $('tkNs').onclick = async () => { if (await setDone(id, $('tkN').value.trim())) closeModal(); };
+  }
+  function moveDate(id) {
+    const x = tasks.find(y => y.id === id); if (!x) return;
+    openModal(`<h2 style="margin-top:0">Change due date</h2><p class="muted" style="margin-top:-6px">${e(x.title)} — just this one. Edit the recurring task to change every month.</p>
+      <p><input type="date" id="tkMd" value="${x.due_date}"></p>
+      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="tkMx">Cancel</button><button class="btn primary" id="tkMs">Save</button></div>`);
+    $('tkMx').onclick = closeModal;
+    $('tkMs').onclick = async () => {
+      const { error } = await sb.from('acct_tasks').update({ due_date: $('tkMd').value }).eq('id', id);
+      if (error) return toast('Couldn’t save: ' + error.message, 5000);
+      closeModal(); load(true);
+    };
   }
   async function reopen(id) {
     const { error } = await sb.from('acct_tasks').update({ status: 'open', done_at: null, done_email: null, done_note: null }).eq('id', id);
@@ -177,7 +277,7 @@
   }
   function addOneOff() {
     const cos = [...new Set(templates.map(x => x.company))];
-    openModal(`<h2 style="margin-top:0">New one-off task</h2>
+    openModal(`<h2 style="margin-top:0">Add a task</h2><p class="muted" style="margin-top:-6px">A one-time task. For something that repeats, use Recurring → + New recurring task.</p>
       <p><label>Task<br><input id="tkT" style="width:100%"></label></p>
       <p style="display:flex;gap:10px;flex-wrap:wrap"><label>Company<br><select id="tkC">${cos.map(c => `<option>${e(c)}</option>`).join('')}</select></label>
       <label>Owner<br><select id="tkO">${OWNERS.map(o => `<option${o === myName() ? ' selected' : ''}>${o}</option>`).join('')}</select></label>

@@ -506,11 +506,13 @@ function renderReview() {
     <span class="chip ${stale ? 'bad' : 'ok'}" title="Invoice script → dashboard sync">${stale ? '⚠ Invoices not synced ' + ago(sy.last_push) : '● Invoices synced ' + ago(sy.last_push)}</span></div>`;
   if (!S.reviewsOk) html += `<div class="note">Daily sign-off isn’t switched on yet (one database change is waiting for Pranav’s approval). Everything else works.</div>`;
   // notes from Claude (suggestions / needs help)
-  const notes = (S.notes || []).filter(n => n.status === 'open' && (S.company === '' || !n.company || coList(n.company).includes(Number(S.company))));
+  const notes = (S.notes || []).filter(n => (n.status === 'open' || n.status === 'answered') && (S.company === '' || !n.company || coList(n.company).includes(Number(S.company))));
   if (notes.length) {
     html += `<details class="sec amber" data-key="claude" open><summary>From Claude <span class="n">${notes.length}</span><span class="why">things I need help with or could do better — bring these to Pranav</span></summary><div class="secbody">`;
-    notes.forEach(n => html += `<div class="note${n.kind === 'needs_help' ? '' : ' info'}" style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1"><b>${n.kind === 'needs_help' ? '🙋 Needs help' : n.kind === 'learned' ? '📘 Learned' : '💡 Suggestion'}${n.company ? ' · ' + esc(coName(n.company)) : ''}:</b> ${esc(n.title)}<div class="small" style="margin-top:4px">${esc(n.detail || '')}</div><div class="small muted" style="margin-top:4px">${fmtDT(n.created_at)}</div></div>
-      <div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div></div>`);
+    notes.forEach(n => html += `<div class="note${n.kind === 'needs_help' ? '' : ' info'}" style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1"><b>${n.kind === 'needs_help' ? '🙋 Needs help' : n.kind === 'learned' ? '📘 Learned' : '💡 Suggestion'}${n.company ? ' · ' + esc(coName(n.company)) : ''}:</b> ${esc(n.title)}<div class="small" style="margin-top:4px">${esc(n.detail || '')}</div><div class="small muted" style="margin-top:4px">${fmtDT(n.created_at)}</div>
+      ${n.status === 'answered' ? `<div class="small" style="margin-top:6px"><span class="chip warn">Answered — Claude will act on it</span> <b>${esc(firstName(n.handled_email || ''))}:</b> ${esc(n.handled_note || '')}</div>`
+        : `<div style="display:flex;gap:6px;margin-top:8px"><input class="inp" data-replybox="${n.id}" placeholder="Type your answer for Claude…" style="flex:1;min-width:0"><button class="btn sm primary" data-reply="${n.id}">Send answer</button></div>`}</div>
+      ${n.status === 'answered' ? '' : `<div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div>`}</div>`);
     html += `</div></details>`;
   }
   // company board
@@ -605,6 +607,13 @@ function wireReview() {
     btn.onclick = () => actMany(boxes.filter(b => b.checked).map(b => b.value), label);
   });
   wireRecon(root);
+  // Answer a "From Claude" note: saved as status 'answered'; Claude reads it on the next hourly check, acts, then marks it done (Pranav 2026-12-15).
+  root.querySelectorAll('[data-reply]').forEach(b => b.onclick = async () => {
+    const box = root.querySelector(`[data-replybox="${b.dataset.reply}"]`); const txt = (box && box.value || '').trim();
+    if (!txt) { toast('Type your answer first'); return; }
+    const { error } = await sb.from('acct_claude_notes').update({ status: 'answered', handled_by: S.me.user_id, handled_email: S.me.email, handled_at: new Date().toISOString(), handled_note: txt }).eq('id', b.dataset.reply);
+    if (error) return toast(error.message, 5000); await loadAll(); render(); toast('Answer sent — Claude will pick it up on the next check', 4000); });
+  root.querySelectorAll('[data-replybox]').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') root.querySelector(`[data-reply="${i.dataset.replybox}"]`)?.click(); });
   root.querySelectorAll('[data-note]').forEach(b => b.onclick = async () => {
     const note = b.dataset.st === 'done' ? (prompt_inline_note() || null) : null;
     const { error } = await sb.from('acct_claude_notes').update({ status: b.dataset.st, handled_by: S.me.user_id, handled_email: S.me.email, handled_at: new Date().toISOString(), handled_note: note }).eq('id', b.dataset.note);

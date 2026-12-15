@@ -368,7 +368,8 @@ const byCo = arr => S.company === '' ? arr : arr.filter(x => coList(x.company ||
 const UP_MAX = 25 * 1024 * 1024;
 const UP_OK = /\.(pdf|png|jpe?g|heic|heif|webp|csv|xlsx?|docx)$/i;
 const upStatus = u => u.status === 'new' ? '<span class="chip warn">Waiting for pickup</span>' : u.status === 'saved' ? '<span class="chip ok">In Invoice Staging</span>'
-  : u.status === 'duplicate' ? '<span class="chip">Already had it</span>' : `<span class="chip bad">${esc(u.status)}</span>`;
+  : u.status === 'duplicate' ? '<span class="chip">Already had it</span>' : u.status === 'deleted' ? '<span class="chip">Deleted</span>'
+  : u.status === 'delete_requested' ? '<span class="chip warn">Deleting — Claude will remove it</span>' : `<span class="chip bad">${esc(u.status)}</span>`;
 // From the 1st of each month: ask for last month's AMEX statement until one is uploaded for that month.
 async function checkAmexAlert() {
   const el = $('amexAlert'); if (!el) return; const mon = prevMonthLabel();
@@ -444,8 +445,19 @@ async function loadRecentUploads() {
   const { data, error } = await sb.from('acct_uploads').select('id,company,file_name,status,uploaded_email,uploaded_at,drive_link').order('id', { ascending: false }).limit(12);
   if (error) { el.innerHTML = `<li>${esc(error.message)}</li>`; return; }
   el.innerHTML = (data || []).length ? data.map(u => `<li><span>${u.drive_link ? `<a href="${esc(u.drive_link)}" target="_blank" rel="noopener">${esc(u.file_name)}</a>` : esc(u.file_name)}
-    <span class="muted"> · ${esc(coName(u.company))} · ${esc(firstName(u.uploaded_email))} · ${fmtDT(u.uploaded_at)}</span></span>${upStatus(u)}</li>`).join('') : '<li class="muted">Nothing uploaded yet.</li>';
+    <span class="muted"> · ${esc(coName(u.company))} · ${esc(firstName(u.uploaded_email))} · ${fmtDT(u.uploaded_at)}</span></span><span class="rowacts">${upStatus(u)}${['new', 'saved'].includes(u.status) ? `<button class="btn sm" data-updel="${u.id}" title="Uploaded by mistake? Remove it so it is not entered">Delete</button>` : ''}</span></li>`).join('') : '<li class="muted">Nothing uploaded yet.</li>';
+  el.querySelectorAll('[data-updel]').forEach(b => b.onclick = () => deleteUpload(b.dataset.updel));
 }
+// Delete an upload made by mistake. Not picked up yet → never reaches Invoice Staging. Already picked up → Claude
+// removes it from Invoice Staging (zz Duplicates) on the next hourly run and does not enter it (Pranav 2026-12-15).
+async function deleteUpload(id) {
+  const { data: u } = await sb.from('acct_uploads').select('id,status,file_name').eq('id', id).single();
+  if (!u || !['new', 'saved'].includes(u.status)) { toast('This upload can no longer be deleted here'); loadRecentUploads(); return; }
+  const status = u.status === 'new' ? 'deleted' : 'delete_requested';
+  const { error } = await sb.from('acct_uploads').update({ status, pick_note: 'Deleted on dashboard by ' + (S.me.email || '') + ' ' + new Date().toISOString() }).eq('id', id).eq('status', u.status);
+  if (error) return toast('Couldn’t delete: ' + error.message, 5000);
+  toast(status === 'deleted' ? 'Deleted — it will not be picked up' : 'Marked for deletion — Claude will remove it from Invoice Staging', 4000);
+  loadRecentUploads(); }
 $('btnUpload').onclick = () => openUpload();
 // Dropping a file anywhere on the page (while signed in) opens the upload box with it.
 document.addEventListener('dragover', e => { if (S.me && e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });

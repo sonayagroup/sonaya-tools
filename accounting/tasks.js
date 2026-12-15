@@ -304,13 +304,20 @@
       <label data-f="day">Day of month<br><input id="teDay" type="number" min="1" max="31" style="width:70px" value="${e(s.day || '')}"></label>
       <label data-f="dow">Weekday<br><select id="teDow">${DOW.slice(1).map((d, i) => `<option value="${i + 1}"${+s.dow === i + 1 ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
       <label data-f="anchor">A payroll date<br><input id="teAnc" type="date" value="${e(s.anchor || '')}"></label>
-      <label data-f="dates">Dates (MM-DD, comma)<br><input id="teDates" value="${e((s.dates || []).join(', '))}"></label>
+      <span data-f="dates" style="display:block;width:100%">Dates each year<div id="teDl"></div><a href="javascript:void 0" id="teDadd" style="font-size:12.5px">+ Add another date</a></span>
       <label data-f="date">Date<br><input id="teDate" type="date" value="${e(s.date || '')}"></label>
       <label data-f="roll">If weekend<br><select id="teRoll"><option value="prev"${s.roll !== 'next' ? ' selected' : ''}>Friday before</option><option value="next"${s.roll === 'next' ? ' selected' : ''}>Monday after</option></select></label></p>
       <p><label>How to do it / notes<br><textarea id="teH" rows="3" style="width:100%">${e(x.how || '')}</textarea></label></p>
       <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" id="teX">Cancel</button><button class="btn primary" id="teS">Save</button></div>`);
     const show = () => { const t = $('teY').value, need = { weekly: ['dow'], biweekly: ['anchor'], monthly: ['day', 'roll'], monthly_dow_after: ['day', 'dow'], yearly: ['dates', 'roll'], once: ['date'] }[t] || [];
       document.querySelectorAll('#modalBox [data-f]').forEach(l => l.style.display = need.includes(l.dataset.f) ? '' : 'none'); };
+    const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+    const dRow = v => { const [m, d] = (v || '01-01').split('-').map(Number); const r = document.createElement('div'); r.className = 'te-dr'; r.style.cssText = 'display:flex;gap:6px;align-items:center;margin:4px 0';
+      r.innerHTML = `<select class="te-m">${MON.map((x, i) => `<option value="${i + 1}"${i + 1 === m ? ' selected' : ''}>${x}</option>`).join('')}</select><select class="te-d">${Array.from({ length: 31 }, (_, i) => `<option${i + 1 === d ? ' selected' : ''}>${i + 1}</option>`).join('')}</select><a href="javascript:void 0" title="Remove" style="color:#B42318;text-decoration:none;font-size:16px">×</a>`;
+      r.querySelector('a').onclick = () => { if (document.querySelectorAll('#teDl .te-dr').length > 1) r.remove(); };
+      $('teDl').appendChild(r); };
+    (s.dates && s.dates.length ? s.dates : [null]).forEach(dRow);
+    $('teDadd').onclick = () => dRow(null);
     $('teY').onchange = show; show();
     $('teX').onclick = closeModal;
     $('teS').onclick = async () => {
@@ -319,7 +326,7 @@
       if (t === 'biweekly') { if (!$('teAnc').value) return toast('Pick one payroll date', 2500); sc.anchor = $('teAnc').value; }
       if (t === 'monthly') { sc.day = +$('teDay').value; if (!sc.day) return toast('Day of month?', 2500); if ($('teRoll').value === 'next') sc.roll = 'next'; }
       if (t === 'monthly_dow_after') { sc.day = +$('teDay').value; sc.dow = +$('teDow').value; }
-      if (t === 'yearly') { sc.dates = $('teDates').value.split(',').map(z => z.trim()).filter(z => /^\d\d-\d\d$/.test(z)); if (!sc.dates.length) return toast('Dates as MM-DD', 2500); if ($('teRoll').value === 'next') sc.roll = 'next'; }
+      if (t === 'yearly') { sc.dates = [...new Set([...document.querySelectorAll('#teDl .te-dr')].map(r => String(r.querySelector('.te-m').value).padStart(2, '0') + '-' + String(r.querySelector('.te-d').value).padStart(2, '0')))].sort(); if (!sc.dates.length) return toast('Pick a date', 2500); if ($('teRoll').value === 'next') sc.roll = 'next'; }
       if (t === 'once') { if (!$('teDate').value) return toast('Pick the date', 2500); sc.date = $('teDate').value; }
       const row = { title: $('teT').value.trim(), company: $('teC').value.trim(), owner: $('teO').value, schedule: sc, how: $('teH').value.trim() || null, active: $('teA').value === '1', updated_at: new Date().toISOString(), updated_email: me().email || null };
       if (!row.title || !row.company) return toast('Task and company are needed', 2500);

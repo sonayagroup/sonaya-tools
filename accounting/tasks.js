@@ -66,7 +66,6 @@
       const hs = $('histSw'); if (hs) hs.classList.add('hidden');
       const sel = $('selCompany'); if (sel && sel.parentElement) sel.parentElement.classList.add('hidden');
       try { history.replaceState(null, '', '#tasks'); } catch (er) {}
-      if (fOwner === '' && myName()) fOwner = myName();
       load(true);
     });
     nav.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b && b !== btn) { sec.classList.add('hidden'); const sel = $('selCompany'); if (sel && sel.parentElement && b.dataset.tab !== 'cam' && b.dataset.tab !== 'users') sel.parentElement.classList.remove('hidden'); } }, true);
@@ -113,7 +112,7 @@
   function filtered(list) { return list.filter(x => (!fOwner || x.owner === fOwner) && (!fCo || x.company === fCo)); }
   function render() {
     const sec = $('tab-tasks'); if (!sec) return;
-    const cos = [...new Set(templates.map(x => x.company))];
+    const cos = [...new Set(templates.map(x => x.company))].sort((a, b) => (a === 'Cross-company') - (b === 'Cross-company') || 0);
     let h = `<div class="card"><div class="tk-bar"><h2 style="margin:0">Tasks</h2>
       <div class="subsw" style="margin:0 0 0 8px">${[['open', 'Open'], ['done', 'Done'], ['rec', 'Recurring']].map(([k, l]) => `<button type="button" data-tkv="${k}" class="${view === k ? 'on' : ''}">${l}</button>`).join('')}</div>
       <span style="margin-left:auto;display:flex;gap:6px;align-items:center">

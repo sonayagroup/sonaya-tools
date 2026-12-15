@@ -109,6 +109,7 @@ tbody tr.clickrow{cursor:pointer}
 .oos-item .hd{font-weight:700;color:var(--ink);font-size:13.5px;margin-bottom:3px}
 .oos-item .meta{font-size:12.5px;color:var(--muted);margin-bottom:8px}
 .oos-item textarea{width:100%;min-height:56px;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font:inherit;font-size:13px;resize:vertical;background:#fcfdfe}
+.dkn-saved-tag.dkn-part{background:#fff4dc!important;color:#8a5a00!important}.oos-item textarea.dkn-need{border-color:#e9a049;background:#fffaf0}
 .oos-item textarea:focus{outline:none;border-color:var(--blue);background:#fff}
 .oos-ok{background:#f0faf4;border:1px solid #cdeede;border-left:4px solid var(--green);border-radius:9px;padding:11px 14px;color:var(--blue-dk);font-size:13px;font-weight:600}
 .oos-neutral{background:#fbfaf3;border:1px solid #ece7cf;border-left:4px solid var(--amber);border-radius:9px;padding:11px 14px;color:#7a6a2f;font-size:13px}
@@ -2866,6 +2867,12 @@ function dknGap(sid,dd){const D0=(DATA.days||{})[dd];if(!D0)return null;const s=
   const k=typeof sv.kpi_flags==="string"?safeParse(sv.kpi_flags):(sv.kpi_flags||{}),t=typeof sv.stylist_flags==="string"?safeParse(sv.stylist_flags):(sv.stylist_flags||{});
   const miss=salonFlags.filter(f=>!String(k[f.metric]||"").trim()).map(f=>f.label).concat(styFlags.filter(f=>!String(t[f.name]||"").trim()).map(f=>f.name));
   return {need:salonFlags.length+styFlags.length,missing:miss};}
+// Header tag: green only when every flag has a note; amber "n of m" while some are still blank (Pranav 12/15).
+function dknStatus(sid,dt){const tag=$("#dknSavedTag");if(!tag)return;const g=dknGap(sid,dt),sv=dailyKpiNotes[sid+"|"+dt];
+  if(!g||!g.need){tag.style.display=sv?"inline-block":"none";tag.className="dkn-saved-tag";tag.textContent="✓ Notes saved";return;}
+  const done=g.need-g.missing.length;tag.style.display="inline-block";
+  if(!g.missing.length){tag.className="dkn-saved-tag";tag.textContent="✓ All "+g.need+" notes saved";}
+  else{tag.className="dkn-saved-tag dkn-part";tag.textContent=done+" of "+g.need+" saved · "+g.missing.length+" still needed";}}
 function renderDailyKpiNotes(){
   const card=$("#dailyKpiNotesCard"),host=$("#dknFlags");
   if(!card||!host)return;
@@ -2882,7 +2889,6 @@ function renderDailyKpiNotes(){
   if(totalFlags===0&&!s&&!styRows.length){card.style.display="none";return;}
   card.style.display="";
   const hasSaved=Object.keys(kpiSaved).length>0||Object.keys(stySaved).length>0;
-  const stag=$("#dknSavedTag");if(stag)stag.style.display=hasSaved?"inline-block":"none";
   let h='<div class="oos-wrap">';
   h+='<div class="oos-h">📉 Salon KPIs out of standard'+(salonFlags.length?' <span class="oos-badge">'+salonFlags.length+'</span>':'')+'</div>';
   if(!s)h+='<div class="oos-neutral">No salon data for '+fmtDate(dt)+'.</div>';
@@ -2890,7 +2896,7 @@ function renderDailyKpiNotes(){
   else salonFlags.forEach(f=>{
     h+='<div class="oos-item"><div class="hd">'+esc(f.label)+' — '+esc(f.reason)+'</div>'
       +'<div class="meta">Explain why this KPI was out of standard.</div>'
-      +'<textarea data-dkn data-cat="kpi" data-key="'+esc(f.metric)+'" placeholder="Explanation…">'+esc(kpiSaved[f.metric]||"")+'</textarea></div>';
+      +'<textarea data-dkn data-cat="kpi" data-key="'+esc(f.metric)+'" placeholder="Explanation… (required)"'+(hasSaved&&!String(kpiSaved[f.metric]||"").trim()?' class="dkn-need"':'')+'>'+esc(kpiSaved[f.metric]||"")+'</textarea></div>';
   });
   h+='<div class="oos-h">🚩 Stylists out of standard'+(styFlags.length?' <span class="oos-badge">'+styFlags.length+'</span>':'')+'</div>';
   if(!styRows.length)h+='<div class="oos-neutral">No stylist data for '+fmtDate(dt)+'.</div>';
@@ -2898,18 +2904,22 @@ function renderDailyKpiNotes(){
   else styFlags.forEach(f=>{
     h+='<div class="oos-item"><div class="hd">'+esc(f.name)+'</div>'
       +'<div class="meta">Out of standard: '+esc(f.reasons.join(" · "))+'</div>'
-      +'<textarea data-dkn data-cat="sty" data-key="'+esc(f.name)+'" placeholder="What are you doing to address this?">'+esc(stySaved[f.name]||"")+'</textarea></div>';
+      +'<textarea data-dkn data-cat="sty" data-key="'+esc(f.name)+'" placeholder="What are you doing to address this? (required)"'+(hasSaved&&!String(stySaved[f.name]||"").trim()?' class="dkn-need"':'')+'>'+esc(stySaved[f.name]||"")+'</textarea></div>';
   });
   h+='</div>';
   host.innerHTML=h;
   $("#dknMsg").textContent=hasSaved?"Last saved "+new Date(saved.updated_at).toLocaleString():"";
+  dknStatus(sid,dt);
 }
 $("#dknSave").onclick=()=>{
   if(!current||!curDate)return;
   const m=$("#dknMsg");m.textContent="Saving…";m.style.color="var(--muted)";
   saveDailyKpiNote(current,curDate).then(r=>{
-    m.textContent="✓ Saved";m.style.color=GREEN;
-    const st=$("#dknSavedTag");if(st)st.style.display="inline-block";
+    const g=dknGap(current,curDate);
+    if(g&&g.missing.length){m.textContent="Saved — "+g.missing.length+" of "+g.need+" flags still need a note: "+g.missing.join(", ");m.style.color=AMBER;}
+    else{m.textContent="✓ Saved — every flag has a note";m.style.color=GREEN;}
+    document.querySelectorAll('#dknFlags textarea[data-dkn]').forEach(t=>t.classList.toggle("dkn-need",!t.value.trim()));
+    dknStatus(current,curDate);
   }).catch(e=>{m.textContent="Error: "+e.message;m.style.color=RED;});
 };
 

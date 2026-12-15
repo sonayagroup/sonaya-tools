@@ -294,7 +294,7 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [t, p, l, r, i, s, h, rv, cn] = await Promise.all([
+  const [t, p, l, r, i, s, h, rv, cn, dp] = await Promise.all([
     sb.from('acct_todo').select('*').order('ord').order('due', { nullsFirst: false }),
     sb.from('acct_actions').select('key,done,answer,created_email,created_at,applied_at').or('applied_at.is.null,done.eq.true'),
     sb.from('acct_log').select('*').order('logged_at', { ascending: false }).limit(800),
@@ -304,7 +304,9 @@ async function loadAll() {
     sb.from('acct_actions').select('*').order('created_at', { ascending: false }).limit(1000),
     sb.from('acct_reviews').select('*').order('reviewed_at', { ascending: false }).limit(500),
     sb.from('acct_claude_notes').select('*').order('created_at', { ascending: false }).limit(300),
+    sb.from('dt_deposit_check').select('*').eq('matches', false).order('business_date', { ascending: true }).limit(400),
   ]);
+  S.dep = (dp && !dp.error && dp.data) || []; S.depOk = !(dp && dp.error);
   S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || []; S.reviewsOk = !rv.error; S.reviews = rv.data || []; S.notes = cn.data || [];
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
   // A row that was checked off (done) and already picked up by the routing pass stays closed — never re-show it as open (fix 2026-12-14)
@@ -492,27 +494,26 @@ function coStats(i) {
   const bank = mine(S.items).filter(x => x.status === 'open' && KIND[x.kind]); const gm = mine(S.items).filter(x => x.status === 'waiting_gm').length;
   const runs = mine(S.runs); const lastRun = runs[0] ? runs[0].run_at : null;
   const rev = S.reviews.find(r => r.review_date === todayDen() && coList(r.company).includes(i));
-  return { q: td.filter(x => x.ord === 1).length, alerts: td.filter(x => x.ord === 5).length, links: td.filter(x => x.ord === 3).length,
-    bills: td.filter(x => x.ord === 2).length, bank: bank.length, gm, lastRun, rev, open: td.length + bank.length };
+  const dep = i === DT_IDX ? (S.dep || []).filter(x => x.status === 'open').length : 0;
+  return { dep, q: td.filter(x => x.ord === 1).length, alerts: td.filter(x => x.ord === 5).length, links: td.filter(x => x.ord === 3).length,
+    bills: td.filter(x => x.ord === 2).length, bank: bank.length, gm, lastRun, rev, open: td.length + bank.length + dep };
 }
 function renderReview() {
   const today = todayDen();
   const stats = COMPANIES.map((c, i) => ({ i, ...coStats(i) }));
   const reviewed = stats.filter(s => s.rev).length, total = COMPANIES.length;
   const sy = S.sync || {}, stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
-  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length;
+  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length;
   let html = `<div class="dr-top"><h1>Daily review · ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Denver' })}</h1>
     <div class="prog"><div class="small muted" style="margin-bottom:4px"><b style="color:var(--ink)">${reviewed} of ${total}</b> companies reviewed today · ${allOpen} open item(s)</div><div class="bar"><i style="width:${Math.round(reviewed / total * 100)}%"></i></div></div>
     <span class="chip ${stale ? 'bad' : 'ok'}" title="Invoice script → dashboard sync">${stale ? '⚠ Invoices not synced ' + ago(sy.last_push) : '● Invoices synced ' + ago(sy.last_push)}</span></div>`;
   if (!S.reviewsOk) html += `<div class="note">Daily sign-off isn’t switched on yet (one database change is waiting for Pranav’s approval). Everything else works.</div>`;
   // notes from Claude (suggestions / needs help)
-  const notes = (S.notes || []).filter(n => (n.status === 'open' || n.status === 'answered') && (S.company === '' || !n.company || coList(n.company).includes(Number(S.company))));
+  const notes = (S.notes || []).filter(n => n.status === 'open' && (S.company === '' || !n.company || coList(n.company).includes(Number(S.company))));
   if (notes.length) {
     html += `<details class="sec amber" data-key="claude" open><summary>From Claude <span class="n">${notes.length}</span><span class="why">things I need help with or could do better — bring these to Pranav</span></summary><div class="secbody">`;
-    notes.forEach(n => html += `<div class="note${n.kind === 'needs_help' ? '' : ' info'}" style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1"><b>${n.kind === 'needs_help' ? '🙋 Needs help' : n.kind === 'learned' ? '📘 Learned' : '💡 Suggestion'}${n.company ? ' · ' + esc(coName(n.company)) : ''}:</b> ${esc(n.title)}<div class="small" style="margin-top:4px">${esc(n.detail || '')}</div><div class="small muted" style="margin-top:4px">${fmtDT(n.created_at)}</div>
-      ${n.status === 'answered' ? `<div class="small" style="margin-top:6px"><span class="chip warn">Answered — Claude will act on it</span> <b>${esc(firstName(n.handled_email || ''))}:</b> ${esc(n.handled_note || '')}</div>`
-        : `<div style="display:flex;gap:6px;margin-top:8px"><input class="inp" data-replybox="${n.id}" placeholder="Type your answer for Claude…" style="flex:1;min-width:0"><button class="btn sm primary" data-reply="${n.id}">Send answer</button></div>`}</div>
-      ${n.status === 'answered' ? '' : `<div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div>`}</div>`);
+    notes.forEach(n => html += `<div class="note${n.kind === 'needs_help' ? '' : ' info'}" style="display:flex;gap:12px;align-items:flex-start"><div style="flex:1"><b>${n.kind === 'needs_help' ? '🙋 Needs help' : n.kind === 'learned' ? '📘 Learned' : '💡 Suggestion'}${n.company ? ' · ' + esc(coName(n.company)) : ''}:</b> ${esc(n.title)}<div class="small" style="margin-top:4px">${esc(n.detail || '')}</div><div class="small muted" style="margin-top:4px">${fmtDT(n.created_at)}</div></div>
+      <div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div></div>`);
     html += `</div></details>`;
   }
   // company board
@@ -522,7 +523,7 @@ function renderReview() {
     const late = bankLate(s.i, s.lastRun); const hot = s.bank || s.q, cls = (s.rev && !s.open ? 'done' : hot ? 'hot' : s.open ? 'has' : s.rev ? 'done' : '') + (late && !hot ? ' late' : '');
     const bankAge = s.lastRun ? Math.floor((Date.now() - new Date(s.lastRun)) / 86400000) : null;
     html += `<button class="tile ${cls}${String(s.i) === S.company ? ' sel' : ''}" data-co="${s.i}"${late ? ` title="Bank not updated since its scheduled day (${late})"` : ''}><span class="nm">${esc(tileName(s.i)[0])}<span class="sub">${esc(tileName(s.i)[1])}</span></span><span class="ct">
-      ${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
+      ${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} over/short</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
       <span class="ft">${s.rev ? `<b style="color:var(--green)">✓ ${new Date(s.rev.reviewed_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} ${esc(firstName(s.rev.reviewed_email))}</b>` : 'Not reviewed'} · bank ${bankAge === null ? '—' : bankAge === 0 ? 'today' : bankAge + 'd'}</span></button>`;
   });
   html += `</div>`;
@@ -569,12 +570,13 @@ function renderReview() {
     if (sec.id === 'bank') { html += gmSection(gmList, true); gmDone = true; }
   });
   if (!gmDone) html += gmSection(gmList, true);
+  const depH = depSection(true); if (depH) { html += depH; any = true; }
   const waiting = rows.filter(r => r.ord === 4).length;
   if (!any) html += `<div class="card"><h2>${sel === null ? 'Nothing open anywhere 🎉' : 'Nothing open for this company 🎉'}</h2><p class="hint">${sel !== null && !(st && st.rev) ? 'Click “Mark reviewed for today” above to sign it off.' : 'New invoices show up within about 15 minutes of arriving.'}</p></div>`;
   if (waiting) html += `<p class="small muted">${waiting} answered question(s) waiting for Claude’s next routing pass — nothing to do.</p>`;
   html += `<p class="small muted">Shortcuts: <kbd>N</kbd> next company · <kbd>A</kbd> all companies · <kbd>R</kbd> mark reviewed · <kbd>/</kbd> search invoices</p>`;
   $('tab-todo').innerHTML = html;
-  wireReview();
+  wireReview(); wireDep($('tab-todo'));
 }
 function wireReview() {
   const root = $('tab-todo');
@@ -607,13 +609,6 @@ function wireReview() {
     btn.onclick = () => actMany(boxes.filter(b => b.checked).map(b => b.value), label);
   });
   wireRecon(root);
-  // Answer a "From Claude" note: saved as status 'answered'; Claude reads it on the next hourly check, acts, then marks it done (Pranav 2026-12-15).
-  root.querySelectorAll('[data-reply]').forEach(b => b.onclick = async () => {
-    const box = root.querySelector(`[data-replybox="${b.dataset.reply}"]`); const txt = (box && box.value || '').trim();
-    if (!txt) { toast('Type your answer first'); return; }
-    const { error } = await sb.from('acct_claude_notes').update({ status: 'answered', handled_by: S.me.user_id, handled_email: S.me.email, handled_at: new Date().toISOString(), handled_note: txt }).eq('id', b.dataset.reply);
-    if (error) return toast(error.message, 5000); await loadAll(); render(); toast('Answer sent — Claude will pick it up on the next check', 4000); });
-  root.querySelectorAll('[data-replybox]').forEach(i => i.onkeydown = e => { if (e.key === 'Enter') root.querySelector(`[data-reply="${i.dataset.replybox}"]`)?.click(); });
   root.querySelectorAll('[data-note]').forEach(b => b.onclick = async () => {
     const note = b.dataset.st === 'done' ? (prompt_inline_note() || null) : null;
     const { error } = await sb.from('acct_claude_notes').update({ status: b.dataset.st, handled_by: S.me.user_id, handled_email: S.me.email, handled_at: new Date().toISOString(), handled_note: note }).eq('id', b.dataset.note);
@@ -710,6 +705,42 @@ function gmSection(list, wrapDetails) { if (!list.length) return '';
   h += `</tbody></table></div>`;
   return wrapDetails ? `<details class="sec amber" data-key="gm" open><summary>Waiting on GM <span class="n">${list.length}</span><span class="why">cash differences you asked a GM about — resolve when they answer</span></summary><div class="secbody">${h}</div></details>`
     : `<div class="card"><h2>Waiting on GM (${list.length})</h2><p class="hint">Cash differences someone asked the GM about. When the GM answers, click Resolve and enter the confirmed amount.</p>${h}</div>`; }
+// ----- GM-reported deposit differences (Del Taco GM checklist → dt_deposit_check) — Pranav 2026-12-15 -----
+const DT_IDX = COMPANIES.findIndex(c => /Patel DT/.test(c[0]));
+const DT_STORE = { '726': 'Montgomery', '898': 'Coors', '1029': 'Central', '1056': 'Los Lunas', '1153': 'Rio Rancho', '1187': 'Alamogordo', '1205': 'Gallup', '1357': 'T or C', '1364': 'Bernalillo', '1391': 'Gibson' };
+const depShow = () => S.company === '' || Number(S.company) === DT_IDX;
+function depSection(wrapDetails) {
+  if (!depShow()) return '';
+  const open = (S.dep || []).filter(x => x.status === 'open');
+  const done = (S.dep || []).filter(x => x.status === 'adjusted').sort((a, b) => String(b.adjusted_at).localeCompare(String(a.adjusted_at))).slice(0, 20);
+  if (!open.length && !(done.length && !wrapDetails)) return '';
+  const net = open.reduce((a, x) => a + (x.over_short != null ? Number(x.over_short) : 0), 0);
+  let h = '';
+  if (open.length) {
+    h += `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Day off</th><th class="n">POS deposit</th><th class="n">Actually deposited</th><th class="n">Over / short</th><th>Reported</th><th>GM note</th><th></th></tr></thead><tbody>`;
+    open.forEach(x => { const os = x.over_short != null ? Number(x.over_short) : null;
+      h += `<tr><td><b>${esc(x.store_id)}</b> ${esc(DT_STORE[x.store_id] || '')}</td><td class="nw"><b>${fmtD(x.business_date)}</b></td><td class="n">${money(x.pos_amount)}</td><td class="n">${money(x.actual_amount)}</td>
+        <td class="n" style="font-weight:700${os != null && os < 0 ? ';color:#B00020' : ''}">${os == null ? '' : (os < 0 ? 'Short ' : 'Over ') + money(Math.abs(os))}</td>
+        <td class="small">${x.submitted_by ? esc(x.submitted_by) + ' · ' : ''}${fmtD(x.checklist_date)}</td><td class="small muted nt"><span class="clip">${esc(x.note || '')}</span></td>
+        <td><div class="rowacts"><button class="btn sm good" data-depadj="${x.id}" title="You booked the manual Cash Over/Short entry in QuickBooks">Adjusted ✓</button></div></td></tr>`; });
+    h += `</tbody></table></div><p class="small muted" style="margin:6px 0 0">Net ${net < 0 ? 'short' : 'over'} ${money(Math.abs(net))} across ${open.length} day(s). Book each difference to Cash Over/Short in Del Taco – Patel DT LLC for the day shown, then click <b>Adjusted</b>.</p>`;
+  } else h += `<p class="hint">Nothing waiting. GMs report a deposit that didn’t match the POS from their daily checklist.</p>`;
+  if (done.length && !wrapDetails) h += `<details class="notes"><summary>Recently adjusted (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.store_id)} ${esc(DT_STORE[x.store_id] || '')} · ${fmtD(x.business_date)} · ${x.over_short != null ? (Number(x.over_short) < 0 ? 'short ' : 'over ') + money(Math.abs(x.over_short)) : money(x.actual_amount)} <span class="muted">(${esc(firstName(x.adjusted_by || ''))} ${fmtD(x.adjusted_at)})</span> <button class="btn sm" data-depundo="${x.id}">Undo</button></li>`).join('')}</ul></details>`;
+  const why = 'GMs said the bank deposit didn’t match the POS — each day needs a manual Over/Short adjustment';
+  return wrapDetails ? `<details class="sec amber" data-key="dep" open><summary>Deposit over/short from GMs <span class="n">${open.length}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
+    : `<div class="card"><h2>Deposit over/short reported by GMs (${open.length})</h2><p class="hint">${why}. These come from the “Deposit matches POS” item on the Del Taco GM checklist.</p>${h}</div>`;
+}
+async function depSet(id, adjusted) {
+  const upd = adjusted ? { status: 'adjusted', adjusted_by: S.me.email, adjusted_at: new Date().toISOString() } : { status: 'open', adjusted_by: null, adjusted_at: null };
+  const { error } = await sb.from('dt_deposit_check').update(upd).eq('id', id);
+  if (error) return toast('Couldn’t save: ' + error.message, 5000);
+  await loadAll(); render(); toast(adjusted ? 'Marked adjusted' : 'Moved back to open');
+}
+function wireDep(root) {
+  root.querySelectorAll('[data-depadj]').forEach(b => b.onclick = () => { b.disabled = true; depSet(b.dataset.depadj, true); });
+  root.querySelectorAll('[data-depundo]').forEach(b => b.onclick = () => depSet(b.dataset.depundo, false));
+  root.querySelectorAll('details.sec[data-key="dep"] .clip').forEach(c => c.onclick = () => c.classList.toggle('open'));
+}
 function wireRecon(root) {
   root.querySelectorAll('[data-res]').forEach(b => b.onclick = () => resolveBank(b.dataset.res));
   root.querySelectorAll('[data-gm]').forEach(b => b.onclick = () => setGM(b.dataset.gm, true));
@@ -744,7 +775,8 @@ function renderBank() {
     html += `</tbody></table></div></div>`;
   }
   const gmB = items.filter(x => x.status === 'waiting_gm'); html += gmSection(gmB, false);
-  if (!open.length && !pend.length && !gmB.length) html += `<div class="card"><h2>Nothing open</h2><p class="hint">${runs.length ? 'Every flagged item has been resolved.' : 'No bank clearing has been run yet.'}</p></div>`;
+  const depB = depSection(false); html += depB;
+  if (!open.length && !pend.length && !gmB.length && !depB) html += `<div class="card"><h2>Nothing open</h2><p class="hint">${runs.length ? 'Every flagged item has been resolved.' : 'No bank clearing has been run yet.'}</p></div>`;
   if (Object.keys(latest).length) {
     html += `<div class="card"><h2>Latest run per account</h2><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Account</th><th>When</th><th>Period</th><th class="n">Bank txns</th><th class="n">Newly cleared</th><th class="n">Already cleared</th><th class="n">Flagged</th></tr></thead><tbody>`;
     Object.values(latest).sort((a, b) => coSort(a.company) - coSort(b.company)).forEach(r => html += `<tr><td>${esc(coName(r.company))}</td><td>${esc(r.bank_account || '')}</td><td>${fmtDT(r.run_at)}</td><td>${fmtD(r.period_start)} – ${fmtD(r.period_end)}</td><td class="n">${r.bank_count ?? ''}</td><td class="n">${r.cleared_count ?? ''}</td><td class="n">${r.already_cleared ?? ''}</td><td class="n">${(r.missing_in_qbo || 0) + (r.missing_in_bank || 0) + (r.amount_mismatch || 0)}</td></tr>`);
@@ -753,7 +785,7 @@ function renderBank() {
   const done = items.filter(x => x.status === 'resolved').slice(0, 30);
   if (done.length) { html += `<details class="notes"><summary>Recently resolved (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.company)} · ${fmtD(x.txn_date)} · ${esc(x.description)} ${money(x.amount)} — ${esc(x.resolution || '')}${x.applied_note ? ' · <i>Claude: ' + esc(x.applied_note) + '</i>' : ''} <span class="muted">(${esc((x.resolved_email || '').split('@')[0])} ${fmtD(x.resolved_at)})</span></li>`).join('')}</ul></details>`; }
   $('tab-bank').innerHTML = html;
-  wireRecon($('tab-bank'));
+  wireRecon($('tab-bank')); wireDep($('tab-bank'));
   checkAmexAlert();
   $('tab-bank').querySelectorAll('[data-upl]').forEach(b => b.onclick = () => { openUpload(); setTimeout(() => $('upKindPay') && $('upKindPay').click(), 50); });
   $('tab-bank').querySelectorAll('[data-undo]').forEach(b => b.onclick = async () => {

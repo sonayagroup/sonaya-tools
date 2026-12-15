@@ -304,7 +304,7 @@
       <label data-f="day">Day of month<br><input id="teDay" type="number" min="1" max="31" style="width:70px" value="${e(s.day || '')}"></label>
       <label data-f="dow">Weekday<br><select id="teDow">${DOW.slice(1).map((d, i) => `<option value="${i + 1}"${+s.dow === i + 1 ? ' selected' : ''}>${d}</option>`).join('')}</select></label>
       <label data-f="anchor">A payroll date<br><input id="teAnc" type="date" value="${e(s.anchor || '')}"></label>
-      <span data-f="dates" style="display:block;width:100%">Dates each year<div id="teDl"></div><a href="javascript:void 0" id="teDadd" style="font-size:12.5px">+ Add another date</a></span>
+      <span data-f="dates" style="display:block;flex-basis:100%">Dates each year<div id="teDl"></div><a href="javascript:void 0" id="teDadd" style="font-size:12.5px">+ Add another date</a></span>
       <label data-f="date">Date<br><input id="teDate" type="date" value="${e(s.date || '')}"></label>
       <label data-f="roll">If weekend<br><select id="teRoll"><option value="prev"${s.roll !== 'next' ? ' selected' : ''}>Friday before</option><option value="next"${s.roll === 'next' ? ' selected' : ''}>Monday after</option></select></label></p>
       <p><label>How to do it / notes<br><textarea id="teH" rows="3" style="width:100%">${e(x.how || '')}</textarea></label></p>

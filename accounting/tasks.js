@@ -429,7 +429,12 @@
       if (!row.owner) return toast('Choose an owner', 2500);
       const q = id ? sb.from('acct_task_templates').update(row).eq('id', id) : sb.from('acct_task_templates').insert({ ...row, sort: 1000 });
       const { error } = await q; if (error) return toast('Couldn’t save: ' + error.message, 5000);
-      if (id) await sb.from('acct_tasks').update({ owner: row.owner }).eq('template_id', id).eq('status', 'open');
+      if (id) {
+        await sb.from('acct_tasks').update({ owner: row.owner }).eq('template_id', id).eq('status', 'open');
+        // schedule or on/off changed: drop the upcoming open ones so they are rebuilt on the new schedule
+        if (JSON.stringify(x.schedule || {}) !== JSON.stringify(sc) || !!x.active !== row.active)
+          await sb.from('acct_tasks').delete().eq('template_id', id).eq('status', 'open').gt('due_date', today());
+      }
       closeModal(); toast(id ? 'Saved' : 'Created'); load(true);
     };
   }

@@ -127,18 +127,67 @@
     const t = today(), n = tasks.filter(x => x.status === 'open' && x.due_date <= t && x.owner !== 'Claude').length, c = $('tasksCount');
     if (c) { c.textContent = n; c.classList.toggle('hidden', !n); }
   }
+  // Daily Review card: today's progress ring + per-person bars + what's left
+  const rst = document.createElement('style');
+  rst.textContent = `
+  .tkc{display:flex;gap:22px;align-items:center;flex-wrap:wrap;background:#fff;border:1px solid #e3e7ee;border-radius:14px;padding:16px 20px;margin-bottom:14px;box-shadow:0 1px 2px rgba(16,24,40,.04)}
+  .tkc.late{border-color:#F5C2C0;background:linear-gradient(90deg,#FFF7F7,#fff 40%)}
+  .tkc.alldone{border-color:#BFE3C4;background:linear-gradient(90deg,#F3FBF4,#fff 40%)}
+  .tkc-ring{position:relative;width:84px;height:84px;flex:none}
+  .tkc-ring svg{transform:rotate(-90deg)}
+  .tkc-ring .ctr{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
+  .tkc-ring .pct{font-size:20px;font-weight:800;color:#1F3864;line-height:1}
+  .tkc-ring .of{font-size:11px;color:#8a94a0;margin-top:3px}
+  .tkc-sum{min-width:170px}
+  .tkc-sum h3{margin:0 0 3px;font-size:16px;color:#1F3864}
+  .tkc-sum .s{font-size:13px;color:#6b7480}.tkc-sum .s b.red{color:#B42318}
+  .tkc-ppl{display:flex;flex-direction:column;gap:7px;min-width:190px}
+  .tkc-p{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#42505f}
+  .tkc-p .bar{flex:1;height:6px;background:#eef1f5;border-radius:999px;overflow:hidden;min-width:80px}
+  .tkc-p .bar i{display:block;height:100%;border-radius:999px;background:#2E5496}
+  .tkc-p .n{width:34px;text-align:right;font-variant-numeric:tabular-nums;color:#6b7480}
+  .tkc-left{flex:1;min-width:260px;border-left:1px solid #eef0f3;padding-left:20px;display:flex;flex-direction:column;gap:4px}
+  .tkc-left .hd{display:flex;justify-content:space-between;align-items:center;font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.05em;color:#8a94a0;margin-bottom:2px}
+  .tkc-it{display:flex;align-items:center;gap:9px;font-size:13px;color:#1c2430;padding:3px 0}
+  .tkc-it .t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tkc-it .d{font-size:11.5px;color:#8a94a0;white-space:nowrap}.tkc-it .d.red{color:#B42318;font-weight:600}
+  .tkc-it .tk-ck{width:16px;height:16px;font-size:9px}
+  .tkc-more{font-size:12.5px}
+  @media(max-width:760px){.tkc-left{border-left:0;padding-left:0}}`;
+  document.head.appendChild(rst);
+
+  function todaySet() {
+    const t = today(), doneToday = x => x.status === 'done' && x.done_at && new Date(x.done_at).toLocaleDateString('en-CA') === t;
+    return tasks.filter(x => x.due_date <= t && (x.status === 'open' || doneToday(x)));
+  }
+  function ring(pct, color, size) {
+    const r = (size - 10) / 2, c = 2 * Math.PI * r, off = c * (1 - pct);
+    return `<svg width="${size}" height="${size}"><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="#eef1f5" stroke-width="9"/><circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" style="transition:stroke-dashoffset .5s"/></svg>`;
+  }
   window.TasksStrip = function () {
     const host = $('tab-todo'); if (!host || !tasks.length) return;
+    const old = $('tkStrip'); if (old && !old.classList.contains('tkc')) old.remove();
     let el = $('tkStrip'); if (!el) { el = document.createElement('div'); el.id = 'tkStrip'; }
     if (host.firstChild !== el) host.insertBefore(el, host.firstChild);
-    const t = today(), mine = myName();
-    const open = tasks.filter(x => x.status === 'open' && x.owner !== 'Claude');
-    const over = open.filter(x => x.due_date < t), tod = open.filter(x => x.due_date === t);
-    const claudeLate = tasks.filter(x => x.status === 'open' && x.owner === 'Claude' && x.due_date < t);
-    const mineN = mine ? open.filter(x => x.owner === mine && x.due_date <= t).length : 0;
-    el.className = 'tk-strip' + (over.length || claudeLate.length ? ' red' : '');
-    el.innerHTML = `<b>Tasks</b> <span>${!over.length && !tod.length && !claudeLate.length ? 'nothing due today' : `${over.length ? `<b style="color:#B42318">${over.length} overdue</b> · ` : ''}${tod.length} due today${mine ? ` · ${mineN} yours` : ''}${claudeLate.length ? ` · <span style="color:#B42318">${claudeLate.length} of Claude’s late</span>` : ''}`}</span><a href="#tasks" data-gototasks style="margin-left:auto">Open Tasks →</a>`;
+    const t = today(), set = todaySet(), done = set.filter(x => x.status === 'done'), left = set.filter(x => x.status === 'open');
+    const late = left.filter(x => x.due_date < t), total = set.length, pct = total ? done.length / total : 1;
+    const color = !total || pct === 1 ? '#2e7d32' : late.length ? '#D9534F' : '#2E5496';
+    const mine = myName();
+    const ppl = OWNERS.map(o => { const a = set.filter(x => x.owner === o); return { o, n: a.length, d: a.filter(x => x.status === 'done').length }; }).filter(p => p.n);
+    const order = (a, b) => (a.due_date < b.due_date ? -1 : a.due_date > b.due_date ? 1 : 0) || ((b.owner === mine) - (a.owner === mine));
+    const show = left.slice().sort(order).slice(0, 5);
+    el.className = 'tkc' + (total && pct === 1 ? ' alldone' : late.length ? ' late' : '');
+    el.innerHTML = `
+      <div class="tkc-ring">${ring(pct, color, 84)}<div class="ctr"><div class="pct">${total ? Math.round(pct * 100) + '%' : '✓'}</div><div class="of">${total ? done.length + ' of ' + total : 'none due'}</div></div></div>
+      <div class="tkc-sum"><h3>${!total ? 'Nothing due today' : pct === 1 ? 'All done for today 🎉' : 'Today’s tasks'}</h3>
+        <div class="s">${total && pct < 1 ? `${left.length} left${late.length ? ` · <b class="red">${late.length} overdue</b>` : ''}${mine ? ` · ${left.filter(x => x.owner === mine).length} yours` : ''}` : 'Nice work.'}</div></div>
+      ${ppl.length ? `<div class="tkc-ppl">${ppl.map(p => `<div class="tkc-p">${av(p.o)}<span style="width:62px">${p.o}</span><span class="bar"><i style="width:${(p.d / p.n * 100).toFixed(0)}%;${p.d === p.n ? 'background:#2e7d32' : ''}"></i></span><span class="n">${p.d}/${p.n}</span></div>`).join('')}</div>` : ''}
+      <div class="tkc-left"><div class="hd"><span>${left.length ? 'Still to do' : 'Up next'}</span><a href="#tasks" data-gototasks class="tkc-more" style="text-transform:none;letter-spacing:0;font-weight:600">Open Tasks →</a></div>
+        ${left.length ? show.map(x => { const d = dueLabel(x.due_date); return `<div class="tkc-it"><button type="button" class="tk-ck" data-tkck="${x.id}" title="Mark done">✓</button><span class="t">${e(x.title)} <span class="muted" style="font-size:11.5px">· ${e(x.company)}</span></span>${av(x.owner)}<span class="d ${d.cls}">${d.txt}</span></div>`; }).join('') + (left.length > 5 ? `<div class="muted" style="font-size:12px">+ ${left.length - 5} more</div>` : '')
+          : (() => { const nx = tasks.filter(x => x.status === 'open' && x.due_date > t).slice(0, 3); return nx.length ? nx.map(x => { const d = dueLabel(x.due_date); return `<div class="tkc-it"><span class="t">${e(x.title)} <span class="muted" style="font-size:11.5px">· ${e(x.company)}</span></span>${av(x.owner)}<span class="d">${d.txt}</span></div>`; }).join('') : '<div class="muted" style="font-size:13px">Nothing coming up.</div>'; })()}
+      </div>`;
     el.querySelector('[data-gototasks]').onclick = ev => { ev.preventDefault(); document.querySelector('#tabs [data-tab=tasks]').click(); };
+    el.querySelectorAll('[data-tkck]').forEach(b => b.onclick = ev => { ev.stopPropagation(); markDone(+b.dataset.tkck); });
   };
 
   function dueLabel(iso, done) {
@@ -244,7 +293,7 @@
     const { error } = await sb.from('acct_tasks').update({ status: 'done', done_at: new Date().toISOString(), done_email: me().email || null, done_note: note || null }).eq('id', id);
     if (error) { toast('Couldn’t save: ' + error.message, 5000); return false; }
     const x = tasks.find(y => y.id === id); if (x) Object.assign(x, { status: 'done', done_at: new Date().toISOString(), done_email: me().email, done_note: note || null });
-    badge(); render(); return true;
+    badge(); render(); if (window.TasksStrip) TasksStrip(); return true;
   }
   async function markDone(id) {
     const x = tasks.find(y => y.id === id); if (!x) return;

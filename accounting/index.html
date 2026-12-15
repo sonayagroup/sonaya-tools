@@ -646,6 +646,18 @@ const varAmt = x => { const t = (x.description || '') + ' ' + (x.detail || '');
   let m = t.match(/\(([+\u2212\u2013-])\$([\d,]+\.\d{2})\)/); if (m) return Number(m[2].replace(/,/g, ''));
   m = t.match(/(?:short|over)\s+\$([\d,]+\.\d{2})/i); return m ? Number(m[1].replace(/,/g, '')) : null; };
 const isSmallVar = x => x.status === 'open' && x.kind === 'cash_variance' && varAmt(x) != null && varAmt(x) < 1;
+function gmEmailText(x) {
+  const d = x.txn_date ? new Date(String(x.txn_date).length === 10 ? x.txn_date + 'T12:00:00' : x.txn_date) : null;
+  const date = d && !isNaN(d) ? d.toLocaleDateString('en-US', { month: 'long', day: 'numeric' }) : '';
+  const m = String(x.description || '').match(/\b(\d{3,4})\s*[-–]\s*([A-Za-z][A-Za-z .]*)/);
+  const store = m ? `${m[1]}-${m[2].trim()}` : (String(x.description || '').match(/\b\d{3,4}\b/) || [coName(x.company)])[0];
+  const pos = money(x.amount), bank = bankAmt(x), bk = bank != null ? money(bank) : '[bank amount]';
+  return `Hi,\n\nThe POS shows the ${date} bank deposit for ${store} should be ${pos}. However, we believe ${bk} was deposited. Can you please look at the deposit receipt and confirm the cash deposit for that day was ${bk}?\n\nThank you.`; }
+async function copyGMEmail(id) { const x = S.items.find(y => String(y.id) === String(id)); if (!x) return;
+  const t = gmEmailText(x);
+  try { await navigator.clipboard.writeText(t); }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0'; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); } catch (e2) {} ta.remove(); }
+  toast('Email copied — paste it into a new email to the GM'); }
 const bankAmt = x => { const m = ((x.description || '') + ' ' + (x.detail || '')).match(/bank[^$]{0,20}\$([\d,]+\.\d{2})/i); return m ? Number(m[1].replace(/,/g, '')) : null; };
 function smallBar(list) { return ''; /* removed 2026-12-14 per Pranav */ const sm = list.filter(isSmallVar); if (sm.length < 1) return '';
   const tot = sm.reduce((a, x) => a + varAmt(x), 0);
@@ -668,18 +680,19 @@ function reconRows(list, cols) { const grp = S.company === '' ; let html = '', c
       html += `<tr class="grp"><td colspan="${cols}">${esc(c != null ? tileName(c)[0] : coName(x.company))} <span class="muted">· ${c != null ? esc(tileName(c)[1]) + ' · ' : ''}${n} item${n > 1 ? 's' : ''}</span></td></tr>`; }
     const cash = x.kind === 'cash_variance';
     html += `<tr><td>${coHTML(x.company)}</td><td><span class="pill ${x.kind === 'missing_in_bank' ? 'review' : 'blue'}">${esc(KIND[x.kind][0])}</span></td><td class="nw">${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small muted nt"><span class="clip">${esc(x.detail || '')}</span></td>
-      <td><div class="rowacts"><button class="btn sm" data-res="${x.id}">Resolve</button>${cash ? `<button class="btn sm" data-gm="${x.id}" title="You asked the GM — park it until they answer">Asked GM</button>` : ''}</div></td></tr>`; });
+      <td><div class="rowacts"><button class="btn sm" data-res="${x.id}">Resolve</button>${cash ? `<button class="btn sm" data-copyemail="${x.id}" title="Copy a short email to send the GM">Copy email</button><button class="btn sm" data-gm="${x.id}" title="You asked the GM — park it until they answer">Asked GM</button>` : ''}</div></td></tr>`; });
   return html; }
 function gmSection(list, wrapDetails) { if (!list.length) return '';
   let h = `<div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Asked by</th><th></th></tr></thead><tbody>`;
   list.forEach(x => h += `<tr><td>${coHTML(x.company)}</td><td class="nw">${fmtD(x.txn_date)}</td><td>${esc(x.description)}</td><td class="n">${money(x.amount)}</td><td class="small">${esc(firstName(x.requested_email || ''))} ${x.requested_at ? '· ' + fmtD(x.requested_at) : ''}</td>
-    <td><div class="rowacts"><button class="btn sm" data-res="${x.id}">GM answered → Resolve</button><button class="btn sm" data-ungm="${x.id}">Back to open</button></div></td></tr>`);
+    <td><div class="rowacts"><button class="btn sm" data-copyemail="${x.id}" title="Copy the email again">Copy email</button><button class="btn sm" data-res="${x.id}">GM answered → Resolve</button><button class="btn sm" data-ungm="${x.id}">Back to open</button></div></td></tr>`);
   h += `</tbody></table></div>`;
   return wrapDetails ? `<details class="sec amber" data-key="gm" open><summary>Waiting on GM <span class="n">${list.length}</span><span class="why">cash differences you asked a GM about — resolve when they answer</span></summary><div class="secbody">${h}</div></details>`
     : `<div class="card"><h2>Waiting on GM (${list.length})</h2><p class="hint">Cash differences someone asked the GM about. When the GM answers, click Resolve and enter the confirmed amount.</p>${h}</div>`; }
 function wireRecon(root) {
   root.querySelectorAll('[data-res]').forEach(b => b.onclick = () => resolveBank(b.dataset.res));
   root.querySelectorAll('[data-gm]').forEach(b => b.onclick = () => setGM(b.dataset.gm, true));
+  root.querySelectorAll('[data-copyemail]').forEach(b => b.onclick = () => copyGMEmail(b.dataset.copyemail));
   root.querySelectorAll('[data-ungm]').forEach(b => b.onclick = () => setGM(b.dataset.ungm, false));
   root.querySelectorAll('[data-smallvar]').forEach(b => b.onclick = () => { if (!confirmInline(b)) return; b.disabled = true; acceptSmall(b.dataset.smallvar.split(',')); }); }
 // schedule: when each company's bank should have been cleared (Pranav 2026-12-14)

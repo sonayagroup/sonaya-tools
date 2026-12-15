@@ -309,6 +309,9 @@ async function loadAll() {
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
   // A row that was checked off (done) and already picked up by the routing pass stays closed — never re-show it as open (fix 2026-12-14)
   S.todo = S.todo.filter(x => { const a = S.pending[x.key]; if (a && a.done && a.applied_at) { delete S.pending[x.key]; return false; } return true; });
+  // Rows marked 'Not an invoice' stay gone for good, even after the routing pass applies the answer (fix 2026-12-15)
+  const notInv = new Set(S.hist.filter(a => /^Not a business invoice/.test(a.answer || '')).map(a => a.key));
+  S.todo = S.todo.filter(x => { if (notInv.has(x.key)) { delete S.pending[x.key]; return false; } return true; });
   const used = new Set(); [...S.todo.map(x => x.company), ...S.log.map(x => x.entity), ...S.runs.map(x => x.company)].forEach(r => coList(r).forEach(i => used.add(i)));
   const sel = $('selCompany'), cur = S.company;
   let html = '<option value="">All companies</option>', grp = '';
@@ -579,7 +582,7 @@ function wireReview() {
     act(k, false, ans);
   });
   root.querySelectorAll('[data-assign]').forEach(s => s.onchange = () => { if (!s.value) return; act(s.dataset.assign, false, 'Company: ' + s.value + ' — route and file it for this company'); });
-  root.querySelectorAll('[data-notinv]').forEach(b => b.onclick = () => { if (!confirmInline(b)) return; act(b.dataset.notinv, false, 'Not a business invoice — discard, don’t file'); });
+  root.querySelectorAll('[data-notinv]').forEach(b => b.onclick = () => { if (!confirmInline(b)) return; act(b.dataset.notinv, true, 'Not a business invoice — discard, don’t file'); });
   root.querySelectorAll('[data-done]').forEach(b => b.onclick = () => act(b.dataset.done, true, null));
   root.querySelectorAll('[data-bulkbtn]').forEach(btn => {
     const id = btn.dataset.bulkbtn, boxes = [...root.querySelectorAll(`[data-pick="${id}"]`)], all = root.querySelector(`[data-all="${id}"]`), cnt = root.querySelector(`[data-bulkcount="${id}"]`);
@@ -868,7 +871,7 @@ boot();
 <script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
 <script src="hr-tools.js?v=20261214a"></script>
 <!-- Tasks tab (accounting/tasks.js) -->
-<script src="tasks.js?v=20261214i"></script>
+<script src="tasks.js?v=20261215a"></script>
 <script src="chase.js?v=20261214e"></script>
 <script src="grt.js?v=20261214c"></script>
 <script src="cam-module.js?v=20261214b"></script>

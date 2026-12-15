@@ -2740,7 +2740,7 @@ async function spfLoad() {
   const [from, to] = spfRange(document.getElementById('spfRange').value);
   let rows;
   try {
-    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/koala_spf_yield`, { method: 'POST', headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_from: from, p_to: to }) });
+    const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/koala_spf_yield_v2`, { method: 'POST', headers: { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_from: from, p_to: to }) });
     const t = await res.text(); if (!res.ok) { let msg = t; try { msg = JSON.parse(t).message || t; } catch (e) {} throw new Error(msg); }
     rows = JSON.parse(t) || [];
   } catch (e) { root.innerHTML = `<div class="card"><div class="empty-state">${/admins only/i.test(e.message) ? 'SPF Yield is for Koala Dashboard admins.' : /jwt|expired/i.test(e.message) ? 'Your Koala Dashboard sign-in has expired — open the Koala Dashboard again, then come back to this tab.' : 'Couldn’t load SPF yield: ' + esc(e.message)}</div></div>`; return; }
@@ -2749,7 +2749,7 @@ async function spfLoad() {
   const tone = (y, std) => y == null ? '' : y >= std * 0.95 ? 'color:var(--green,#15803d)' : y >= std * 0.85 ? 'color:#b45309' : 'color:var(--red,#b91c1c)';
   const tile = (lbl, k, unit) => { const t = tot(k), std = SPF_STD[k]; return `<div class="card" style="flex:1;min-width:180px;margin:0"><div class="sub" style="margin:0">${lbl}</div>
     <div style="font-size:1.6rem;font-weight:800;${tone(t.y, std)}">${t.y == null ? '—' : f1(t.y)} <span style="font-size:.8rem;font-weight:600">${unit}/gal</span></div>
-    <div class="sub" style="margin:0">${t.y == null ? 'no jobs' : Math.round(t.y / std * 100) + '% of the ' + std + ' standard'} · ${f1(t.g)} gal · ${f0(t.b)} ${unit}</div></div>`; };
+    <div class="sub" style="margin:0">${t.y == null ? 'no jobs' : Math.round(t.y / std * 100) + '% of the ' + std + ' target — ' + (t.y >= std ? 'over target' : 'under target')} · ${f1(t.g)} gal · ${f0(t.b)} ${unit}</div></div>`; };
   const y = (r, k) => { const g = n(r[k + '_gal']), b = n(r[k === 'dc' ? 'dc_sf' : k + '_bdft']); return g && b ? b / g : null; };
   const cell = (r, k, unit) => n(r[k + '_gal']) ? `<td style="text-align:right">${f1(n(r[k + '_gal']))}</td><td style="text-align:right">${f0(n(r[k === 'dc' ? 'dc_sf' : k + '_bdft']))}</td><td style="text-align:right;font-weight:700;${tone(y(r, k), SPF_STD[k])}">${y(r, k) == null ? '—' : f1(y(r, k))}</td>` : '<td></td><td></td><td></td>';
   // by crew lead (weighted)
@@ -2763,7 +2763,27 @@ async function spfLoad() {
       <tr><th rowspan="2" class="l">Finished</th><th rowspan="2" class="l">Customer</th><th rowspan="2" class="l">Crew lead</th><th colspan="3">Closed cell</th><th colspan="3">Open cell</th><th colspan="3">DC-315</th></tr>
       <tr><th style="text-align:right">gal</th><th>bd ft</th><th>yield</th><th>gal</th><th>bd ft</th><th>yield</th><th>gal</th><th>sf</th><th>yield</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${fmtDate(r.finished_date)}</td><td>${esc(r.customer)}</td><td>${esc((r.crew_leads || []).join(' & '))}</td>${cell(r, 'cc')}${cell(r, 'oc')}${cell(r, 'dc')}</tr>`).join('')}</tbody></table></div>
-      <p class="sub" style="margin-top:8px">Green = within 5% of standard · amber = 5–15% under · red = more than 15% under. Board feet / sq ft come from what the crew lead entered in Job Costing, or the estimate when nothing was entered.</p></div>`;
+      <p class="sub" style="margin-top:8px">Green = within 5% of standard · amber = 5–15% under · red = more than 15% under. Board feet / sq ft come from what the crew lead entered in Job Costing, or the estimate when nothing was entered.</p></div>` + spfEconHtml(rows, f1, f0, tone);
+}
+// Per job (build form › SPF yield tracking): estimated vs used gallons, yield per set / bucket, cost vs priced per bd ft,
+// aesthetics, labor hours — from the yield economics Job Costing saves on each completed job.
+function spfEconHtml(rows, f1, f0, tone) {
+  const P = [['cc', 'Closed cell', 'bd ft', 'set'], ['oc', 'Open cell', 'bd ft', 'set'], ['dc', 'DC-315', 'sf', 'bucket']];
+  const money = v => (v < 0 ? '−' : '') + '$' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const f3 = v => v == null ? '—' : '$' + v.toFixed(3);
+  const lines = []; rows.forEach(r => { const E = r.econ || {}; P.forEach(([k, l, u, c]) => { const x = E[k]; if (x && (x.used || x.estGal)) lines.push({ r, k, l, u, c, x }); }); });
+  if (!lines.length) return '';
+  const aes = {}; lines.forEach(L => { if (!L.x.perGal) return; const a = (L.r.aesthetics || '—'), key = L.l + '|' + a, o = aes[key] = aes[key] || { l: L.l, a, k: L.k, used: 0, size: 0, jobs: 0 }; o.used += L.x.used; o.size += L.x.size; o.jobs++; });
+  return `<div class="card"><h2 style="margin-bottom:8px">Per job — gallons, yield and cost per bd ft</h2><div style="overflow-x:auto"><table class="spf-tbl"><thead><tr><th class="l">Finished</th><th class="l">Customer</th><th class="l">Product</th>
+      <th>Est. gal</th><th>Used gal</th><th>Over / under</th><th>Job size</th><th>Yield / gal</th><th>Per set / bucket</th><th>Cost / unit</th><th>Priced / unit</th><th>Over / short</th><th class="l">Aesthetics</th><th>Labor hrs est / actual</th></tr></thead><tbody>
+    ${lines.map(({ r, k, l, u, c, x }) => `<tr><td>${fmtDate(r.finished_date)}</td><td>${esc(r.customer)}</td><td>${l}</td><td style="text-align:right">${f1(x.estGal || 0)}</td><td style="text-align:right">${f1(x.used || 0)}</td>
+      <td style="text-align:right;${x.over > 0 ? 'color:var(--red,#b91c1c)' : ''}">${x.used ? (x.over > 0 ? '+' : '') + f1(x.over) : '—'}</td><td style="text-align:right">${f0(x.size || 0)} ${u}</td>
+      <td style="text-align:right;font-weight:700;${tone(x.perGal, x.target)}">${x.perGal ? f1(x.perGal) : '—'}</td><td style="text-align:right">${x.perUnit ? f0(x.perUnit) + ' ' + u + '/' + c : '—'}</td>
+      <td style="text-align:right">${f3(x.costPer)}</td><td style="text-align:right">${f3(x.priced)}</td><td style="text-align:right;${x.overShort != null ? (x.overShort >= 0 ? 'color:var(--green,#15803d)' : 'color:var(--red,#b91c1c)') : ''}">${x.overShort == null ? '—' : money(x.overShort)}</td>
+      <td>${esc(r.aesthetics || '—')}</td><td style="text-align:right">${r.est_hours != null ? f1(+r.est_hours) : '—'} / ${r.act_hours != null ? f1(+r.act_hours) : '—'}</td></tr>`).join('')}</tbody></table></div>
+    ${Object.keys(aes).length ? `<h2 style="margin:14px 0 6px;font-size:1rem">Yield by aesthetics</h2><div style="overflow-x:auto"><table class="spf-tbl"><thead><tr><th class="l">Product</th><th class="l">Customer looking for aesthetics</th><th>Jobs</th><th>Yield / gal</th><th>Target</th></tr></thead><tbody>
+      ${Object.values(aes).map(o => { const y = o.used ? o.size / o.used : null; return `<tr><td>${o.l}</td><td>${esc(o.a)}</td><td style="text-align:right">${o.jobs}</td><td style="text-align:right;font-weight:700;${tone(y, SPF_STD[o.k])}">${y == null ? '—' : f1(y)}</td><td style="text-align:right">${SPF_STD[o.k]}</td></tr>`; }).join('')}</tbody></table></div>` : ''}
+    <p class="sub" style="margin-top:8px">Cost per bd ft = set cost ÷ (yield per gallon × 96); DC-315 = bucket cost ÷ (sq ft per gallon × 5). Priced per bd ft is the estimate's foam price; over / short = (priced − cost) × job size.</p></div>`;
 }
 (function spfInit() {
   const btn = document.getElementById('tabBtnSpf'); if (!btn) return;

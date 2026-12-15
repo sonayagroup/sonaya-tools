@@ -683,7 +683,19 @@ function battMatches(scope) {
 }
 
 // R-value actually installed: an auto-upsized batt (e.g. R-21 → R-23 Rockwool at 24″ o.c.) shows its real R (Dec 2 2026)
+// Net & Blow / dense pack walls: the R-value comes from the framing depth and the blown product (the same coverage row the
+// scope's material line uses — e.g. Jet Stream Ultra 2x6 = R-23, 38.8 sf/bag), never from the scope's stored R-value, which is
+// left over from a batt preset (R-13 / R-21) and isn't shown on a Net & Blow scope. (Dec 15 2026, Jacob — Los Brios Wallace)
+function blowWallR(scope) {
+  if (!scope || !['net_blow', 'dense_pack'].includes(scope.method)) return null;
+  const pk = scope.method === 'dense_pack' ? 'cellulose' : (scope.blowProduct || 'cellulose'), d = scope.depth || '2x4', C = COVERAGE[pk];
+  if (!C) return null;
+  if (pk === 'cellulose') return (C.wallR || {})[d] || null;
+  const key = Object.keys(C.wall || {}).find(k => k.startsWith(d + '-'));
+  return key ? Number(key.split('-')[1]) : null;
+}
 function scopeRValue(scope) {
+  const bw = blowWallR(scope); if (bw != null) return bw;
   const R = num(scope.rValue);
   if (!['batt_wall', 'batt_ceiling', 'crawl_batt'].includes(scope.method)) return R;
   const b = pickBatt(scope); return b && b.r !== 'S&S' && b.rNum > R ? b.rNum : R;
@@ -1532,6 +1544,7 @@ function renderEstimate() {
           ${fld('Job address', 'est.address', e.address, { cls: 'span2' })}
           ${fld('Estimator', 'est.estimator', e.estimator, { options: [['', 'Select…'], ...[...RULES.estimators, ...(e.estimator && !RULES.estimators.includes(e.estimator) ? [e.estimator] : [])].map(x => [x, x])] })}
           ${fld('Additional estimator', 'est.addEstimator', e.addEstimator || '', { options: [['', '(none)'], ...[...RULES.estimators, ...(e.addEstimator && !RULES.estimators.includes(e.addEstimator) ? [e.addEstimator] : [])].map(x => [x, x])], hint: 'Shares the commission 50/50' })}
+          ${(e.options || []).some(o => (o.scopes || []).some(x => /spf|coating/.test(x.method || ''))) ? fld('Customer looking for aesthetics (spray foam)', 'est.aesthetics', e.aesthetics || '', { options: [['', '—'], ['Yes', 'Yes'], ['No', 'No']], hint: 'Tracked in the SPF yield report' }) : ''}
           ${fld('Estimate date', 'est.date', e.date, { type: 'date' })}
           ${e.projectType === 'commercial' ? fld('Bid due', 'est.bidDue', e.bidDue, { type: 'date' }) : ''}
           ${pt.usesBuilder ? fld('Payment terms', 'est.paymentTerms', e.paymentTerms, { ph: 'e.g. Net 30' }) : ''}
@@ -1914,7 +1927,7 @@ function onBind(ev) {
   if (el.dataset.mat) return onMatEdit(el, ev);
   if (!el.dataset.b || !S.est) return;
   const path = el.dataset.b;
-  if (estLocked(S.est) && S.estTab !== 'actuals' && !/^est\.(status|notes|addEstimator)$/.test(path) && !path.startsWith('est.actuals.')) { renderEstimate(); return; }   // locked quote: nothing else changes
+  if (estLocked(S.est) && S.estTab !== 'actuals' && !/^est\.(status|notes|addEstimator|aesthetics)$/.test(path) && !path.startsWith('est.actuals.')) { renderEstimate(); return; }   // locked quote: nothing else changes
   const prevBuilder = path === 'est.builderId' ? S.est.builderId : null;
   setPath(path, readInput(el));
   if (path === 'gm') document.querySelectorAll('[data-b="gm"]').forEach(x => { if (x !== el) x.value = el.value; });   // option box + summary box stay identical
@@ -2208,7 +2221,7 @@ function applyEstLock() {
   document.body.classList.toggle('est-locked', lock);
   const root = document.querySelector('.est-layout'); if (!root) return;
   root.querySelectorAll('input, select, textarea, button').forEach(el => {
-    let keep = !lock || el.dataset.b === 'est.status' || el.dataset.b === 'est.notes' || el.dataset.b === 'est.addEstimator' || el.closest('#quoteBanner, #estHdrActs, .sb-actions, #stockCard');
+    let keep = !lock || el.dataset.b === 'est.status' || el.dataset.b === 'est.notes' || el.dataset.b === 'est.addEstimator' || el.dataset.b === 'est.aesthetics' || el.closest('#quoteBanner, #estHdrActs, .sb-actions, #stockCard');
     if (!keep && el.tagName === 'BUTTON' && LOCK_OK_CLICK.test(el.getAttribute('onclick') || '')) keep = true;
     if (!keep && el.classList.contains('opt-tab') && /^switchOpt/.test(el.getAttribute('onclick') || '')) keep = true;
     if (keep) { if (el.dataset.qlock) { el.disabled = false; delete el.dataset.qlock; } }
@@ -2861,7 +2874,7 @@ function estimateSummaryText(e, res) {
   if (e.address) lines.push('Address: ' + e.address);
   res.forEach((r, i) => {
     lines.push(`${e.options[i].name}: ${money0(r.price)} · ${fmtN(r.sqft)} sf · ${fmtN(r.L, 1)} labor hrs (${r.days} day${r.days > 1 ? 's' : ''}) · Gross Margin ${fmtN(r.effMargin, 1)}%`);
-    r.scopes.forEach(x => lines.push(`   • ${scopeName(x.scope)}: ${METHODS[x.scope.method].label}${x.scope.rValue ? ' R-' + x.scope.rValue : ''}, ${fmtN(x.r.sqft)} sf`));
+    r.scopes.forEach(x => lines.push(`   • ${scopeName(x.scope)}: ${METHODS[x.scope.method].label}${num(scopeRValue(x.scope)) ? ' R-' + scopeRValue(x.scope) : ''}, ${fmtN(x.r.sqft)} sf`));
   });
   if (e.id) lines.push('Estimate: ' + location.origin + location.pathname + '?id=' + e.id);
   return lines.join('\n');
@@ -2984,7 +2997,7 @@ function openProposal(mode) {
     ${res.map((r, k) => { const i = idx[k]; return `<h2>${res.length > 1 ? esc(e.options[i].name) : 'Scope of work'}</h2>
       <table><thead><tr><th>Area</th><th>Insulation</th><th>R-value</th><th style="text-align:right">Sq ft</th>${itemized ? '<th style="text-align:right">Price</th>' : ''}</tr></thead><tbody>
       ${r.scopes.map((x, j) => `<tr><td><b>${esc(scopeName(x.scope))}</b>${x.scope.comment ? `<div style="font-size:.8rem;color:#5d6b7a">${esc(x.scope.comment)}</div>` : ''}</td>
-        <td>${esc(scopeDescription(x.scope, x.r) || x.scope.comment || '')}</td><td>${x.scope.rValue && !['foam_pack', 'attic_removal', 'crawl_removal', 'encapsulation', 'coating'].includes(x.scope.method) ? 'R-' + esc(scopeRValue(x.scope)) : '—'}</td>
+        <td>${esc(scopeDescription(x.scope, x.r) || x.scope.comment || '')}</td><td>${num(scopeRValue(x.scope)) && !['foam_pack', 'attic_removal', 'crawl_removal', 'encapsulation', 'coating'].includes(x.scope.method) ? 'R-' + esc(scopeRValue(x.scope)) : '—'}</td>
         <td style="text-align:right">${fmtN(x.r.sqft)}</td>${priceTd(lines[k][j])}</tr>`).join('')}
       ${r.misc.length ? r.misc.map((m, j) => `<tr><td colspan="3">${esc(m.name)}</td><td style="text-align:right">${fmtN(m.qty)}</td>${priceTd(lines[k][r.scopes.length + j])}</tr>`).join('') : ''}
       ${itemized && useFinal && res.length > 1 ? `<tr class="p-sub"><td colspan="4" style="text-align:right">${esc(e.options[i].name)} subtotal</td><td style="text-align:right;white-space:nowrap">${money(lines[k].reduce((a, v) => a + v, 0))}</td></tr>` : ''}
@@ -4085,7 +4098,7 @@ function emailCfgForEstimate(e) {
     const lines = (o.scopes || []).filter(s => num(s.sqft) > 0 || s.method === 'foam_pack').map(s => {
       const m = METHODS[s.method] || {}, loc = s.location === 'Other' ? (s.locLabel || 'Other') : s.location;
       const lab = m.label || s.method, same = loc && lab.toLowerCase().startsWith(loc.toLowerCase());
-      return `${same ? '' : (loc || 'Scope') + ' — '}${lab}${num(s.rValue) ? ' R-' + scopeRValue(s) : ''}${num(s.sqft) ? ' · ' + fmtN(num(s.sqft)) + ' sf' : ''}`;
+      return `${same ? '' : (loc || 'Scope') + ' — '}${lab}${num(scopeRValue(s)) ? ' R-' + scopeRValue(s) : ''}${num(s.sqft) ? ' · ' + fmtN(num(s.sqft)) + ' sf' : ''}`;
     });
     return (named ? o.name + ':\n' : '') + (lines.join('\n') || '(no scopes yet)');
   }).join('\n\n');
@@ -4526,10 +4539,10 @@ function jcV2Snapshot(row, want) {
     rbf: jr2(q.rbfNet ?? q.revBeforeFees), quotedMargin: Math.round(num(q.effMargin ?? q.margin) * 10000) / 10000, price: jr2(q.price),
     estLabor: jr2(q.laborTotal), estMaterial: jr2(num(q.matCost) + num(q.miscCost)), estHours: jr2(num(q.C) * num(q.H)), crewSize: num(q.C),
     crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each' })),
-    spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => ({ type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft) })),
+    spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => { const ml = ((x.r.materials || []).find(m => m.kind === 'spf') || {}); return { type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft), price: num(ml.price) }; }),
     dcSf: jr2((q.scopes || []).filter(x => x.scope && x.scope.method === 'coating').reduce((a, x) => a + num(x.scope.sqft), 0)),
     addEstimator: e.addEstimator || '', addl: jcAddlV2(q),
-    smName: row.customer_name || '', person: e.clientName || e.contactName || '', company: (b && b.name) || '', project: e.projectName || row.project_name || '' };
+    aesthetics: e.aesthetics || '', tripTier: e.tripTier === 'none' ? 'none' : (tripBracket(e) || ''), smName: row.customer_name || '', person: e.clientName || e.contactName || '', company: (b && b.name) || '', project: e.projectName || row.project_name || '' };
 }
 // Additional cost on the estimate (cost before royalty — never part of Revenue Before Fees): trip charge, generator/fuel, per diem, lodging
 function jcAddlV2(q) {
@@ -4574,6 +4587,19 @@ function jcCalc(d, est) {
   const ccBd = sp.ccBdft !== '' && sp.ccBdft != null ? num(sp.ccBdft) : estBd('cc'), ocBd = sp.ocBdft !== '' && sp.ocBdft != null ? num(sp.ocBdft) : estBd('oc');
   const dcGal = dc.reduce((a, x) => a + num(x.buckets), 0) * 5, dcSf = sp.dcSf !== '' && sp.dcSf != null ? num(sp.dcSf) : num(est.dcSf);
   const yld = { ccGal: cc, ccBdft: ccBd, cc: cc && ccBd ? ccBd / cc : null, ocGal: oc, ocBdft: ocBd, oc: oc && ocBd ? ocBd / oc : null, dcGal, dcSf, dc: dcGal && dcSf ? dcSf / dcGal : null };
+  // SPF yield economics (build form › SPF yield tracking): estimated gallons, over/under, yield per set / bucket, cost per bd ft
+  // vs what the estimate priced per bd ft, aesthetics, labor hours.
+  const ccGalCost = jcCostOf(/^SPF Closed Cell/, 24.5), ocGalCost = jcCostOf(/^SPF Open Cell/, 20.5);
+  const estPrice = t => { const L = (est.spf || []).filter(x => x.type === t && num(x.price)), bd = L.reduce((a, x) => a + num(x.bdft), 0); return bd ? L.reduce((a, x) => a + num(x.price) * num(x.bdft), 0) / bd : null; };
+  const prod = (t, used, done, target, unitCost, per, estDone) => {
+    const estGal = estDone ? estDone / target : 0, perGal = used && done ? done / used : null, perUnit = perGal == null ? null : perGal * per;
+    const costPer = perGal ? unitCost / perGal : null, priced = t === 'dc' ? null : estPrice(t);
+    return { estGal: jr2(estGal), used, over: jr2(used - estGal), size: done, perGal, perUnit, target, pctTarget: perGal ? perGal / target * 100 : null,
+      costPer, priced, overShortPer: costPer != null && priced != null ? priced - costPer : null, overShort: costPer != null && priced != null ? jr2((priced - costPer) * done) : null };
+  };
+  const dcBuckets = dc.reduce((a, x) => a + num(x.buckets), 0), dcBucketCost = dcBuckets ? dc.reduce((a, x) => a + x.cost, 0) / dcBuckets : 359.72;
+  yld.econ = { cc: prod('cc', cc, ccBd, 48, ccGalCost, 96, estBd('cc')), oc: prod('oc', oc, ocBd, 180, ocGalCost, 96, estBd('oc')),
+    dc: prod('dc', dcGal, dcSf, 115, dcBucketCost / 5, 5, num(est.dcSf)), aesthetics: H.aesthetics || '' };
   // Labor — hours per person per day; hours past 8 in a day at 1.5×
   const byPD = new Map();
   (d.labor || []).filter(l => l && l.name && num(l.hours) > 0).forEach(l => { const k = l.name + '|' + (l.date || ''); byPD.set(k, (byPD.get(k) || 0) + num(l.hours)); });
@@ -4741,6 +4767,7 @@ async function jcOpen(source, id) {
     d.close = d.close || {}; d.mats = d.mats || []; d.spf = d.spf || { ccGal: '', ocGal: '', dc: [] }; d.purchases = d.purchases || []; d.labor = d.labor || []; d.callbackCost = d.callbackCost || {};
     d.sm = d.sm || {}; if (!d.sm.proposalId && c.smProposal) d.sm.proposalId = String(c.smProposal);
     if (!d.header.addEstimator && d.est.addEstimator) d.header.addEstimator = d.est.addEstimator;
+    if (!d.header.aesthetics && d.est.aesthetics) d.header.aesthetics = d.est.aesthetics;
     d.addl = d.addl || {};
     JC.open = row; JC.dirty = false;
     const dr = row.status !== 'complete' ? jcDraftGet(row) : null;
@@ -4813,6 +4840,7 @@ function jcRenderJob() {
       <div class="field"><label>Crew lead 2</label><select data-jc="header.crewLeads.1" ${dis}>${pOpts((H.crewLeads || [])[1])}</select></div>
       <div class="field"><label>Call back</label><select data-jc="header.callback" ${dis}>${['No', 'Yes'].map(v => `<option ${v === H.callback ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
       <div class="field"><label>Product brand used</label>${inp('header.brand', H.brand)}</div>
+      ${(est.spf || []).length || num(est.dcSf) || num(d.spf.ccGal) || num(d.spf.ocGal) ? `<div class="field"><label>Customer looking for aesthetics (SPF)</label><select data-jc="header.aesthetics" ${dis}>${[['', '—'], ['Yes', 'Yes'], ['No', 'No']].map(([v, l]) => `<option value="${v}" ${(H.aesthetics || '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>` : ''}
       <div class="field span2"><label>Job description</label>${inp('header.description', H.description)}</div>
     </div>
 
@@ -4840,6 +4868,7 @@ function jcRenderJob() {
     <table class="list"><tbody>${d.purchases.map((p, i) => `<tr><td><input data-jc="purchases.${i}.desc" value="${esc(p.desc)}" placeholder="Receipt — what / where" ${dis} style="width:100%">${p.link ? `<div class="small"><a href="${esc(p.link)}" target="_blank" rel="noopener">open receipt</a> · ${esc(p.src || '')}</div>` : ''}</td><td style="width:140px"><input type="number" step="any" data-jc="purchases.${i}.amount" value="${esc(p.amount)}" ${dis} style="width:120px"></td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('purchases',${i})">✕</button>`}</td></tr>`).join('')}
       ${lock ? '' : `<tr><td colspan="3"><button class="btn sm" onclick="jcAdd('purchases')">+ Add receipt</button></td></tr>`}</tbody></table>
 
+    ${jcYieldHtml(c, est)}
     <h3 class="jc-h">Labor (SM hours × roster rate) <span class="sub">hours past 8 per person per day at 1.5× · fixed-rate staff count hours at $0 · + 10% payroll tax</span></h3>
     ${lock ? '' : `<div class="row" style="gap:8px;align-items:center;margin-bottom:8px"><button class="btn sm primary" onclick="jcSmPick()">⤓ Pull crew hours from ServiceMinder</button>
       <span class="small muted">${d.sm.proposalId ? 'SM proposal ' + esc(d.sm.proposalId) : 'not linked to an SM proposal — you can search by customer name'}${d.labor.some(l => l.sm) ? ' · ' + d.labor.filter(l => l.sm).length + ' rows from SM' + (d.sm.pulledAt ? ' (' + new Date(d.sm.pulledAt).toLocaleDateString() + ')' : '') : ''}</span></div>`}
@@ -4954,6 +4983,21 @@ function jcPrintChecklist() {
     </body></html>`);
   w.document.close();
 }
+// SPF yield on this job (build form › SPF yield tracking)
+function jcYieldHtml(c, est) {
+  const E = c.yld.econ; if (!E) return '';
+  const rows = [['cc', 'Closed cell', 'bd ft', 'set'], ['oc', 'Open cell', 'bd ft', 'set'], ['dc', 'DC-315', 'sq ft', 'bucket']].filter(([k]) => E[k].used || E[k].estGal);
+  if (!rows.length) return '';
+  const f1 = v => v == null ? '—' : fmtN(v, 1), f3 = v => v == null ? '—' : '$' + fmtN(v, 3);
+  const tone = (v, t) => v == null ? '' : v >= t * 0.95 ? 'color:var(--green-dark)' : v >= t * 0.85 ? 'color:var(--amber)' : 'color:var(--red)';
+  return `<div style="overflow-x:auto;margin-top:8px"><table class="list small"><thead><tr><th>SPF yield</th><th style="text-align:right">Est. gal</th><th style="text-align:right">Used gal</th><th style="text-align:right">Over / under</th><th style="text-align:right">Job size</th><th style="text-align:right">Yield / gal</th><th style="text-align:right">Per set / bucket</th><th style="text-align:right">Cost / unit</th><th style="text-align:right">Priced / unit</th><th style="text-align:right">Over / short</th></tr></thead><tbody>
+    ${rows.map(([k, l, u, cont]) => { const x = E[k]; return `<tr><td><b>${l}</b><div class="muted">target ${x.target} ${u}/gal</div></td><td style="text-align:right">${fmtN(x.estGal, 2)}</td><td style="text-align:right">${fmtN(x.used, 2)}</td>
+      <td style="text-align:right;color:${x.over > 0 ? 'var(--red)' : 'inherit'}">${x.used ? (x.over > 0 ? '+' : '') + fmtN(x.over, 2) : '—'}</td><td style="text-align:right">${fmtN(x.size, 0)} ${u}</td>
+      <td style="text-align:right;font-weight:700;${tone(x.perGal, x.target)}">${f1(x.perGal)}${x.pctTarget ? `<div class="muted">${Math.round(x.pctTarget)}% of target</div>` : ''}</td><td style="text-align:right">${f1(x.perUnit)} ${u} / ${cont}</td>
+      <td style="text-align:right">${f3(x.costPer)}</td><td style="text-align:right">${f3(x.priced)}</td><td style="text-align:right">${x.overShort == null ? '—' : `<span style="color:${x.overShort >= 0 ? 'var(--green-dark)' : 'var(--red)'}">${x.overShort >= 0 ? '+' : '−'}${money(Math.abs(x.overShort))}</span><div class="muted">${f3(x.overShortPer)} / ${u === 'bd ft' ? 'bd ft' : 'sf'}</div>`}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <div class="small muted">Cost per bd ft = set cost ÷ (yield per gallon × 96); DC-315 = bucket cost ÷ (sq ft per gallon × 5). Priced per bd ft is the estimate's foam price. Labor hours: ${fmtN(est.estHours, 2)} estimated vs ${fmtN(c.smHours, 2)} logged.</div>`;
+}
 // Receipts are filed in Koala Insulation Corporate › Accounting › Invoices › 2026 as "Vendor What For <Customer> Job YYYYMMDD.pdf",
 // so a Drive search for the customer's last name finds them (opens in the person's own Google login).
 function jcDriveSearch(customer) {
@@ -5050,7 +5094,7 @@ async function jcSave(complete) {
     if (!c.smHours && H.projectType !== 'Material Sale') return toast('Enter the SM hours for the crew first', 'error');
   }
   const who = jcWho();
-  d.yield = c.yld;
+  d.yield = { ...c.yld, estHours: num(est.estHours), actHours: c.smHours };
   const rec = { source: r.source, estimate_id: r.estimate_id, data: d, finished_date: H.finished || null, customer: est.customer || '', project_type: H.projectType, estimator: H.salesEstimator || '', add_estimator: H.addEstimator || '',
     crew_leads: (H.crewLeads || []).filter(Boolean), callback: H.callback === 'Yes', rbf: est.rbf ?? null, quoted_margin: est.quotedMargin ?? null,
     actual_margin: c.actual != null ? jr2(c.actual) : null, actual_margin_after_callback: c.after != null ? jr2(c.after) : null, total_job_cost: c.totalJobCost, over_short: c.overShort, crew_lead_bonus: c.bonus,
@@ -5243,6 +5287,17 @@ const tcCity = addr => { const p = String(addr || '').split(',').map(x => x.trim
 function tcDrive(city, st) { const c = Object.keys(st.drive).find(k => k.toLowerCase() === String(city).toLowerCase()); return c ? num(st.drive[c]) : num(st.defaultDriveMin); }
 const tcMonthRange = ym => { const [y, m] = ym.split('-').map(Number); return [ym + '-01', `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2, '0')}`]; };
 
+// Trip-charge tier labels (V2 estimates store t50/t75/t100/custom/none; In-Home stores the tier's $ amount or 'custom' / '0')
+const TC_TIER_ORDER = ['1–50 mi', '51–75 mi', '76–100 mi', '101+ mi', 'No trip charge', 'Unknown (estimate not linked)'];
+function tcTierLabel(t) {
+  const v = String(t == null ? '' : t);
+  if (v === 't50' || ['140', '175'].includes(v)) return '1–50 mi';
+  if (v === 't75' || ['210', '250'].includes(v)) return '51–75 mi';
+  if (v === 't100' || ['280', '325'].includes(v)) return '76–100 mi';
+  if (v === 'custom') return '101+ mi';
+  if (v === 'none' || v === '0') return 'No trip charge';
+  return 'Unknown (estimate not linked)';
+}
 // SM person-days: { 'Name|date': { min, first, last, lastCity, appts:[] } }  (names matched to the roster)
 function tcSmDays(appts) {
   const out = {};
@@ -5251,7 +5306,7 @@ function tcSmDays(appts) {
     o.min += num(a.minutes); o.appts.push(a);
     const s = tcMin(a.actual_start), f = a.actual_finish ? tcMin(a.actual_finish) : (s != null ? s + num(a.minutes) : null);
     if (s != null && (o.first == null || s < o.first)) o.first = s;
-    if (f != null && (o.last == null || f > o.last)) { o.last = f; o.lastCity = tcCity(a.address); }
+    if (f != null && (o.last == null || f > o.last)) { o.last = f; o.lastCity = tcCity(a.address); o.lastProp = a.proposal_id || ''; }
   }));
   return out;
 }
@@ -5289,6 +5344,11 @@ async function tcFill() {
   const el = $('tcBody'); if (!el) return;
   let st, data; try { st = await tcSettings(); data = await tcLoad(TC.month); } catch (e) { el.innerHTML = `<div class="w error"><span>${esc(e.message)}</span></div>`; return; }
   const L = tcCompare(data.pay, data.appts, st);
+  // trip-charge mileage tier of the day's last job (the return drive), from its estimate
+  const props = [...new Set(L.map(l => l.sm && l.sm.lastProp).filter(Boolean))];
+  let tiers = {}; try { if (props.length) (await jcReq('POST', 'rpc/koala_tc_tiers', { p_props: props }) || []).forEach(t => { if (t.tier && !tiers[t.proposal_id]) tiers[t.proposal_id] = t.tier; }); } catch { }
+  const byTier = {}; L.forEach(l => { if (!l.sm || l.pay == null) return; const k = tcTierLabel(tiers[l.sm.lastProp]); const o = byTier[k] = byTier[k] || { days: 0, pay: 0, sm: 0, gap: 0, exp: 0, un: 0 };
+    o.days++; o.pay += num(l.pay); o.sm += l.smH; o.gap += num(l.pay) - l.smH; o.exp += l.expected - l.smH; o.un += l.diff; });
   if (!data.pay.length) { el.innerHTML = `<div class="empty">No Paychex hours uploaded for ${esc(ymLabel(TC.month))} yet. Upload the Paychex time export (CSV or Excel) for the pay period(s) in this month.<br><span class="small">${data.appts.length} completed ServiceMinder appointments this month are ready to compare.</span></div>`; return; }
   const people = {}; L.forEach(l => { const p = people[l.who] = people[l.who] || { days: 0, pay: 0, sm: 0, exp: 0, over: 0, flags: 0 }; p.days++; p.pay += num(l.pay); p.sm += l.smH; p.exp += l.expected; if (l.diff != null && l.diff > num(st.toleranceMin) / 60 && l.sm) p.over += l.diff; if (l.flag) p.flags++; });
   const h2 = v => fmtN(v, 2), rateOf = who => jcRate(who, TC.month + '-15');
@@ -5297,6 +5357,10 @@ async function tcFill() {
     <div style="overflow-x:auto"><table class="list"><thead><tr><th>Crew member</th><th style="text-align:right">Days</th><th style="text-align:right">Paychex hrs</th><th style="text-align:right">SM job hrs</th><th style="text-align:right">Expected hrs</th><th style="text-align:right">Unexplained hrs</th><th style="text-align:right">≈ cost</th><th style="text-align:right">Flagged days</th></tr></thead><tbody>
       ${Object.entries(people).map(([w, p]) => { const r = rateOf(w); return `<tr><td><b>${esc(w)}</b>${r.missing ? ' <span class="small" style="color:var(--red)">not on roster</span>' : ''}</td><td style="text-align:right">${p.days}</td><td style="text-align:right">${h2(p.pay)}</td><td style="text-align:right">${h2(p.sm)}</td><td style="text-align:right">${h2(p.exp)}</td>
         <td style="text-align:right;font-weight:700;color:${p.over > 0 ? 'var(--red)' : 'inherit'}">${h2(p.over)}</td><td style="text-align:right">${r.fixed ? 'fixed' : money(p.over * r.rate)}</td><td style="text-align:right">${p.flags || ''}</td></tr>`; }).join('')}
+    </tbody></table></div>
+    <h3 class="jc-h">By trip-charge mileage tier <span class="sub">tier of the day's last job — for future trip charge updates</span></h3>
+    <div style="overflow-x:auto"><table class="list"><thead><tr><th>Tier</th><th style="text-align:right">Crew-days</th><th style="text-align:right">Paychex hrs</th><th style="text-align:right">SM hrs</th><th style="text-align:right">Gap (Paychex − SM)</th><th style="text-align:right">Expected gap</th><th style="text-align:right">Unexplained</th><th style="text-align:right">Avg unexplained / day</th></tr></thead><tbody>
+      ${TC_TIER_ORDER.filter(k => byTier[k]).map(k => { const o = byTier[k]; return `<tr><td><b>${esc(k)}</b></td><td style="text-align:right">${o.days}</td><td style="text-align:right">${h2(o.pay)}</td><td style="text-align:right">${h2(o.sm)}</td><td style="text-align:right">${h2(o.gap)}</td><td style="text-align:right">${h2(o.exp)}</td><td style="text-align:right;font-weight:700;color:${o.un > 0.01 ? 'var(--red)' : 'inherit'}">${h2(o.un)}</td><td style="text-align:right">${h2(o.un / o.days)}</td></tr>`; }).join('') || '<tr><td colspan="8" class="empty small">No days with both Paychex and SM hours.</td></tr>'}
     </tbody></table></div>
     <h3 class="jc-h">Day by day <label class="small" style="font-weight:400;margin-left:8px"><input type="checkbox" id="tcOnly" ${TC.only ? 'checked' : ''} onchange="TC.only=this.checked;tcFill()"> flagged days only</label></h3>
     <div style="overflow-x:auto"><table class="list small"><thead><tr><th>Crew member</th><th>Date</th><th>Paychex</th><th style="text-align:right">Paychex hrs</th><th>SM first start → last finish</th><th style="text-align:right">SM job hrs</th><th>Last job city</th><th style="text-align:right">Drive back</th><th style="text-align:right">Expected</th><th style="text-align:right">Difference</th><th>Flag</th></tr></thead><tbody>
@@ -5381,7 +5445,9 @@ function tcJobPaychex(r, pay, smDays) {
 // Search order (build form): the SM customer name, then first name only, last name only, then the GC / builder company.
 // Two sources, listed together so receipts can be ticked and added to Job purchases:
 //   1. Invoice log — receipts the Invoice Auto-Saver filed (acct_log, amounts included) via rpc koala_jc_receipts (admins).
-//   2. Google Drive — live search of Koala Insulation Corporate › Accounting › Invoices › 2026 (all subfolders) with the
+//   1b. Invoices 2026 folder index — koala_receipt_index (job receipts in Koala Insulation Corporate › Accounting › Invoices › 2026),
+//       kept up to date from Google Drive by Claude with Pranav's Drive access; searched by the same rpc.
+//   2. (optional) Google Drive — live search of Koala Insulation Corporate › Accounting › Invoices › 2026 (all subfolders) with the
 //      person's own Google login (Google Identity Services, drive.readonly). Needs a Google OAuth Web client ID saved in
 //      Job Costing settings (koala_jc_settings 'google' → { clientId }). PDF totals are read with pdf.js when possible.
 const RC_FOLDER = '1zM9yrV2bwzEnfkCZLVLFQ60JfLScktAB';   // …/Accounting/Invoices/2026
@@ -5489,7 +5555,7 @@ async function jcFindReceipts(extra) {
     <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="rcUse" onclick="jcRcUse()" disabled>Add ticked receipts</button></div>`, true);
   const have = new Set((d.purchases || []).map(p => p.fileId || p.key).filter(Boolean));
   // 1. invoice log
-  try { (await jcReq('POST', 'rpc/koala_jc_receipts', { p_terms: terms }) || []).forEach(x => RC.rows.push({ src: 'Invoice log', key: 'log:' + x.key, fileId: x.file_id || null, name: x.file_name || '', vendor: x.vendor || '', amount: x.amount != null ? num(x.amount) : null, link: x.file_link || '', date: x.doc_date ? String(x.doc_date).slice(0, 10) : '' })); }
+  try { (await jcReq('POST', 'rpc/koala_jc_receipts', { p_terms: terms }) || []).forEach(x => RC.rows.push({ src: /^drive:/.test(x.key) ? 'Invoices 2026 folder' : 'Invoice log', key: x.key, fileId: x.file_id || null, name: x.file_name || '', vendor: x.vendor || '', amount: x.amount != null ? num(x.amount) : null, link: x.file_link || '', date: x.doc_date ? String(x.doc_date).slice(0, 10) : '' })); }
   catch (e) { RC.err += 'Invoice log: ' + e.message + '. '; }
   // 2. Google Drive (live)
   if (cfg.clientId) {
@@ -5499,7 +5565,7 @@ async function jcFindReceipts(extra) {
         files.forEach(f => { if (!RC.rows.some(x => x.fileId === f.id)) RC.rows.push({ src: 'Google Drive', key: 'drive:' + f.id, fileId: f.id, name: f.name, vendor: '', amount: null, link: f.webViewLink, date: (f.createdTime || '').slice(0, 10), mimeType: f.mimeType, reading: /pdf/.test(f.mimeType || '') }); });
       }
     } catch (e) { RC.err += 'Google Drive: ' + e.message + '. '; }
-  } else RC.driveNote = 'Live Google Drive search turns on once a Google client ID is added (see Settings in this box).';
+  } else RC.driveNote = '';
   RC.rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   RC.have = have; rcRender(terms);
   // read PDF totals in the background, a few at a time
@@ -5515,9 +5581,9 @@ function rcRender(terms) {
   el.innerHTML = `<div class="row small" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;align-items:center"><span class="muted">Searched:</span> <b>${esc(terms.join(' · '))}</b>
       <input id="rcExtra" placeholder="also search (e.g. GC company)" value="${esc(JC.open.data.rcExtra || '')}" style="flex:1;min-width:160px;padding:5px 8px;border:1px solid var(--border);border-radius:6px">
       <button class="btn sm" onclick="jcFindReceipts(document.getElementById('rcExtra').value)">Search again</button>
-      <button class="btn sm ghost" onclick="rcSettings()">⚙ Settings</button></div>
+</div>
     ${RC.err ? `<div class="w warn"><span class="ic">⚠</span><span>${esc(RC.err)}</span></div>` : ''}
-    ${RC.driveNote ? `<div class="small muted" style="margin-bottom:6px">${esc(RC.driveNote)} Meanwhile: <a href="${jcDriveSearch(JC.open.data.est.customer)}" target="_blank" rel="noopener">search Google Drive in a new tab</a>.</div>` : ''}
+    <div class="small muted" style="margin-bottom:6px">Searches the Invoices 2026 folder (job receipts, kept up to date from Google Drive) and the Invoice Auto-Saver log. Not there? <a href="${jcDriveSearch(JC.open.data.est.customer)}" target="_blank" rel="noopener">Search Google Drive in a new tab</a>.</div>
     ${RC.rows.length ? `<table class="list" style="font-size:.84rem"><thead><tr><th></th><th>Receipt</th><th>Date</th><th style="text-align:right">Amount</th><th>From</th></tr></thead><tbody>
       ${RC.rows.map((x, i) => { const dup = RC.have.has(x.fileId || x.key); return `<tr ${dup ? 'style="opacity:.55"' : ''}><td><input type="checkbox" data-rc="${i}" ${dup ? 'disabled title="Already in Job purchases"' : checked.has(String(i)) ? 'checked' : ''} onchange="document.getElementById('rcUse').disabled=!document.querySelector('[data-rc]:checked')"></td>
         <td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}${x.vendor ? `<div class="muted">${esc(x.vendor)}</div>` : ''}${dup ? '<div class="muted">already added</div>' : ''}</td>

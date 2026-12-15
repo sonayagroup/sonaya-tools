@@ -439,5 +439,24 @@
     };
   }
 
+
+  // New-version banner: if the dashboard was updated since this page loaded, offer a reload
+  (function () {
+    const mine = (document.querySelector('script[src^="tasks.js"]') || {}).getAttribute ? document.querySelector('script[src^="tasks.js"]').getAttribute('src') : '';
+    async function check() {
+      try {
+        const t = await (await fetch('./?vcheck=' + Date.now(), { cache: 'no-store' })).text();
+        const live = (t.match(/tasks\.js\?v=\w+/) || [])[0];
+        if (live && mine && live !== mine && !document.getElementById('tkNewVer')) {
+          const b = document.createElement('div'); b.id = 'tkNewVer'; b.className = 'tk-undo';
+          b.innerHTML = '<span>A new version of the dashboard is ready.</span><button type="button">Reload</button>';
+          b.querySelector('button').onclick = () => location.reload();
+          document.body.appendChild(b);
+        }
+      } catch (er) {}
+    }
+    setInterval(check, 5 * 60 * 1000); document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+  })();
+
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

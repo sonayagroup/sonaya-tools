@@ -1370,7 +1370,7 @@ function newEstimate(type) {
   const pt = PROJECT_TYPES[type];
   return {
     id: null, projectType: type, status: 'Draft', projectName: '', clientName: '', contactName: '', phone: '', email: '', address: '',
-    estimator: '', date: today(), builderId: '', bidDue: '', notes: '', customerNotes: '', checklist: {}, mobileChecks: {},
+    estimator: '', addEstimator: '', date: today(), builderId: '', bidDue: '', notes: '', customerNotes: '', checklist: {}, mobileChecks: {},
     crew: RULES.stdCrew, adjust: {}, driveHrs: 0.5, setupHrs: RULES.travel.setupHrs, overnight: 'auto', rooms: '', lodgingRate: RULES.travel.lodgingPerNight,
     tripTier: 't50', tripMiles: '', tripManual: '', genHours: '', hoseFt: '',
     margin: (RULES.marginByType || {})[type] ?? RULES.margin, royalty: RULES.royalty, discountPct: 0, vehicles: 1, construction: 'nc', bareRetrofit: false, paymentTerms: '', wageScale: false, wageLead: '', wageInstaller: '',
@@ -1531,6 +1531,7 @@ function renderEstimate() {
           ${fld('Email', 'est.email', e.email, { type: 'email' })}
           ${fld('Job address', 'est.address', e.address, { cls: 'span2' })}
           ${fld('Estimator', 'est.estimator', e.estimator, { options: [['', 'Select…'], ...[...RULES.estimators, ...(e.estimator && !RULES.estimators.includes(e.estimator) ? [e.estimator] : [])].map(x => [x, x])] })}
+          ${fld('Additional estimator', 'est.addEstimator', e.addEstimator || '', { options: [['', '(none)'], ...[...RULES.estimators, ...(e.addEstimator && !RULES.estimators.includes(e.addEstimator) ? [e.addEstimator] : [])].map(x => [x, x])], hint: 'Shares the commission 50/50' })}
           ${fld('Estimate date', 'est.date', e.date, { type: 'date' })}
           ${e.projectType === 'commercial' ? fld('Bid due', 'est.bidDue', e.bidDue, { type: 'date' }) : ''}
           ${pt.usesBuilder ? fld('Payment terms', 'est.paymentTerms', e.paymentTerms, { ph: 'e.g. Net 30' }) : ''}
@@ -1913,7 +1914,7 @@ function onBind(ev) {
   if (el.dataset.mat) return onMatEdit(el, ev);
   if (!el.dataset.b || !S.est) return;
   const path = el.dataset.b;
-  if (estLocked(S.est) && S.estTab !== 'actuals' && !/^est\.(status|notes)$/.test(path) && !path.startsWith('est.actuals.')) { renderEstimate(); return; }   // locked quote: nothing else changes
+  if (estLocked(S.est) && S.estTab !== 'actuals' && !/^est\.(status|notes|addEstimator)$/.test(path) && !path.startsWith('est.actuals.')) { renderEstimate(); return; }   // locked quote: nothing else changes
   const prevBuilder = path === 'est.builderId' ? S.est.builderId : null;
   setPath(path, readInput(el));
   if (path === 'gm') document.querySelectorAll('[data-b="gm"]').forEach(x => { if (x !== el) x.value = el.value; });   // option box + summary box stay identical
@@ -2207,7 +2208,7 @@ function applyEstLock() {
   document.body.classList.toggle('est-locked', lock);
   const root = document.querySelector('.est-layout'); if (!root) return;
   root.querySelectorAll('input, select, textarea, button').forEach(el => {
-    let keep = !lock || el.dataset.b === 'est.status' || el.dataset.b === 'est.notes' || el.closest('#quoteBanner, #estHdrActs, .sb-actions, #stockCard');
+    let keep = !lock || el.dataset.b === 'est.status' || el.dataset.b === 'est.notes' || el.dataset.b === 'est.addEstimator' || el.closest('#quoteBanner, #estHdrActs, .sb-actions, #stockCard');
     if (!keep && el.tagName === 'BUTTON' && LOCK_OK_CLICK.test(el.getAttribute('onclick') || '')) keep = true;
     if (!keep && el.classList.contains('opt-tab') && /^switchOpt/.test(el.getAttribute('onclick') || '')) keep = true;
     if (keep) { if (el.dataset.qlock) { el.disabled = false; delete el.dataset.qlock; } }
@@ -2789,8 +2790,15 @@ async function doResetSettings() {
 // ─── CRM PUSH (Koala Operations Dashboard → crm_deals) ───────────────────────
 let sb = null;
 function sbClient() { if (!sb && window.supabase) sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY); return sb; }
-async function refreshSession() {
-  try { const c = sbClient(); if (!c) return null; const { data } = await c.auth.getSession(); S.session = data.session; } catch { S.session = null; }
+// Session with a token that is good for at least 90 s more: an expired one (laptop asleep, tab left open) is renewed with the
+// saved refresh token, so saves don't fail with "JWT expired". force = renew even if it looks fresh (after a 401).
+async function refreshSession(force) {
+  try {
+    const c = sbClient(); if (!c) return null;
+    const { data } = await c.auth.getSession(); let s = data.session;
+    if (s && (force || (s.expires_at && s.expires_at * 1000 < Date.now() + 90000)) && typeof c.auth.refreshSession === 'function') { const r = await c.auth.refreshSession(); if (r && r.data && r.data.session) s = r.data.session; else if (r && r.error) s = null; }
+    S.session = s;
+  } catch { S.session = null; }
   const el = $('authStatus'); if (el) el.innerHTML = S.session ? `CRM: <b style="color:#fff">${esc(S.session.user.email)}</b>` : '';
   return S.session;
 }
@@ -3238,11 +3246,12 @@ function _oldRenderJobCosting() {
   function jobCalc(j, plan) {
     const rbf = n(j.rbf), aL = n(j.actual_labor), aM = n(j.actual_material), eL = n(j.est_labor), eM = n(j.est_material);
     const complete = rbf > 0 && j.actual_labor != null && j.actual_labor !== '' && j.actual_material != null && j.actual_material !== '';
-    const income = rbf - aL - aM;
+    const addl = n((j.detail || {}).addlDiff);   // Job Costing: additional cost (trip / fuel / per diem / lodging) estimate − actual counts against the job
+    const income = rbf - aL - aM + addl;
     const actual = complete ? income / rbf * 100 : null;
     const quoted = j.quoted_margin == null || j.quoted_margin === '' ? null : n(j.quoted_margin);
     const beat = actual != null && quoted != null ? actual - quoted : null;
-    const laborDiff = eL - aL, matDiff = eM - aM, overShort = laborDiff + matDiff;
+    const laborDiff = eL - aL, matDiff = eM - aM, overShort = laborDiff + matDiff + addl;
     const cl = plan.crewLead || DEFAULT_PLAN.crewLead;
     const bonus = beat != null && beat >= n(cl.minBeatPts) - 1e-9 && !j.callback ? Math.max(0, overShort * n(cl.sharePct) / 100) : 0;
     return { rbf, income, actual, quoted, beat, marginDiff: beat != null && beat >= n(cl.minBeatPts) - 1e-9 ? beat : 0, laborDiff, matDiff, overShort, bonus, complete, materialSale: j.project_type === MATERIAL_SALE };
@@ -4439,13 +4448,41 @@ const JC_CLOSE = [['smNotes', 'SM notes checked for additional labor'], ['smAmou
 const jr2 = v => Math.round((num(v) + Number.EPSILON) * 100) / 100;
 
 // ── REST with the signed-in dashboard user (RLS = admins only)
-async function jcReq(method, path, body, prefer) {
-  const s = S.session || await refreshSession();
-  if (!s) throw new Error('Sign in first');
+async function jcReq(method, path, body, prefer, _retry) {
+  const s = await refreshSession();
+  if (!s) { jcAuthModal(); throw new Error('Your sign-in ended — sign in again (your entries are kept)'); }
   const res = await fetch(SUPABASE_URL + '/rest/v1/' + path, { method, headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json', ...(prefer ? { Prefer: prefer } : method !== 'GET' ? { Prefer: 'return=representation' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   const t = await res.text();
+  if (res.status === 401 || /JWT expired|invalid JWT/i.test(t)) {   // token went stale mid-request: renew once and retry
+    if (!_retry && await refreshSession(true)) return jcReq(method, path, body, prefer, true);
+    jcAuthModal(); throw new Error('Your sign-in ended — sign in again (your entries are kept)');
+  }
   if (!res.ok) { let m = t; try { m = JSON.parse(t).message || t; } catch { } throw new Error(m.slice(0, 200)); }
   return t ? JSON.parse(t) : null;
+}
+// Edge functions with the signed-in user (same renew + retry)
+async function jcFn(name, body, _retry) {
+  const s = await refreshSession();
+  if (!s) { jcAuthModal(); throw new Error('Your sign-in ended — sign in again'); }
+  const r = await fetch(SUPABASE_URL + '/functions/v1/' + name, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+  const t = await r.text(); let j = {}; try { j = JSON.parse(t); } catch { }
+  if (r.status === 401 || /JWT expired|invalid JWT/i.test(t)) { if (!_retry && await refreshSession(true)) return jcFn(name, body, true); jcAuthModal(); throw new Error('Your sign-in ended — sign in again'); }
+  if (!r.ok) throw new Error(j.error || j.message || 'HTTP ' + r.status);
+  return j;
+}
+const jcWho = () => { const e = S.session && S.session.user && S.session.user.email; if (e) JC.lastEmail = e; return e || JC.lastEmail || ''; };
+// Sign in again without leaving the job (nothing typed is lost)
+function jcAuthModal() {
+  if ($('jcReEmail')) return;
+  modal(`<div class="modal-hd"><h3>Sign in again</h3></div><div class="modal-bd"><p class="small muted">Your Koala Dashboard sign-in ended. Everything you entered is still here — sign in, then press Save again.</p>
+    <div class="field"><label>Email</label><input id="jcReEmail" type="email" autocomplete="username" value="${esc((S.session && S.session.user && S.session.user.email) || JC.lastEmail || '')}"></div>
+    <div class="field" style="margin-top:8px"><label>Password</label><input id="jcRePw" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')jcReSignIn()"></div></div>
+    <div class="modal-ft"><button class="btn" onclick="closeModal()">Later</button><button class="btn primary" onclick="jcReSignIn()">Sign in</button></div>`);
+}
+async function jcReSignIn() {
+  const { error } = await sbClient().auth.signInWithPassword({ email: $('jcReEmail').value.trim(), password: $('jcRePw').value });
+  if (error) return toast('Sign-in failed: ' + error.message, 'error');
+  await refreshSession(); closeModal(); toast('Signed in — press Save to save your entries', 'ok');
 }
 
 // ── True-cost list helpers
@@ -4490,7 +4527,17 @@ function jcV2Snapshot(row, want) {
     estLabor: jr2(q.laborTotal), estMaterial: jr2(num(q.matCost) + num(q.miscCost)), estHours: jr2(num(q.C) * num(q.H)), crewSize: num(q.C),
     crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each' })),
     spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => ({ type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft) })),
-    dcSf: jr2((q.scopes || []).filter(x => x.scope && x.scope.method === 'coating').reduce((a, x) => a + num(x.scope.sqft), 0)) };
+    dcSf: jr2((q.scopes || []).filter(x => x.scope && x.scope.method === 'coating').reduce((a, x) => a + num(x.scope.sqft), 0)),
+    addEstimator: e.addEstimator || '', addl: jcAddlV2(q),
+    smName: row.customer_name || '', person: e.clientName || e.contactName || '', company: (b && b.name) || '', project: e.projectName || row.project_name || '' };
+}
+// Additional cost on the estimate (cost before royalty — never part of Revenue Before Fees): trip charge, generator/fuel, per diem, lodging
+function jcAddlV2(q) {
+  const trips = num(q.trips), trip = num(q.trip), gh = num(q.genHours), gen = num(q.generator);
+  return { trip: { qty: trips, rate: trips ? jr2(trip / trips) : jr2(q.tripInfo && q.tripInfo.amount), amt: jr2(trip) },
+    fuel: { qty: gh, rate: gh ? jr2(gen / gh) : jr2((RULES.rates && RULES.rates.generatorFuel) || 0), amt: jr2(gen) },
+    perDiem: { qty: num(q.perDiemDays) * num(q.C), rate: jr2(q.perDiemRate), amt: jr2(q.perDiem) },
+    lodging: { qty: num(q.nights) * num(q.rooms), rate: jr2(q.lodgingRate), amt: jr2(q.lodging) } };
 }
 function jcV1Snapshot(id, want) {
   return new Promise((resolve, reject) => {
@@ -4538,6 +4585,7 @@ function jcCalc(d, est) {
     if (h > 12) flags.push(`${name} ${date || ''}: ${fmtN(h, 2)} hrs in one day — check the SM start / finish`);
     if (rt.missing) flags.push(`${name} is not on the crew roster — no pay rate`);
   });
+  const hrsSm = (d.labor || []).filter(l => l && l.name && l.sm).reduce((a, l) => a + num(l.hours), 0), hrsEntered = (d.labor || []).filter(l => l && l.name && !l.sm).reduce((a, l) => a + num(l.hours), 0);
   (d.labor || []).filter(l => l && l.sm && !l.finish).forEach(l => flags.push(`${l.name} ${l.date || ''}: no finish time in ServiceMinder — check the hours`));
   const n95Count = [...people.values()].reduce((a, h) => a + Math.ceil(h / 8 - 1e-9), 0);
   const n95 = d.n95Auto === false ? 0 : n95Count * jcCostOf(/^N95 Mask$/, 1.44);
@@ -4548,13 +4596,15 @@ function jcCalc(d, est) {
   const purchases = (d.purchases || []).reduce((a, p) => a + num(p.amount), 0);
   const blowIn = sumCat('Blow-in'), batt = sumCat('Batt'), misc = sumCat('Misc') + n95, spf = ccCost + ocCost + kitCost + dc.reduce((a, x) => a + x.cost, 0) + sumCat('SPF');
   const actMaterial = jr2(blowIn + batt + misc + spf + purchases);
+  // Additional cost (trip charge, generator/fuel, crew per diem, crew lodging): estimate amount vs actual; the difference counts against the job
+  const addl = jcAddl(d, est), addlDiff = addl.diff;
   // Results
-  const rbf = num(est.rbf), totalJobCost = actLabor + actMaterial, income = rbf - totalJobCost;
+  const rbf = num(est.rbf), totalJobCost = actLabor + actMaterial, income = rbf - totalJobCost + addlDiff;
   const actual = rbf ? income / rbf * 100 : null, quoted = est.quotedMargin == null ? null : num(est.quotedMargin);
   const beat = actual != null && quoted != null ? actual - quoted : null;
   const marginDiff = beat != null && beat >= threshold - 1e-9 ? beat : 0;
   const estLabor = num(est.estLabor), estMaterial = num(est.estMaterial);
-  const laborDiff = estLabor - actLabor, matDiff = estMaterial - actMaterial, overShort = laborDiff + matDiff;
+  const laborDiff = estLabor - actLabor, matDiff = estMaterial - actMaterial, overShort = laborDiff + matDiff + addlDiff;
   const callback = H.callback === 'Yes';
   const leads = (H.crewLeads || []).filter(Boolean);
   const bonus = !callback && leads.length && beat != null && beat >= threshold - 1e-9 && overShort > 0 ? jr2(overShort * num(JC.bonusPct || 5) / 100) : 0;
@@ -4575,10 +4625,26 @@ function jcCalc(d, est) {
   // Call back (logged on the original job): margin before / after
   const cb = d.callbackCost || {}, cbCost = callback ? num(cb.labor) + num(cb.material) : 0;
   const after = rbf && callback ? (income - cbCost) / rbf * 100 : actual;
-  return { yld, mats, kits, ccCost, ocCost, kitCost, dc, laborCost: jr2(laborCost), payrollTax: jr2(payrollTax), crewBonus, actLabor, smHours: jr2(smHours), n95Count, n95: jr2(n95),
+  return { hrsSm: jr2(hrsSm), hrsEntered: jr2(hrsEntered), addl, addlDiff: jr2(addlDiff), yld, mats, kits, ccCost, ocCost, kitCost, dc, laborCost: jr2(laborCost), payrollTax: jr2(payrollTax), crewBonus, actLabor, smHours: jr2(smHours), n95Count, n95: jr2(n95),
     blowIn: jr2(blowIn), batt: jr2(batt), misc: jr2(misc), spf: jr2(spf), purchases: jr2(purchases), actMaterial, totalJobCost: jr2(totalJobCost), income: jr2(income),
     actual, quoted, beat, marginDiff, estLabor, estMaterial, laborDiff: jr2(laborDiff), matDiff: jr2(matDiff), overShort: jr2(overShort), bonus, bonusEach: leads.length ? jr2(bonus / leads.length) : 0,
     estHours, estRate, actRate, hoursVar: jr2(hoursVar), rateVar: jr2(rateVar), reason, productVariance: pv.join('; ') || 'N/A', cbCost: jr2(cbCost), after, lost: jr2(cbCost), flags: [...new Set(flags)], people };
+}
+
+// Additional cost lines. Estimated = the estimate's cost before royalty. Actual defaults to the estimate (blank box) so an
+// unchanged job shows $0; trip and generator are entered as trips / hours × the estimate's rate, per diem and lodging as $ paid.
+const JC_ADDL = [['trip', 'Trip charge', 'trips'], ['fuel', 'Generator / other fuel', 'hours'], ['perDiem', 'Crew per diem', '$'], ['lodging', 'Crew lodging', '$']];
+function jcAddl(d, est) {
+  const E = (est && est.addl) || {}, A = (d && d.addl) || {}, blank = v => v === '' || v == null;
+  const lines = JC_ADDL.map(([k, label, unit]) => {
+    const e = E[k] || {}, estAmt = num(e.amt), rate = num(e.rate);
+    let act;
+    if (unit === '$') act = blank(A[k]) ? estAmt : num(A[k]);
+    else act = blank(A[k + 'Qty']) ? estAmt : num(A[k + 'Qty']) * rate;
+    return { k, label, unit, estQty: num(e.qty), rate, est: jr2(estAmt), act: jr2(act), diff: jr2(estAmt - act), entered: unit === '$' ? !blank(A[k]) : !blank(A[k + 'Qty']) };
+  });
+  const est$ = lines.reduce((a, l) => a + l.est, 0), act$ = lines.reduce((a, l) => a + l.act, 0);
+  return { lines, est: jr2(est$), act: jr2(act$), diff: jr2(est$ - act$), loaded: !!(est && est.addl) };
 }
 
 // ── Loading
@@ -4589,6 +4655,7 @@ async function jcLoad() {
     api('GET', 'koala_estimates?status=in.(accepted,completed)&select=id,customer_name,customer_address,estimator_name,status,sm_status,sm_proposal_id,customer_price,updated_at&order=updated_at.desc&limit=1000'),
     api('GET', 'koala_v2_estimates?status=eq.Won&select=id,project_name,customer_name,customer_address,project_type,estimator_name,status,sm_status,sm_proposal_id,customer_price,updated_at&order=updated_at.desc&limit=1000'),
   ]);
+  rcConfig().then(c => { if (c.clientId) rcLoadGis().catch(() => { }); });
   try { const pm = await jcReq('POST', 'rpc/koala_payout_month', { p_month: null }); const pl = KoalaCommMath.fullPlan(pm && pm.plan); JC.threshold = num(pl.crewLead.minBeatPts); JC.bonusPct = num(pl.crewLead.sharePct); } catch { }   // commission plan = the editable setting
   JC.roster = roster || []; JC.costs = (costs || []).map(c => ({ ...c, cost: num(c.cost) })); JC.rows = rows || [];
   const key = (s, id) => s + ':' + id, byKey = new Map(JC.rows.map(r => [key(r.source, r.estimate_id), r]));
@@ -4605,7 +4672,7 @@ async function renderJobCosting() {
   await refreshSession();
   if (!S.session) return jcSignInView();
   if (JC.admin == null) { try { JC.admin = !!(await jcReq('POST', 'rpc/koala_is_admin', {})); } catch { JC.admin = false; } }
-  if (!JC.admin) { $('app').innerHTML = `<div class="card"><h2>Job Costing</h2><div class="w warn"><span class="ic">🔒</span><span>Job Costing is for Koala Dashboard admins (Jacob, Mark, Pranav). You're signed in as ${esc(S.session.user.email)}.</span></div></div>`; return; }
+  if (!JC.admin) { $('app').innerHTML = `<div class="card"><h2>Job Costing</h2><div class="w warn"><span class="ic">🔒</span><span>Job Costing is for Koala Dashboard admins (Jacob, Mark, Pranav). You're signed in as ${esc(jcWho())}.</span></div></div>`; return; }
   if (!JC.loaded) { try { await jcLoad(); } catch (e) { $('app').innerHTML = `<div class="card"><div class="w error"><span class="ic">⛔</span><span>Couldn't load Job Costing: ${esc(e.message)}</span></div></div>`; return; } }
   jcRender();
 }
@@ -4624,7 +4691,7 @@ async function jcSignIn() {
 function jcTabs() {
   const t = [['jobs', 'Jobs & actuals'], ['tracking', 'Monthly tracking'], ['callbacks', 'Call backs'], ['timecheck', 'Time check (Paychex vs SM)'], ['roster', 'Crew roster'], ['costs', 'True-cost prices']];
   return `<div class="row" style="gap:6px;margin-bottom:12px;flex-wrap:wrap">${t.map(([k, l]) => `<button class="btn ${JC.tab === k ? 'primary' : ''}" onclick="if(jcLeaveOk()){JC.tab='${k}';JC.open=null;jcRender()}">${l}</button>`).join('')}
-    <span class="small muted" style="margin-left:auto">Signed in as ${esc(S.session.user.email)} · <a href="#" onclick="JC.loaded=false;renderJobCosting();return false">↻ Refresh</a></span></div>`;
+    <span class="small muted" style="margin-left:auto">Signed in as ${esc(jcWho())} · <a href="#" onclick="JC.loaded=false;renderJobCosting();return false">↻ Refresh</a></span></div>`;
 }
 function jcRender() {
   if (JC.open) return jcRenderJob();
@@ -4652,6 +4719,15 @@ function jcJobsHtml() {
     </tbody></table></div>` : '<div class="empty">Nothing here.</div>'}`;
 }
 
+// ── Unsaved entries are also kept on this device (localStorage) until the job saves, so a failed save, an expired sign-in
+//    or a closed tab never loses what was typed. Reopening the job offers to restore them.
+const jcDraftKey = r => 'koalaJcDraft:' + r.source + ':' + r.estimate_id;
+function jcTouch() { JC.dirty = true; try { if (JC.open && JC.open.status !== 'complete') localStorage.setItem(jcDraftKey(JC.open), JSON.stringify({ at: Date.now(), data: JC.open.data })); } catch { } }
+function jcDraftClear(r) { try { localStorage.removeItem(jcDraftKey(r)); } catch { } }
+function jcDraftGet(r) { try { const d = JSON.parse(localStorage.getItem(jcDraftKey(r)) || 'null'); return d && d.data ? d : null; } catch { return null; } }
+function jcDraftRestore() { const d = jcDraftGet(JC.open); if (!d) return; JC.open.data = d.data; JC.draft = null; JC.dirty = true; jcRenderJob(); toast('Unsaved entries restored — press Save to keep them', 'ok'); }
+function jcDraftDiscard() { jcDraftClear(JC.open); JC.draft = null; jcRenderJob(); }
+
 // ── Open one job
 async function jcOpen(source, id) {
   const c = JC.cands.find(x => x.source === source && x.id === id) || { source, id };
@@ -4664,7 +4740,11 @@ async function jcOpen(source, id) {
     d.header = d.header || { projectType: row.data.est.projectType || c.type || 'Residential (Retrofit)', salesEstimator: row.data.est.estimator || c.estimator || '', addEstimator: '', crewLeads: [], callback: 'No', finished: '', description: '', brand: '' };
     d.close = d.close || {}; d.mats = d.mats || []; d.spf = d.spf || { ccGal: '', ocGal: '', dc: [] }; d.purchases = d.purchases || []; d.labor = d.labor || []; d.callbackCost = d.callbackCost || {};
     d.sm = d.sm || {}; if (!d.sm.proposalId && c.smProposal) d.sm.proposalId = String(c.smProposal);
-    JC.open = row;
+    if (!d.header.addEstimator && d.est.addEstimator) d.header.addEstimator = d.est.addEstimator;
+    d.addl = d.addl || {};
+    JC.open = row; JC.dirty = false;
+    const dr = row.status !== 'complete' ? jcDraftGet(row) : null;
+    JC.draft = dr && dr.at > (Date.parse(row.updated_at || 0) || 0) ? dr : null;
   } catch (e) { toast('Could not open the job: ' + e.message, 'error'); JC.open = null; }
   JC.busy = false; jcRender();
 }
@@ -4677,14 +4757,14 @@ async function jcPullEstimate(source, id, want) {
 async function jcRepull() {
   const r = JC.open; if (!r || r.status === 'complete') return;
   if (!confirm('Re-pull the estimate numbers (revenue, quoted Gross Margin, estimated labor / material / hours)? Use this only when the estimator revised the estimate or SM proposal.')) return;
-  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, r.data.est && r.data.est.optionKey); JC.dirty = true; toast('Estimate numbers updated', 'ok'); } catch (e) { toast(e.message, 'error'); }
+  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, r.data.est && r.data.est.optionKey); jcTouch(); toast('Estimate numbers updated', 'ok'); } catch (e) { toast(e.message, 'error'); }
   jcRenderJob();
 }
 // Several options on the estimate: pick the one the customer bought (default = Final / Combined, else the option whose price is the saved price).
 async function jcPickOption(key) {
   const r = JC.open; if (!r || r.status === 'complete') return;
   JC.busy = true; toast('Pulling that option…');
-  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, key); JC.dirty = true; if (r.data.header && r.source === 'v1') r.data.header.projectType = r.data.est.projectType; toast('Estimate numbers now use ' + r.data.est.option, 'ok'); } catch (e) { toast(e.message, 'error'); }
+  try { r.data.est = await jcPullEstimate(r.source, r.estimate_id, key); jcTouch(); if (r.data.header && r.source === 'v1') r.data.header.projectType = r.data.est.projectType; toast('Estimate numbers now use ' + r.data.est.option, 'ok'); } catch (e) { toast(e.message, 'error'); }
   JC.busy = false; jcRenderJob();
 }
 
@@ -4704,6 +4784,8 @@ function jcRenderJob() {
       <h2 style="margin:0">${esc(est.customer || '(no name)')}</h2>${lock ? '<span class="pill Won">Complete · locked</span>' : '<span class="pill Sent">In progress</span>'}
       <span class="small muted" style="margin-left:auto">${r.source === 'v1' ? 'In-Home Estimator' : 'Estimator App'} · ${esc(est.option || '')}${r.updated_by ? ' · last saved by ' + esc(r.updated_by) : ''}</span></div>
     <div class="small muted" style="margin:4px 0 12px">${esc(est.address || '')}</div>
+    ${JC.draft ? `<div class="w warn"><span class="ic">↺</span><span>Unsaved entries from ${esc(new Date(JC.draft.at).toLocaleString())} are kept on this device. <button class="btn sm primary" onclick="jcDraftRestore()">Restore them</button> <button class="btn sm ghost" onclick="jcDraftDiscard()">Discard</button></span></div>` : ''}
+    ${JC.dirty && !lock ? '<div class="small" style="color:var(--amber);margin-bottom:6px">● Unsaved changes — kept on this device until you press Save</div>' : ''}
     ${c.flags.length ? c.flags.map(f => `<div class="w warn"><span class="ic">⚠</span><span>${esc(f)}</span></div>`).join('') : ''}
 
     <h3 class="jc-h">Estimate (pulled in as is — actuals never change it)</h3>
@@ -4712,6 +4794,7 @@ function jcRenderJob() {
       <span class="muted">pick the option the customer bought; the numbers below re-pull for it</span></div>` : ''}
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(140px,1fr))">
       <div class="stat"><div class="k">Revenue Before Fees</div><div class="v">${money(est.rbf)}</div></div>
+      <div class="stat"><div class="k">Total Customer Pricing With Additional Cost</div><div class="v">${est.price != null ? money(est.price) : '—'}</div><div class="s">check against the SM amount</div></div>
       <div class="stat"><div class="k">Quoted Gross Margin</div><div class="v">${pct(est.quotedMargin)}</div></div>
       <div class="stat"><div class="k">Est. labor</div><div class="v">${money(est.estLabor)}</div><div class="s">${fmtN(est.estHours, 2)} hrs${num(est.crewBonus) ? ` · crew bonus ${money(est.crewBonus)}` : ''}</div></div>
       <div class="stat"><div class="k">Est. material</div><div class="v">${money(est.estMaterial)}</div><div class="s">no trip / per diem / lodging</div></div>
@@ -4753,8 +4836,8 @@ function jcRenderJob() {
       <div class="field"><label>DC-315 sq ft coated</label>${inp('spf.dcSf', d.spf.dcSf, `type="number" step="any" placeholder="${fmtN(c.yld.dcSf, 0)} (estimate)"`)}<div class="small muted">yield ${c.yld.dc == null ? '—' : fmtN(c.yld.dc, 1) + ' sf/gal'} · standard 115 (5-gal buckets)</div></div>` : ''}
       <div class="field"><label>N95 masks (auto)</label><div style="padding:8px 0"><label class="chk"><input type="checkbox" data-jc="n95Auto" ${d.n95Auto === false ? '' : 'checked'} ${dis}> ${c.n95Count} masks = ${money(c.n95)}</label></div><div class="small muted">1 per person per 8 hrs logged, rounded up per person</div></div>
     </div>
-    <h4 style="margin:12px 0 4px">Job purchases (receipts) <span class="small" style="font-weight:400">· <a href="${jcDriveSearch(est.customer)}" target="_blank" rel="noopener">🔎 Find receipts in Google Drive</a> · <a href="https://drive.google.com/drive/folders/1zM9yrV2bwzEnfkCZLVLFQ60JfLScktAB" target="_blank" rel="noopener">Accounting › Invoices › 2026</a></span></h4>
-    <table class="list"><tbody>${d.purchases.map((p, i) => `<tr><td><input data-jc="purchases.${i}.desc" value="${esc(p.desc)}" placeholder="Receipt — what / where" ${dis} style="width:100%"></td><td style="width:140px"><input type="number" step="any" data-jc="purchases.${i}.amount" value="${esc(p.amount)}" ${dis} style="width:120px"></td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('purchases',${i})">✕</button>`}</td></tr>`).join('')}
+    <h4 style="margin:12px 0 4px">Job purchases (receipts) <span class="small" style="font-weight:400">· ${lock ? '' : '<button class="btn sm primary" onclick="jcFindReceipts()">🔎 Find receipts</button>'} · <a href="${jcDriveSearch(est.customer)}" target="_blank" rel="noopener">search Drive in a new tab</a> · <a href="https://drive.google.com/drive/folders/1zM9yrV2bwzEnfkCZLVLFQ60JfLScktAB" target="_blank" rel="noopener">Accounting › Invoices › 2026</a></span></h4>
+    <table class="list"><tbody>${d.purchases.map((p, i) => `<tr><td><input data-jc="purchases.${i}.desc" value="${esc(p.desc)}" placeholder="Receipt — what / where" ${dis} style="width:100%">${p.link ? `<div class="small"><a href="${esc(p.link)}" target="_blank" rel="noopener">open receipt</a> · ${esc(p.src || '')}</div>` : ''}</td><td style="width:140px"><input type="number" step="any" data-jc="purchases.${i}.amount" value="${esc(p.amount)}" ${dis} style="width:120px"></td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('purchases',${i})">✕</button>`}</td></tr>`).join('')}
       ${lock ? '' : `<tr><td colspan="3"><button class="btn sm" onclick="jcAdd('purchases')">+ Add receipt</button></td></tr>`}</tbody></table>
 
     <h3 class="jc-h">Labor (SM hours × roster rate) <span class="sub">hours past 8 per person per day at 1.5× · fixed-rate staff count hours at $0 · + 10% payroll tax</span></h3>
@@ -4765,29 +4848,40 @@ function jcRenderJob() {
       <div class="field"><label>Hours each (SM start → finish)</label><input type="number" step="any" id="jcQHrs" style="width:110px"></div>
       <div class="field" style="flex:1;min-width:260px"><label>Crew on the job</label><div class="row" style="gap:4px;flex-wrap:wrap">${JC.roster.filter(p => p.status === 'active').map(p => `<label class="chk small"><input type="checkbox" data-jcq-p="${esc(p.name)}"> ${esc(p.name)}</label>`).join('')}</div></div>
       <button class="btn sm" onclick="jcQuickLabor()">+ Add day for crew</button></div>`}
-    <table class="list"><thead><tr><th>Crew member</th><th>Date</th><th style="width:100px">Hours</th><th style="text-align:right">Rate</th><th style="text-align:right">Cost</th><th></th></tr></thead><tbody>
+    <table class="list"><thead><tr><th>Crew member</th><th>Date</th><th style="width:100px">Hours</th><th>Source</th><th style="text-align:right">Rate</th><th style="text-align:right">Cost</th><th></th></tr></thead><tbody>
       ${d.labor.map((l, i) => { const rt = jcRate(l.name, l.date), h = num(l.hours), cst = Math.min(8, h) * rt.rate + Math.max(0, h - 8) * rt.rate * 1.5;
         return `<tr ${h > 12 ? 'style="background:#fff4e5"' : ''}><td><select data-jc="labor.${i}.name" ${dis}>${pOpts(l.name)}</select></td><td><input type="date" data-jc="labor.${i}.date" value="${esc(l.date)}" ${dis}>${l.sm ? `<div class="small muted" title="ServiceMinder appointment ${esc(l.sm)}">SM ${esc(jcClock(l.start))}–${esc(jcClock(l.finish))}</div>` : ''}</td>
-        <td><input type="number" step="any" data-jc="labor.${i}.hours" value="${esc(l.hours)}" ${dis} style="width:80px"></td><td style="text-align:right" class="small">${rt.fixed ? 'fixed ($0)' : money(rt.rate)}</td><td style="text-align:right">${money(cst)}${h > 8 ? `<div class="small muted">${fmtN(h - 8, 2)} OT</div>` : ''}</td>
+        <td><input type="number" step="any" data-jc="labor.${i}.hours" value="${esc(l.hours)}" ${dis} style="width:80px"></td><td class="small">${l.sm ? (num(l.hours) !== num(l.smHours ?? l.hours) ? '<span class="pill Sent" title="Pulled from ServiceMinder, then changed">SM · edited</span>' : '<span class="pill Won">SM</span>') : '<span class="pill">Entered</span>'}</td><td style="text-align:right" class="small">${rt.fixed ? 'fixed ($0)' : money(rt.rate)}</td><td style="text-align:right">${money(cst)}${h > 8 ? `<div class="small muted">${fmtN(h - 8, 2)} OT</div>` : ''}</td>
         <td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('labor',${i})">✕</button>`}</td></tr>`; }).join('')}
-      ${lock ? '' : `<tr><td colspan="6"><button class="btn sm" onclick="jcAdd('labor')">+ Add one person / day</button></td></tr>`}
+      ${lock ? '' : `<tr><td colspan="7"><button class="btn sm" onclick="jcAdd('labor')">+ Add one person / day</button></td></tr>`}
     </tbody></table>
-    <div class="small" style="margin-top:6px">SM hours logged <b>${fmtN(c.smHours, 2)}</b> · labor ${money(c.laborCost)}${c.crewBonus ? ` + crew bonuses ${money(c.crewBonus)} (estimate amount)` : ''} + payroll tax ${money(c.payrollTax)} = <b>${money(c.actLabor)}</b></div>
+    <div class="small" style="margin-top:6px">Hours logged <b>${fmtN(c.smHours, 2)}</b> (${fmtN(c.hrsSm, 2)} from ServiceMinder${c.hrsEntered ? ` · <b>${fmtN(c.hrsEntered, 2)} entered by hand</b>` : ''}) · labor ${money(c.laborCost)}${c.crewBonus ? ` + crew bonuses ${money(c.crewBonus)} (estimate amount)` : ''} + payroll tax ${money(c.payrollTax)} = <b>${money(c.actLabor)}</b></div>
 
     ${H.callback === 'Yes' ? `<h3 class="jc-h">Call back cost (logged on this job)</h3><div class="grid">
       <div class="field"><label>Call-back labor $</label>${inp('callbackCost.labor', d.callbackCost.labor, 'type="number" step="any"')}</div>
       <div class="field"><label>Call-back material $</label>${inp('callbackCost.material', d.callbackCost.material, 'type="number" step="any"')}</div>
       <div class="field span2"><label>Notes</label>${inp('callbackCost.notes', d.callbackCost.notes)}</div></div>` : ''}
 
+    <h3 class="jc-h">Additional cost <span class="sub">trip charge, generator / fuel, crew per diem and lodging — not in Revenue Before Fees; the difference from the estimate counts against the job</span></h3>
+    ${c.addl.loaded ? '' : `<div class="w warn"><span class="ic">ℹ</span><span>This job's estimate numbers were pulled before additional costs were tracked — use <b>Re-pull estimate numbers</b> to load the estimated trip, fuel, per diem and lodging.</span></div>`}
+    <div style="overflow-x:auto"><table class="list"><thead><tr><th>Line</th><th style="text-align:right">Estimated</th><th>Actual</th><th style="text-align:right">Actual $</th><th style="text-align:right">Difference</th></tr></thead><tbody>
+      ${c.addl.lines.map(l => `<tr><td>${esc(l.label)}</td>
+        <td style="text-align:right">${money(l.est)}${l.unit !== '$' && l.estQty ? `<div class="small muted">${fmtN(l.estQty, 2)} ${l.unit} × ${money(l.rate)}</div>` : ''}</td>
+        <td>${l.unit === '$' ? `<input type="number" step="any" data-jc="addl.${l.k}" value="${esc((d.addl || {})[l.k] ?? '')}" placeholder="${esc(l.est.toFixed(2))}" ${dis} style="width:110px"> <span class="small muted">$ paid</span>`
+          : `<input type="number" step="any" data-jc="addl.${l.k}Qty" value="${esc((d.addl || {})[l.k + 'Qty'] ?? '')}" placeholder="${esc(String(l.estQty || 0))}" ${dis} style="width:80px"> <span class="small muted">${l.unit} × ${money(l.rate)}</span>`}</td>
+        <td style="text-align:right">${money(l.act)}${l.entered ? '' : '<div class="small muted">= estimate</div>'}</td><td style="text-align:right">${sgn(l.diff)}</td></tr>`).join('')}
+      <tr style="font-weight:700"><td>Total</td><td style="text-align:right">${money(c.addl.est)}</td><td></td><td style="text-align:right">${money(c.addl.act)}</td><td style="text-align:right">${sgn(c.addl.diff)}</td></tr></tbody></table></div>
+    <div class="small muted">Blank = same as the estimate. Example: a job that ran an extra day → enter the trips actually made; a $100 room priced at $80 → enter what was paid.</div>
+
     <h3 class="jc-h">Results</h3>
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr))">
       <div class="stat"><div class="k">Total labor cost</div><div class="v">${money(c.actLabor)}</div><div class="s">${sgn(c.laborDiff)} vs est.</div></div>
       <div class="stat"><div class="k">Total material cost</div><div class="v">${money(c.actMaterial)}</div><div class="s">${sgn(c.matDiff)} vs est.</div></div>
       <div class="stat"><div class="k">Total job cost</div><div class="v">${money(c.totalJobCost)}</div></div>
-      <div class="stat"><div class="k">Total income on job</div><div class="v">${money(c.income)}</div></div>
+      <div class="stat"><div class="k">Total income on job</div><div class="v">${money(c.income)}</div>${c.addlDiff ? `<div class="s">includes additional cost ${sgn(c.addlDiff)}</div>` : ''}</div>
       <div class="stat"><div class="k">Actual Gross Margin</div><div class="v" style="color:${c.beat >= 0 ? 'var(--green-dark)' : 'var(--red)'}">${pct(c.actual)}</div><div class="s">quoted ${pct(c.quoted)}${c.marginDiff ? ` · +${fmtN(c.marginDiff, 2)} pts` : ''}</div></div>
-      <div class="stat"><div class="k">Total over / short</div><div class="v">${sgn(c.overShort)}</div><div class="s">hours ${sgn(c.hoursVar)} · rate ${sgn(c.rateVar)}</div></div>
-      <div class="stat"><div class="k">Crew lead bonus</div><div class="v">${money(c.bonus)}</div><div class="s">${(H.crewLeads || []).filter(Boolean).length > 1 ? `${money(c.bonusEach)} each` : H.callback === 'Yes' ? 'call back — no bonus' : `needs +${JC.threshold} pts and over/short > $0`}</div></div>
+      <div class="stat"><div class="k">Total over / short</div><div class="v">${sgn(c.overShort)}</div><div class="s">hours ${sgn(c.hoursVar)} · rate ${sgn(c.rateVar)}${c.addlDiff ? ` · additional ${sgn(c.addlDiff)}` : ''}</div></div>
+      <div class="stat"><div class="k">Crew lead bonus</div><div class="v">${money(c.bonus)}</div><div class="s">${!(H.crewLeads || []).filter(Boolean).length ? 'no crew lead' : H.callback === 'Yes' ? 'call back — no bonus' : (H.crewLeads || []).filter(Boolean).length > 1 ? `${money(c.bonusEach)} each` : c.bonus ? 'paid to the crew lead' : `needs +${JC.threshold} pts and over/short > $0`}</div></div>
       ${H.callback === 'Yes' ? `<div class="stat"><div class="k">After call back</div><div class="v">${pct(c.after)}</div><div class="s">${money(c.lost)} lost · commission uses before</div></div>` : ''}
     </div>
     <div class="small" style="margin-top:8px"><b>Reason for variance:</b> ${esc(c.reason || '—')} · <b>Product variance:</b> ${esc(c.productVariance)}</div>
@@ -4819,11 +4913,11 @@ document.addEventListener('change', ev => {
   if (/^spf\.dc\.\d+\.buckets$/.test(p)) jcSet(p.replace(/buckets$/, 'color'), el.dataset.color);
   if (/^mats\.\d+\.name$/.test(p)) { const i = +p.split('.')[1], it = jcCost(el.value) || jcMatchCost(el.value); const m = JC.open.data.mats[i]; if (it) Object.assign(m, { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost }); else Object.assign(m, { cat: 'Misc', unit: 'each', unit_cost: num(m.unit_cost) }); }
   if (p === 'header.crewLeads.0' || p === 'header.crewLeads.1') JC.open.data.header.crewLeads = (JC.open.data.header.crewLeads || []).map(x => x || '');
-  JC.dirty = true;
+  jcTouch();
   const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
 });
-function jcAdd(k) { JC.open.data[k].push(k === 'mats' ? { name: '', qty: '', cat: 'Misc', unit: 'each', unit_cost: 0 } : k === 'purchases' ? { desc: '', amount: '' } : { name: '', date: JC.open.data.header.finished || '', hours: '' }); JC.dirty = true; const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
-function jcDel(k, i) { JC.open.data[k].splice(i, 1); JC.dirty = true; const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
+function jcAdd(k) { JC.open.data[k].push(k === 'mats' ? { name: '', qty: '', cat: 'Misc', unit: 'each', unit_cost: 0 } : k === 'purchases' ? { desc: '', amount: '' } : { name: '', date: JC.open.data.header.finished || '', hours: '' }); jcTouch(); const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
+function jcDel(k, i) { JC.open.data[k].splice(i, 1); jcTouch(); const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
 // Printable material checklist for the crew: what the estimate says to load, what was used / returned, SPF + DC-315
 // readings and foam field data — the crew lead fills it in, the office types it into this job.
 function jcPrintChecklist() {
@@ -4908,25 +5002,24 @@ function jcSmUse() {
   const d = JC.open.data, pick = [...document.querySelectorAll('[data-jcsm]:checked')].map(x => JC.smRows[+x.dataset.jcsm]);
   if (!pick.length) return toast('Tick at least one appointment', 'error');
   const keep = d.labor.filter(l => !l.sm), add = [], unknown = new Set();
-  pick.forEach(r => (r.agents || []).forEach(a => { const m = jcRosterMatch(a); if (!m) unknown.add(a); add.push({ name: m ? m.name : a, date: r.work_date, hours: Math.round(num(r.minutes) / 60 * 100) / 100, sm: r.id, start: r.actual_start || '', finish: r.actual_finish || '' }); }));
+  pick.forEach(r => (r.agents || []).forEach(a => { const m = jcRosterMatch(a); if (!m) unknown.add(a); add.push({ name: m ? m.name : a, date: r.work_date, hours: Math.round(num(r.minutes) / 60 * 100) / 100, smHours: Math.round(num(r.minutes) / 60 * 100) / 100, sm: r.id, start: r.actual_start || '', finish: r.actual_finish || '' }); }));
   d.labor = [...keep, ...add.sort((a, b) => a.date.localeCompare(b.date) || a.name.localeCompare(b.name))];
   const ps = [...new Set(pick.map(r => r.proposal_id).filter(Boolean))]; if (!d.sm.proposalId && ps.length === 1) d.sm.proposalId = ps[0];
   d.sm.pulledAt = new Date().toISOString();
   const H = d.header; if (!H.finished) H.finished = pick.map(r => r.work_date).sort().pop();
-  JC.dirty = true; closeModal(); jcRenderJob();
+  jcTouch(); closeModal(); jcRenderJob();
   toast(`${add.length} crew-day rows from ServiceMinder${unknown.size ? ' — not on the roster: ' + [...unknown].join(', ') : ''}`, unknown.size ? 'error' : 'ok');
 }
 async function jcSmRefresh() {
   const b = $('jcSmRef'); if (b) { b.disabled = true; b.textContent = 'Refreshing… (about a minute)'; }
-  try { const r = await fetch(SUPABASE_URL + '/functions/v1/koala-jc-sm-hours', { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + S.session.access_token, 'Content-Type': 'application/json' }, body: '{}' });
-    const j = await r.json(); if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status); toast(`ServiceMinder refreshed (${j.rows} appointments)`, 'ok'); }
+  try { const j = await jcFn('koala-jc-sm-hours', {}); toast(`ServiceMinder refreshed (${j.rows} appointments)`, 'ok'); }
   catch (e) { toast('Refresh failed: ' + e.message, 'error'); }
   jcSmPick(($('jcSmQ') || {}).value || undefined);
 }
 function jcQuickLabor() {
   const date = $('jcQDate').value, hrs = $('jcQHrs').value, names = [...document.querySelectorAll('[data-jcq-p]:checked')].map(x => x.dataset.jcqP);
   if (!names.length || !(num(hrs) > 0)) return toast('Pick the crew and enter the hours', 'error');
-  names.forEach(n => JC.open.data.labor.push({ name: n, date, hours: hrs })); JC.dirty = true;
+  names.forEach(n => JC.open.data.labor.push({ name: n, date, hours: hrs })); jcTouch();
   const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
 }
 function jcFillMats() {
@@ -4944,7 +5037,7 @@ function jcFillMats() {
   if (spfOC && !num(d.spf.ocGal)) d.spf.ocGal = Math.round(spfOC / 180 * 100) / 100;
   d.mats = d.mats.filter(x => x.name).concat(add.filter(a => !d.mats.some(x => x.name === a.name)));
   const nm = add.filter(a => a.nomatch).map(a => a.name);
-  JC.dirty = true; jcRenderJob();
+  jcTouch(); jcRenderJob();
   toast(nm.length ? `Added. No true cost found for: ${nm.join(', ')} — pick the matching item` : 'Estimate quantities added — change them to what was used', nm.length ? 'error' : 'ok');
 }
 
@@ -4956,7 +5049,7 @@ async function jcSave(complete) {
     if (!H.finished) return toast('Enter the date the project was finished', 'error');
     if (!c.smHours && H.projectType !== 'Material Sale') return toast('Enter the SM hours for the crew first', 'error');
   }
-  const who = S.session?.user?.email || '';
+  const who = jcWho();
   d.yield = c.yld;
   const rec = { source: r.source, estimate_id: r.estimate_id, data: d, finished_date: H.finished || null, customer: est.customer || '', project_type: H.projectType, estimator: H.salesEstimator || '', add_estimator: H.addEstimator || '',
     crew_leads: (H.crewLeads || []).filter(Boolean), callback: H.callback === 'Yes', rbf: est.rbf ?? null, quoted_margin: est.quotedMargin ?? null,
@@ -4964,11 +5057,11 @@ async function jcSave(complete) {
     status: complete ? 'complete' : 'open', updated_at: new Date().toISOString(), updated_by: who, ...(complete ? { completed_at: new Date().toISOString(), completed_by: who } : {}) };
   try {
     const out = await jcReq('POST', 'koala_job_actuals?on_conflict=source,estimate_id', rec, 'resolution=merge-duplicates,return=representation');
-    JC.open = out[0]; JC.dirty = false;
+    JC.open = out[0]; JC.dirty = false; JC.draft = null; jcDraftClear(JC.open);
     if (complete) await jcToCommissions(JC.open, c);
     if (complete) await jcInvSync(JC.open, c);
     toast(complete ? 'Job complete and locked — it now counts in Monthly tracking and Commissions' : 'Saved', 'ok');
-  } catch (e) { toast('Save failed: ' + e.message, 'error'); }
+  } catch (e) { jcTouch(); toast('Save failed: ' + e.message + ' — your entries are kept on this device', 'error'); }
   jcRenderJob();
 }
 const jcFirst = n => String(n || '').trim().split(/\s+/)[0] || '';
@@ -5002,8 +5095,8 @@ async function jcToCommissions(row, c) {
     source_id: row.source + ':' + row.estimate_id, finished_date: H.finished, customer: est.customer, job_description: H.description, project_type: H.projectType,
     quoted_margin: est.quotedMargin, rbf: est.rbf, est_labor: est.estLabor, actual_labor: c.actLabor, est_material: est.estMaterial, actual_material: c.actMaterial,
     est_hours: est.estHours, actual_hours: c.smHours, callback: H.callback === 'Yes', crew_lead: (H.crewLeads || []).filter(Boolean).map(jcFirst).join(' & ') || 'No crew lead',
-    estimators: [H.salesEstimator, H.addEstimator].filter(Boolean).map(jcFirst), reason: c.reason, product_variance: c.productVariance, brand_used: H.brand,
-    detail: { hoursVar: c.hoursVar, rateVar: c.rateVar, crewBonus: c.crewBonus, crewLeads: (H.crewLeads || []).filter(Boolean), crewOnJob: [...c.people.keys()].filter(n => JC.roster.some(p => p.name === n)),   // crew bonus is split across crew on the roster (not sales staff riding along)
+    estimators: [...new Set([H.salesEstimator, H.addEstimator].filter(Boolean).map(jcFirst))],   // same person twice = one estimator reason: c.reason, product_variance: c.productVariance, brand_used: H.brand,
+    detail: { addlDiff: c.addlDiff, addlEst: c.addl.est, addlAct: c.addl.act, hoursVar: c.hoursVar, rateVar: c.rateVar, crewBonus: c.crewBonus, crewLeads: (H.crewLeads || []).filter(Boolean), crewOnJob: [...c.people.keys()].filter(n => JC.roster.some(p => p.name === n)),   // crew bonus is split across crew on the roster (not sales staff riding along)
       afterCallback: c.after, callbackCost: c.cbCost, actuals_id: row.id } } });
 }
 async function jcReopen() {
@@ -5019,11 +5112,11 @@ function jcTrackingHtml() {
   setTimeout(jcTrackingFill, 0);
   return `<div class="row" style="gap:8px;margin-bottom:10px"><input type="month" value="${esc(JC.month)}" onchange="JC.month=this.value;jcTrackingFill()"> <button class="btn sm" onclick="jcExport()">⬇ Export month (Excel)</button></div><div id="jcTrack"><div class="empty">Loading…</div></div>`;
 }
-const JC_COLS = ['Date Project Was Finished', 'Customer/Project Name', 'Job Description', 'Project Type', 'Quoted Margin', 'Actual Margin', 'Margin Difference', 'Call Back', 'Crew Lead Bonus', 'Crew Lead', 'Sales Estimator', 'Revenue Before Fees', 'Est Labor', 'Actual Labor', 'Difference in Labor', 'Hours Variance $', 'Rate Variance $', 'Est Material', 'Actual Material', 'Difference in Material', 'Total Over / Short', 'Reason for Variance', 'Product Variance', 'Product Brand Used', 'Labor Hours Estimated', 'Labor Hours Logged in SM', 'Labor Hours Logged in Paychex'];
+const JC_COLS = ['Date Project Was Finished', 'Customer/Project Name', 'Job Description', 'Project Type', 'Quoted Margin', 'Actual Margin', 'Margin Difference', 'Call Back', 'Crew Lead Bonus', 'Crew Lead', 'Sales Estimator', 'Revenue Before Fees', 'Est Labor', 'Actual Labor', 'Difference in Labor', 'Hours Variance $', 'Rate Variance $', 'Est Material', 'Actual Material', 'Difference in Material', 'Difference in Additional Cost', 'Total Over / Short', 'Reason for Variance', 'Product Variance', 'Product Brand Used', 'Labor Hours Estimated', 'Labor Hours Logged in SM', 'Labor Hours Logged in Paychex'];
 function jcRowVals(r, px) {
   const d = r.data || {}, est = d.est || {}, H = d.header || {}, c = jcCalc(d, est);
   return [H.finished, est.customer, H.description, H.projectType, jr2(c.quoted), jr2(c.actual), jr2(c.marginDiff), H.callback, c.bonus, (H.crewLeads || []).filter(Boolean).join(' & ') || 'No crew lead',
-    [H.salesEstimator, H.addEstimator].filter(Boolean).join(' & '), est.rbf, est.estLabor, c.actLabor, c.laborDiff, c.hoursVar, c.rateVar, est.estMaterial, c.actMaterial, c.matDiff, c.overShort, c.reason, c.productVariance, H.brand, est.estHours, c.smHours, px ? tcJobPaychex(r, px.pay, px.sm) : ''];
+    [H.salesEstimator, H.addEstimator].filter(Boolean).join(' & '), est.rbf, est.estLabor, c.actLabor, c.laborDiff, c.hoursVar, c.rateVar, est.estMaterial, c.actMaterial, c.matDiff, c.addlDiff, c.overShort, c.reason, c.productVariance, H.brand, est.estHours, c.smHours, px ? tcJobPaychex(r, px.pay, px.sm) : ''];
 }
 async function jcTrackingFill() {
   const el = $('jcTrack'); if (!el) return;
@@ -5031,8 +5124,8 @@ async function jcTrackingFill() {
   const rows = JC.complete.filter(r => String(r.finished_date || '').startsWith(JC.month));
   if (!rows.length) { el.innerHTML = '<div class="empty">No Complete jobs finished this month yet.</div>'; return; }
   JC.px = await jcPaychexFor(rows);
-  const vals = rows.map(r => jcRowVals(r, JC.px)), money2 = new Set([8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]), pcts = new Set([4, 5, 6]);
-  const cell = (v, i) => v == null || v === '' ? '' : pcts.has(i) ? fmtN(v, 2) + '%' : money2.has(i) ? money(v) : (i === 24 || i === 25 || i === 26) ? fmtN(v, 2) : esc(v);
+  const vals = rows.map(r => jcRowVals(r, JC.px)), money2 = new Set([8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]), pcts = new Set([4, 5, 6]);
+  const cell = (v, i) => v == null || v === '' ? '' : pcts.has(i) ? fmtN(v, 2) + '%' : money2.has(i) ? money(v) : (i === 25 || i === 26 || i === 27) ? fmtN(v, 2) : esc(v);
   // summaries: by project type, by crew lead
   const byType = {}; rows.forEach((r, k) => { const v = vals[k], t = v[3] || '—'; (byType[t] = byType[t] || []).push(v); });
   const byLead = {}; rows.forEach(r => { const c = jcCalc(r.data, r.data.est); const L = (r.data.header.crewLeads || []).filter(Boolean); L.forEach(n => byLead[n] = (byLead[n] || 0) + c.bonusEach); });
@@ -5129,11 +5222,13 @@ window.addEventListener('beforeunload', e => { if (JC.dirty && JC.open && JC.ope
 
 // ═══ JOB COSTING › TIME CHECK — Paychex hours vs ServiceMinder hours (report only; never changes job costs)
 // Paychex time export (CSV / Excel) → koala_paychex_hours (person, day). ServiceMinder side = koala_sm_appts (completed
-// appointments, every agent). Expected Paychex day = first SM start → last SM finish + drive back to the warehouse
+// appointments, every agent). Expected Paychex day = SM job hours + loading/unloading + padded drive back to the warehouse
 // (541 Paisano St NE Ste C, Albuquerque — minutes by the last job's city, editable) + padding (editable).
 // Settings in koala_jc_settings key 'timecheck'. Also feeds the "Labor Hours Logged in Paychex" tracking column.
-const TC_DEFAULT = { paddingMin: 30, toleranceMin: 30, defaultDriveMin: 25,
-  drive: { 'Albuquerque': 20, 'Rio Rancho': 30, 'Corrales': 25, 'Bernalillo': 30, 'Placitas': 35, 'Los Lunas': 35, 'Belen': 45, 'Bosque Farms': 30, 'Tijeras': 30, 'Edgewood': 40, 'Moriarty': 45, 'Santa Fe': 75, 'Los Ranchos de Albuquerque': 20, 'Peralta': 30 } };
+// Build form: expected gap per crew member per day = 1 hr loading + 20 min unloading / truck & trailer cleanup + return drive
+// (padded for trucks and trailers: Los Lunas is 41 min on Google Maps and is allowed 60). Gap = Paychex − SM hours.
+const TC_DEFAULT = { paddingMin: 80, toleranceMin: 30, defaultDriveMin: 30,
+  drive: { 'Albuquerque': 25, 'Los Ranchos de Albuquerque': 25, 'Rio Rancho': 40, 'Corrales': 35, 'Bernalillo': 40, 'Placitas': 45, 'Los Lunas': 60, 'Bosque Farms': 45, 'Peralta': 50, 'Belen': 70, 'Tijeras': 40, 'Cedar Crest': 40, 'Edgewood': 55, 'Moriarty': 65, 'Santa Fe': 100 } };
 const TC = { month: null, settings: null, pay: [], appts: [], busy: false };
 
 async function tcSettings() {
@@ -5175,7 +5270,7 @@ function tcCompare(pay, appts, st) {
   pay.forEach(p => { const m = jcRosterMatch(p.person), who = m ? m.name : p.person, k = who + '|' + p.work_date; (lines[k] = lines[k] || { who, date: p.work_date }).pay = (lines[k].pay || 0) + num(p.hours); lines[k].payIn = p.clock_in; lines[k].payOut = p.clock_out; });
   return Object.values(lines).map(L => {
     const o = L.sm, smH = o ? o.min / 60 : 0, span = o && o.first != null && o.last != null ? Math.max(0, o.last - o.first) / 60 : smH;
-    const drive = o ? tcDrive(o.lastCity, st) : 0, expected = o ? span + (drive + num(st.paddingMin)) / 60 : 0, pay = L.pay;
+    const drive = o ? tcDrive(o.lastCity, st) : 0, expected = o ? smH + (drive + num(st.paddingMin)) / 60 : 0, pay = L.pay;   // gap = Paychex − SM hours; expected gap = padding + drive back
     const diff = pay == null ? null : pay - expected, tol = num(st.toleranceMin) / 60;
     const flag = pay == null ? 'No Paychex hours' : !o ? 'No SM appointment that day' : pay + 1e-9 < smH ? 'Paychex under SM job time' : diff > tol ? 'Paychex over SM + drive + padding' : '';
     return { ...L, smH, span, drive, expected, diff, flag };
@@ -5197,7 +5292,7 @@ async function tcFill() {
   if (!data.pay.length) { el.innerHTML = `<div class="empty">No Paychex hours uploaded for ${esc(ymLabel(TC.month))} yet. Upload the Paychex time export (CSV or Excel) for the pay period(s) in this month.<br><span class="small">${data.appts.length} completed ServiceMinder appointments this month are ready to compare.</span></div>`; return; }
   const people = {}; L.forEach(l => { const p = people[l.who] = people[l.who] || { days: 0, pay: 0, sm: 0, exp: 0, over: 0, flags: 0 }; p.days++; p.pay += num(l.pay); p.sm += l.smH; p.exp += l.expected; if (l.diff != null && l.diff > num(st.toleranceMin) / 60 && l.sm) p.over += l.diff; if (l.flag) p.flags++; });
   const h2 = v => fmtN(v, 2), rateOf = who => jcRate(who, TC.month + '-15');
-  el.innerHTML = `<div class="small muted" style="margin-bottom:8px">Expected Paychex day = first SM start → last SM finish + drive back to 541 Paisano St NE (by the last job's city) + ${num(st.paddingMin)} min padding. Flagged when Paychex is more than ${num(st.toleranceMin)} min over that, or less than the SM job time.</div>
+  el.innerHTML = `<div class="small muted" style="margin-bottom:8px">Expected Paychex day = SM job hours + ${num(st.paddingMin)} min (1 hr loading + 20 min unloading / cleanup) + the drive back to 541 Paisano St NE from the last job's city (padded for trucks and trailers). Flagged when Paychex is more than ${num(st.toleranceMin)} min over that, or less than the SM job time.</div>
     <h3 class="jc-h">${esc(ymLabel(TC.month))} by person</h3>
     <div style="overflow-x:auto"><table class="list"><thead><tr><th>Crew member</th><th style="text-align:right">Days</th><th style="text-align:right">Paychex hrs</th><th style="text-align:right">SM job hrs</th><th style="text-align:right">Expected hrs</th><th style="text-align:right">Unexplained hrs</th><th style="text-align:right">≈ cost</th><th style="text-align:right">Flagged days</th></tr></thead><tbody>
       ${Object.entries(people).map(([w, p]) => { const r = rateOf(w); return `<tr><td><b>${esc(w)}</b>${r.missing ? ' <span class="small" style="color:var(--red)">not on roster</span>' : ''}</td><td style="text-align:right">${p.days}</td><td style="text-align:right">${h2(p.pay)}</td><td style="text-align:right">${h2(p.sm)}</td><td style="text-align:right">${h2(p.exp)}</td>
@@ -5259,10 +5354,10 @@ async function tcSettingsModal() {
   const st = await tcSettings();
   modal(`<div class="modal-hd"><h3>Time check settings</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
   <div class="modal-bd"><div class="grid">
-    <div class="field"><label>Padding per day (min) — load-out, fuel, unload</label><input id="tcPad" type="number" value="${esc(st.paddingMin)}"></div>
+    <div class="field"><label>Loading + unloading per day (min) — 60 + 20 by default</label><input id="tcPad" type="number" value="${esc(st.paddingMin)}"></div>
     <div class="field"><label>Flag when Paychex is over by more than (min)</label><input id="tcTol" type="number" value="${esc(st.toleranceMin)}"></div>
     <div class="field"><label>Drive back for a city not listed (min)</label><input id="tcDef" type="number" value="${esc(st.defaultDriveMin)}"></div></div>
-    <h4 style="margin:12px 0 4px">Drive back to 541 Paisano St NE Ste C, Albuquerque — minutes by the last job's city</h4>
+    <h4 style="margin:12px 0 4px">Drive back to 541 Paisano St NE Ste C, Albuquerque — minutes by the last job's city, already padded for trucks and trailers (Los Lunas: 41 on Google Maps → 60)</h4>
     <textarea id="tcDrv" rows="10" style="width:100%;font-family:monospace">${esc(Object.entries(st.drive).map(([c, m]) => c + ' = ' + m).join('\n'))}</textarea>
     <div class="small muted">One per line: City = minutes.</div></div>
   <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="tcSaveSettings()">Save</button></div>`);
@@ -5280,6 +5375,176 @@ function tcJobPaychex(r, pay, smDays) {
   const pd = {}; labor.forEach(l => { const k = l.name + '|' + l.date; pd[k] = (pd[k] || 0) + num(l.hours); });
   Object.entries(pd).forEach(([k, h]) => { const p = pay[k]; if (p == null) return; any = true; const all = smDays[k] ? smDays[k].min / 60 : h; tot += p * Math.min(1, h / Math.max(h, all)); });
   return any ? Math.round(tot * 100) / 100 : '';
+}
+
+// ═══ JOB COSTING › FIND RECEIPTS (Dec 15 2026)
+// Search order (build form): the SM customer name, then first name only, last name only, then the GC / builder company.
+// Two sources, listed together so receipts can be ticked and added to Job purchases:
+//   1. Invoice log — receipts the Invoice Auto-Saver filed (acct_log, amounts included) via rpc koala_jc_receipts (admins).
+//   2. Google Drive — live search of Koala Insulation Corporate › Accounting › Invoices › 2026 (all subfolders) with the
+//      person's own Google login (Google Identity Services, drive.readonly). Needs a Google OAuth Web client ID saved in
+//      Job Costing settings (koala_jc_settings 'google' → { clientId }). PDF totals are read with pdf.js when possible.
+const RC_FOLDER = '1zM9yrV2bwzEnfkCZLVLFQ60JfLScktAB';   // …/Accounting/Invoices/2026
+const RC = { cfg: null, token: null, tokenAt: 0, folders: null, rows: [], busy: false };
+
+function rcTerms(d) {
+  const est = d.est || {};
+  const parts = String(est.customer || '').split(/\s+—\s+/).map(x => x.trim()).filter(Boolean);
+  const person = est.person != null ? est.person : (parts.length > 1 ? '' : parts[0] || '');
+  const company = est.company != null ? est.company : (parts.length > 1 ? parts[0] : '');
+  const project = est.project != null ? est.project : (parts.length > 1 ? parts[1] : '');
+  const words = String(person).replace(/[^A-Za-z'\- ]/g, ' ').split(/\s+/).filter(w => w.length > 1);
+  // SM customer name, then first name, last name, GC / builder company, the project name (not "Lot 9"-style), anything typed
+  const t = [est.smName || person || est.customer, person, words[0], words.length > 1 ? words[words.length - 1] : '', company,
+    /^(lot|unit|bldg|building|phase|suite|#)\b/i.test(project) ? '' : project, d.rcExtra || ''].map(x => String(x || '').trim()).filter(x => x.length >= 3);
+  const seen = new Set(); return t.filter(x => { const k = x.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+async function rcConfig() {
+  if (RC.cfg) return RC.cfg;
+  try { const r = (await jcReq('GET', 'koala_jc_settings?key=eq.google&select=value'))[0]; RC.cfg = (r && r.value) || {}; } catch { RC.cfg = {}; }
+  return RC.cfg;
+}
+// ── Google sign-in (token client). The token lives ~1 hour in memory only.
+function rcLoadGis() {
+  if (window.google && google.accounts && google.accounts.oauth2) return Promise.resolve();
+  return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.onload = ok; s.onerror = () => bad(new Error('Could not load Google sign-in')); document.head.appendChild(s); });
+}
+async function rcGoogleToken(interactive) {
+  if (RC.token && Date.now() - RC.tokenAt < 50 * 60 * 1000) return RC.token;
+  const cfg = await rcConfig(); if (!cfg.clientId) return null;
+  if (!interactive) return null;
+  await rcLoadGis();
+  return new Promise((ok, bad) => {
+    const tc = google.accounts.oauth2.initTokenClient({ client_id: cfg.clientId, scope: 'https://www.googleapis.com/auth/drive.readonly', prompt: '',
+      callback: r => { if (r && r.access_token) { RC.token = r.access_token; RC.tokenAt = Date.now(); ok(r.access_token); } else bad(new Error((r && (r.error_description || r.error)) || 'Google sign-in was cancelled')); },
+      error_callback: e => bad(new Error((e && e.message) || 'Google sign-in was cancelled')) });
+    tc.requestAccessToken();
+  });
+}
+async function rcDrive(path, params) {
+  const u = 'https://www.googleapis.com/drive/v3/' + path + (params ? '?' + new URLSearchParams(params) : '');
+  const r = await fetch(u, { headers: { Authorization: 'Bearer ' + RC.token } });
+  if (r.status === 401) { RC.token = null; throw new Error('Google sign-in expired — press Find receipts again'); }
+  if (!r.ok) throw new Error('Google Drive: HTTP ' + r.status);
+  return r;
+}
+// every folder under Invoices/2026 (vendor / location subfolders), cached for the day on this device
+async function rcFolders() {
+  if (RC.folders) return RC.folders;
+  try { const c = JSON.parse(localStorage.getItem('koalaRcFolders') || 'null'); if (c && c.day === new Date().toDateString()) return (RC.folders = c.ids); } catch { }
+  const ids = [RC_FOLDER]; let frontier = [RC_FOLDER];
+  while (frontier.length) {
+    const next = [];
+    for (let i = 0; i < frontier.length; i += 40) {
+      const q = '(' + frontier.slice(i, i + 40).map(id => `'${id}' in parents`).join(' or ') + ") and mimeType = 'application/vnd.google-apps.folder' and trashed = false";
+      let pt = '';
+      do { const j = await (await rcDrive('files', { q, fields: 'nextPageToken,files(id)', pageSize: '1000', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true', ...(pt ? { pageToken: pt } : {}) })).json();
+        (j.files || []).forEach(f => { if (!ids.includes(f.id)) { ids.push(f.id); next.push(f.id); } }); pt = j.nextPageToken || ''; } while (pt);
+    }
+    frontier = next;
+  }
+  RC.folders = ids; try { localStorage.setItem('koalaRcFolders', JSON.stringify({ day: new Date().toDateString(), ids })); } catch { }
+  return ids;
+}
+async function rcDriveSearch(terms) {
+  const folders = await rcFolders(), out = new Map();
+  const tq = '(' + terms.map(t => { const v = t.replace(/\\/g, '\\\\').replace(/'/g, "\\'"); return `name contains '${v}' or fullText contains '${v}'`; }).join(' or ') + ')';
+  for (let i = 0; i < folders.length; i += 40) {
+    const q = tq + ' and (' + folders.slice(i, i + 40).map(id => `'${id}' in parents`).join(' or ') + ") and mimeType != 'application/vnd.google-apps.folder' and trashed = false";
+    const j = await (await rcDrive('files', { q, fields: 'files(id,name,mimeType,createdTime,webViewLink)', pageSize: '200', supportsAllDrives: 'true', includeItemsFromAllDrives: 'true' })).json();
+    (j.files || []).forEach(f => out.set(f.id, f));
+  }
+  return [...out.values()];
+}
+// receipt total from a PDF's text (pdf.js); null when it can't be read
+function rcLoadPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve();
+  return new Promise((ok, bad) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; ok(); }; s.onerror = () => bad(new Error('pdf reader')); document.head.appendChild(s); });
+}
+function rcTotalFromText(t) {
+  const txt = String(t || '').replace(/\s+/g, ' ');
+  const pats = [/(?:grand total|order total|invoice total|total due|amount due|balance due|total amount|amount paid|total paid|payment total)\s*:?\s*(?:usd)?\s*\$?\s*([\d,]+\.\d{2})/gi, /\btotal\s*:?\s*(?:usd)?\s*\$?\s*([\d,]+\.\d{2})/gi];
+  for (const re of pats) { const m = [...txt.matchAll(re)].map(x => parseFloat(x[1].replace(/,/g, ''))).filter(v => v > 0); if (m.length) return Math.max(...m); }
+  return null;
+}
+async function rcPdfTotal(f) {
+  if (!/pdf/.test(f.mimeType || '')) return null;
+  try {
+    await rcLoadPdfJs();
+    const buf = await (await rcDrive('files/' + f.id, { alt: 'media', supportsAllDrives: 'true' })).arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: buf }).promise; let text = '';
+    for (let i = 1; i <= Math.min(pdf.numPages, 4); i++) { const c = await (await pdf.getPage(i)).getTextContent(); text += ' ' + c.items.map(x => x.str).join(' '); }
+    return rcTotalFromText(text);
+  } catch { return null; }
+}
+
+async function jcFindReceipts(extra) {
+  const r = JC.open, d = r.data; if (extra != null) d.rcExtra = extra;
+  const terms = rcTerms(d), cfg = RC.cfg || await rcConfig();
+  RC.rows = []; RC.err = ''; RC.driveNote = '';
+  // ask Google first, while this is still the click (pop-up blockers allow sign-in windows only straight from a click)
+  const tokP = cfg.clientId ? rcGoogleToken(true).catch(e => { RC.err += 'Google Drive: ' + e.message + '. '; return null; }) : Promise.resolve(null);
+  modal(`<div class="modal-hd"><h3>Find receipts</h3><button class="btn ghost" onclick="closeModal()">✕</button></div><div class="modal-bd" id="rcBody"><div class="empty">Searching for ${esc(terms.join(', '))}…</div></div>
+    <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="rcUse" onclick="jcRcUse()" disabled>Add ticked receipts</button></div>`, true);
+  const have = new Set((d.purchases || []).map(p => p.fileId || p.key).filter(Boolean));
+  // 1. invoice log
+  try { (await jcReq('POST', 'rpc/koala_jc_receipts', { p_terms: terms }) || []).forEach(x => RC.rows.push({ src: 'Invoice log', key: 'log:' + x.key, fileId: x.file_id || null, name: x.file_name || '', vendor: x.vendor || '', amount: x.amount != null ? num(x.amount) : null, link: x.file_link || '', date: x.doc_date ? String(x.doc_date).slice(0, 10) : '' })); }
+  catch (e) { RC.err += 'Invoice log: ' + e.message + '. '; }
+  // 2. Google Drive (live)
+  if (cfg.clientId) {
+    try {
+      if (await tokP) {
+        const files = await rcDriveSearch(terms);
+        files.forEach(f => { if (!RC.rows.some(x => x.fileId === f.id)) RC.rows.push({ src: 'Google Drive', key: 'drive:' + f.id, fileId: f.id, name: f.name, vendor: '', amount: null, link: f.webViewLink, date: (f.createdTime || '').slice(0, 10), mimeType: f.mimeType, reading: /pdf/.test(f.mimeType || '') }); });
+      }
+    } catch (e) { RC.err += 'Google Drive: ' + e.message + '. '; }
+  } else RC.driveNote = 'Live Google Drive search turns on once a Google client ID is added (see Settings in this box).';
+  RC.rows.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  RC.have = have; rcRender(terms);
+  // read PDF totals in the background, a few at a time
+  const todo = RC.rows.filter(x => x.reading);
+  for (let i = 0; i < todo.length; i += 3) {
+    await Promise.all(todo.slice(i, i + 3).map(async x => { x.amount = await rcPdfTotal({ id: x.fileId, mimeType: x.mimeType }); x.reading = false; }));
+    if (!$('rcBody')) return; rcRender(terms);
+  }
+}
+function rcRender(terms) {
+  const el = $('rcBody'); if (!el) return;
+  const checked = new Set([...document.querySelectorAll('[data-rc]:checked')].map(x => x.dataset.rc));
+  el.innerHTML = `<div class="row small" style="gap:6px;margin-bottom:8px;flex-wrap:wrap;align-items:center"><span class="muted">Searched:</span> <b>${esc(terms.join(' · '))}</b>
+      <input id="rcExtra" placeholder="also search (e.g. GC company)" value="${esc(JC.open.data.rcExtra || '')}" style="flex:1;min-width:160px;padding:5px 8px;border:1px solid var(--border);border-radius:6px">
+      <button class="btn sm" onclick="jcFindReceipts(document.getElementById('rcExtra').value)">Search again</button>
+      <button class="btn sm ghost" onclick="rcSettings()">⚙ Settings</button></div>
+    ${RC.err ? `<div class="w warn"><span class="ic">⚠</span><span>${esc(RC.err)}</span></div>` : ''}
+    ${RC.driveNote ? `<div class="small muted" style="margin-bottom:6px">${esc(RC.driveNote)} Meanwhile: <a href="${jcDriveSearch(JC.open.data.est.customer)}" target="_blank" rel="noopener">search Google Drive in a new tab</a>.</div>` : ''}
+    ${RC.rows.length ? `<table class="list" style="font-size:.84rem"><thead><tr><th></th><th>Receipt</th><th>Date</th><th style="text-align:right">Amount</th><th>From</th></tr></thead><tbody>
+      ${RC.rows.map((x, i) => { const dup = RC.have.has(x.fileId || x.key); return `<tr ${dup ? 'style="opacity:.55"' : ''}><td><input type="checkbox" data-rc="${i}" ${dup ? 'disabled title="Already in Job purchases"' : checked.has(String(i)) ? 'checked' : ''} onchange="document.getElementById('rcUse').disabled=!document.querySelector('[data-rc]:checked')"></td>
+        <td>${x.link ? `<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}${x.vendor ? `<div class="muted">${esc(x.vendor)}</div>` : ''}${dup ? '<div class="muted">already added</div>' : ''}</td>
+        <td class="small">${esc(x.date)}</td><td style="text-align:right">${x.reading ? '<span class="muted small">reading…</span>' : x.amount != null ? money(x.amount) : '<span class="muted small">open it to check</span>'}</td><td class="small">${esc(x.src)}</td></tr>`; }).join('')}</tbody></table>
+      <div class="small muted" style="margin-top:6px">Amounts read from the receipt are a starting point — check them; you can change any amount after adding.</div>`
+    : '<div class="empty small">No receipts found for these names.</div>'}`;
+  const b = $('rcUse'); if (b) b.disabled = !document.querySelector('[data-rc]:checked');
+}
+function jcRcUse() {
+  const d = JC.open.data, pick = [...document.querySelectorAll('[data-rc]:checked')].map(x => RC.rows[+x.dataset.rc]);
+  pick.forEach(x => d.purchases.push({ desc: x.name.replace(/\.pdf$/i, ''), amount: x.amount != null ? x.amount : '', link: x.link || '', fileId: x.fileId || '', key: x.key, src: x.src }));
+  jcTouch(); closeModal(); jcRenderJob();
+  const noAmt = pick.filter(x => x.amount == null).length;
+  toast(`${pick.length} receipt${pick.length === 1 ? '' : 's'} added${noAmt ? ` — enter the amount for ${noAmt}` : ''}`, noAmt ? 'error' : 'ok');
+}
+async function rcSettings() {
+  const cfg = await rcConfig();
+  modal(`<div class="modal-hd"><h3>Google Drive receipts search</h3><button class="btn ghost" onclick="closeModal()">✕</button></div><div class="modal-bd">
+    <p class="small">Live search of <b>Accounting › Invoices › 2026</b> uses each person's own Google login (read-only). It needs a Google OAuth <b>Web</b> client ID with <code>https://tools.sonayagroup.com</code> as an authorized JavaScript origin and the Google Drive API turned on.</p>
+    <div class="field"><label>Google OAuth client ID</label><input id="rcCid" value="${esc(cfg.clientId || '')}" placeholder="1234567890-abc….apps.googleusercontent.com"></div></div>
+    <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="rcSaveSettings()">Save</button></div>`);
+}
+async function rcSaveSettings() {
+  const v = $('rcCid').value.trim();
+  if (v && !/\.apps\.googleusercontent\.com$/.test(v)) return toast('That doesn’t look like a Google client ID', 'error');
+  try { await jcReq('POST', 'koala_jc_settings?on_conflict=key', { key: 'google', value: { clientId: v }, updated_at: new Date().toISOString(), updated_by: jcWho() }, 'resolution=merge-duplicates,return=minimal');
+    RC.cfg = { clientId: v }; RC.token = null; closeModal(); toast('Saved', 'ok'); } catch (e) { toast(e.message, 'error'); }
 }
 
 </script>

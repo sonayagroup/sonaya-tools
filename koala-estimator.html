@@ -851,6 +851,7 @@ body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab
       <div class="row">
         <div class="field"><label>Customer Name</label><input type="text" id="custName" placeholder="Full name"></div>
         <div class="field"><label>Estimator</label><select id="estimator"><option value="">Select estimator</option><option value="Frank Emanuel">Frank Emanuel</option><option value="Gabriel Espinosa">Gabriel Espinosa</option><option value="Jacob Martin">Jacob Martin</option><option value="Joel Alvarado">Joel Alvarado</option><option value="Mark Aragon">Mark Aragon</option><option value="Mike Jones">Mike Jones</option></select></div>
+        <div class="field"><label>Additional Estimator</label><select id="addEstimator" title="Shares the commission 50/50"><option value="">(none)</option><option value="Frank Emanuel">Frank Emanuel</option><option value="Gabriel Espinosa">Gabriel Espinosa</option><option value="Jacob Martin">Jacob Martin</option><option value="Joel Alvarado">Joel Alvarado</option><option value="Mark Aragon">Mark Aragon</option><option value="Mike Jones">Mike Jones</option></select></div>
       </div>
       <div class="field"><label>Service Address</label><input type="text" id="address" placeholder="Street address, City, State"></div>
       <div class="row">
@@ -3458,6 +3459,7 @@ function fmtQDate(d) { return d.toLocaleDateString('en-US', { month: 'short', da
 function lockInputs(on) {
   document.querySelectorAll('.app input, .app select, .app textarea, .app button').forEach(el => {
     if (el.closest('.kinv-zone')) return;   // stock card / materials used stay usable on a locked (won) job
+    if (el.id === 'addEstimator') return;    // who shares the commission is not part of the price: editable on a won job too
     if (el.closest('#quoteBanner') || el.closest('#optionTabBar') && !el.closest('.tab-add-wrap, .tab-close, [onclick*="remove"], [onclick*="delete"]')) return;   // can still switch between options
     if (on) { if (!el.disabled) { el.disabled = true; el.dataset.qlock = '1'; } }
     else if (el.dataset.qlock) { el.disabled = false; delete el.dataset.qlock; }
@@ -3484,7 +3486,7 @@ function releaseQuoteHold(ev) {
   if (!ev.isTrusted || _restoring || quoteLocked()) return;
   const el = ev.target; if (!el || !el.closest || !el.closest('.app .main') || el.closest('#quoteBanner')) return;
   if (ev.type === 'click' && !el.closest('button')) return;
-  if (['custName', 'estimator', 'address', 'custPhone', 'custEmail', 'leadSource', 'notes'].includes(el.id) || /jobDetailsNotes$/.test(el.id || '')) return;   // notes are not pricing changes
+  if (['custName', 'estimator', 'addEstimator', 'address', 'custPhone', 'custEmail', 'leadSource', 'notes'].includes(el.id) || /jobDetailsNotes$/.test(el.id || '')) return;   // notes are not pricing changes
   if (ev.type === 'click' && el.closest('#optionTabBar')) return;   // switching options is not a change
   const cont = el.closest('.option-container');
   const targets = cont ? options.filter(o => 'opt-' + o.id === cont.id) : options;
@@ -3799,6 +3801,7 @@ function serializeForm() {
     pricingV,
     custName: $('custName').value,
     estimator: $('estimator').value,
+    addEstimator: $('addEstimator') ? $('addEstimator').value : '',
     address: $('address').value,
     custPhone: $('custPhone').value,
     custEmail: $('custEmail').value,
@@ -3923,6 +3926,7 @@ function deserializeForm(data) {
   // Restore top-level fields
   $('custName').value = data.custName || '';
   $('estimator').value = data.estimator || '';
+  if ($('addEstimator')) $('addEstimator').value = data.addEstimator || '';
   $('address').value = data.address || '';
   $('custPhone').value = data.custPhone || '';
   $('custEmail').value = data.custEmail || '';
@@ -4988,6 +4992,14 @@ checkAdminView();
 // trip / fuel, per diem and lodging are left out (billed separately, no margin). RBF / quoted Gross Margin as priced.
 // Which option was sold: the one asked for, else the Final / Combined, else the option whose price is the saved customer price
 // (estimates with several options and no Final save the price of the option that was sold), else the first.
+// Additional cost on the estimate (cost before royalty, never in Revenue Before Fees): trip charge, generator fuel, per diem, lodging
+window.v1CostingAddl = function (opt, c, p) {
+  const r2c = v => Math.round((Number(v) || 0) * 100) / 100, val = id => { const el = $(p + id); return el ? parseFloat(el.value) || 0 : 0; };
+  const gh = val('genHours'), fr = $(p + 'fuelRate') ? (parseFloat($(p + 'fuelRate').value) || GENERATOR_FUEL_RATE) : GENERATOR_FUEL_RATE, fuel = gh * fr;
+  const days = $(p + 'tripDays') ? Math.max(1, parseInt($(p + 'tripDays').value) || 1) : 1, trip = Math.max(0, (c.tripCharge || 0) - fuel);
+  return { trip: { qty: trip ? days : 0, rate: r2c(trip / days), amt: r2c(trip) }, fuel: { qty: gh, rate: r2c(fr), amt: r2c(fuel) },
+    perDiem: { amt: r2c(c.perDiem) }, lodging: { amt: r2c(c.lodging) } };
+};
 window.v1CostingOptions = () => options.map(o => ({ key: o.name, name: o.name, price: getOptionCustomerPrice(o), final: isFinalOpt(o) }));
 window.v1CostingSnapshot = function (want) {
   const saved = parseFloat((window.__v1Loaded || {}).price) || 0;
@@ -4999,7 +5011,8 @@ window.v1CostingSnapshot = function (want) {
   return { source: 'v1', option: opt.name, customer: $('custName').value || '', address: $('address').value || '', estimator: $('estimator').value || '',
     rbf: Math.round(pr.revBeforeFees * 100) / 100, quotedMargin: pr.margin, price: pr.total,
     estLabor: Math.round(c.totalLaborWithTax * 100) / 100, estMaterial: Math.round((c.totalMaterials + c.totalMisc) * 100) / 100,
-    estHours: Math.round(hours * 100) / 100, crewSize: crew, crewBonus: Math.round(bonus * 100) / 100, materials: qty, pricingV, options: v1CostingOptions(), optionKey: opt.name };
+    estHours: Math.round(hours * 100) / 100, crewSize: crew, crewBonus: Math.round(bonus * 100) / 100, materials: qty, pricingV, options: v1CostingOptions(), optionKey: opt.name,
+    addEstimator: ($('addEstimator') && $('addEstimator').value) || '', addl: v1CostingAddl(opt, c, p) };
 };
 
 // Check for estimate ID in URL — re-enables auto-save when done
@@ -5221,6 +5234,16 @@ async function v1MatSave(clear) {
 }
 v1StockSoon();
 document.addEventListener('change', e => { if (e.target && (e.target.id === 'estimator' || e.target.id === 'custName')) v1StockSoon(); });
+// Won (locked) job: the whole quote is never rewritten, so only the Additional Estimator is written into its saved form data
+document.addEventListener('change', async e => {
+  if (!e.target || e.target.id !== 'addEstimator' || !currentEstimateId || !quoteLocked() || (typeof __COSTING !== 'undefined' && __COSTING)) return;
+  try {
+    const rows = await supabaseRequest('GET', 'koala_estimates?id=eq.' + currentEstimateId + '&select=form_data');
+    const fd = (rows && rows[0] && rows[0].form_data) || {}; fd.addEstimator = e.target.value;
+    await supabaseRequest('PATCH', 'koala_estimates?id=eq.' + currentEstimateId, { form_data: fd });
+    if (typeof showToast === 'function') showToast('Additional Estimator saved'); else setAutoSaveStatus('saved', 'Saved');
+  } catch (err) { console.error(err); setAutoSaveStatus('error', 'Save failed'); }
+});
 </script>
 </body>
 </html>

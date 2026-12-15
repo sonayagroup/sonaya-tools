@@ -35,11 +35,12 @@
   function jobCalc(j, plan) {
     const rbf = n(j.rbf), aL = n(j.actual_labor), aM = n(j.actual_material), eL = n(j.est_labor), eM = n(j.est_material);
     const complete = rbf > 0 && j.actual_labor != null && j.actual_labor !== '' && j.actual_material != null && j.actual_material !== '';
-    const income = rbf - aL - aM;
+    const addl = n((j.detail || {}).addlDiff);   // Job Costing: additional cost (trip / fuel / per diem / lodging) estimate − actual counts against the job
+    const income = rbf - aL - aM + addl;
     const actual = complete ? income / rbf * 100 : null;
     const quoted = j.quoted_margin == null || j.quoted_margin === '' ? null : n(j.quoted_margin);
     const beat = actual != null && quoted != null ? actual - quoted : null;
-    const laborDiff = eL - aL, matDiff = eM - aM, overShort = laborDiff + matDiff;
+    const laborDiff = eL - aL, matDiff = eM - aM, overShort = laborDiff + matDiff + addl;
     const cl = plan.crewLead || DEFAULT_PLAN.crewLead;
     const bonus = beat != null && beat >= n(cl.minBeatPts) - 1e-9 && !j.callback ? Math.max(0, overShort * n(cl.sharePct) / 100) : 0;
     return { rbf, income, actual, quoted, beat, marginDiff: beat != null && beat >= n(cl.minBeatPts) - 1e-9 ? beat : 0, laborDiff, matDiff, overShort, bonus, complete, materialSale: j.project_type === MATERIAL_SALE };

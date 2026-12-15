@@ -1135,6 +1135,7 @@ body.of-touring { overflow-x: hidden; }
 .cb-root { margin-bottom: 24px; }
 .cb-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 12px; }
 .cb-tiles { margin-bottom: 16px; }
+.cb-ok { color: var(--status-good); font-weight: 600; }
 .cb-grid { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 16px; margin-bottom: 12px; }
 .cb-h { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin-bottom: 10px; }
 .cb-muted { font-size: 12.5px; color: var(--text-muted); }
@@ -1513,7 +1514,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
     <div class="section-title" id="nmTitle">On the Books — Next Month <span class="section-title-sub">— install jobs on the ServiceMinder calendar for next month, valued at their accepted proposal</span></div>
     <div class="callout-row" id="nmRow"></div>
 
-    <div class="section-title">Commercial Bids <span class="section-title-sub">— ServiceMinder proposals whose service is B2B or Commercial (New Installation or Retrofit), by the date each was sent (voided ones left out). Goal: bid $30M a year and win 15% of it. Below the period tiles: bids still open, and upcoming bids in the CRM not sent yet.</span></div>
+    <div class="section-title">Commercial Bids <span class="section-title-sub">— ServiceMinder proposals whose service is B2B or Commercial (New Installation or Retrofit), by the date each was sent (voided ones left out). Goal: bid $2.5M a month, on a running basis (any 12 months = $30M; no reset at the new year), and win 15% of it. Below the period tiles: bids still open, and upcoming bids in the CRM not sent yet.</span></div>
     <div class="cb-root" id="cbSalesRoot"></div>
 
     <div class="section-title">Leads &amp; Sales Performance by Period <span class="section-title-sub">— Revenue, Invoices, and Avg Deal Size are checked to the penny against ServiceMinder's own reports. Estimates Sent and Close Rate are computed here from a raw proposals pull, cohorted by the date each estimate was sent, and reflect that cohort's status as of today.</span></div>
@@ -1649,7 +1650,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
     </div>
     <div class="kpi-summary" id="crmKpiRow"></div>
 
-    <div class="section-title">Commercial Bids <span class="section-title-sub">— B2B and Commercial (new installation + retrofit) proposals sent in ServiceMinder. Goal: $30M bid a year, 15% won.</span></div>
+    <div class="section-title">Commercial Bids <span class="section-title-sub">— B2B and Commercial (new installation + retrofit) proposals sent in ServiceMinder. Goal: $2.5M bid a month on a running basis, 15% won.</span></div>
     <div class="cb-root" id="cbCrmRoot"></div>
 
     <div class="section-title">2-2-1 Daily Prospecting <span class="section-title-sub">— required Tue, Wed and Thu: 2-2-1 (2 emails, 2 calls, 1 in-person visit — at least 2 brand-new contacts, up to 3 existing prospects) plus 3 follow-ups on existing prospects. Extra days and extra activity earn bonus points. Part of each estimator's health score.</span></div>
@@ -8563,16 +8564,17 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && TR.drawer)
 /* ==================== Commercial Bids (2026-12-11, per Pranav) ====================
    Total $ of commercial work bid in a period: ServiceMinder proposals whose Service is B2B or Commercial (New
    Installation / Retrofit), by the date each was sent (Voided left out; value = Subtotal, same as every other proposal number
-   here). Goal: $30M bid a year and 15% of it won. Service types come from sm_proposal_services (kept current by the
+   here). Goal: $2.5M bid a month, on a running basis (changed 12/15 per Pranav: Frank's $30M a year is split into $2.5M a
+   month so it never resets on Jan 1; "Year to date" became "Last 12 months"), and 15% of it won. Service types come from sm_proposal_services (kept current by the
    koala-sm-services edge function, every 30 min on weekdays), joined to report=onthebooks' allProposals on proposal id.
    Shown on Sales Performance (full: tiles, reps, every bid; the pace chart was removed 12/11 per Pranav) and CRM Pipeline (tiles). Excluded reps show
    as "Other". */
-const CB_GOAL_YEAR = 30000000, CB_WIN_GOAL = 0.15;
+const CB_GOAL_MONTH = 2500000, CB_GOAL_YEAR = CB_GOAL_MONTH * 12, CB_WIN_GOAL = 0.15;
 // "Commercial New Installation / Retrofit" are newer ServiceMinder service types (2026) for the same kind of work.
 const CB_SERVICES = ['B2B New Installation', 'B2B Retrofit', 'Commercial New Installation', 'Commercial Retrofit'];
 const CB_WON = new Set(['Accepted', 'Scheduled', 'Invoiced', 'Complete']);
 const CB_LOST = new Set(['Declined', 'Expired']);
-let cb = { range: 'ytd', from: '', to: '', svc: null, svcAt: 0, svcLoading: false, svcErr: null, props: null, propsLoading: false, propsErr: null, series: {}, dealsLoading: false, dealsAt: 0 };
+let cb = { range: 'l12', from: '', to: '', svc: null, svcAt: 0, svcLoading: false, svcErr: null, props: null, propsLoading: false, propsErr: null, series: {}, dealsLoading: false, dealsAt: 0 };
 
 function cbE(s) { return crmEsc(s == null ? '' : String(s)); }
 function cbAddDays(iso, n) { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
@@ -8612,13 +8614,37 @@ function cbRange() {
   if (cb.range === '30d') return { from: cbAddDays(today, -29), to: today, label: 'last 30 days' };
   if (cb.range === 'custom' && cb.from && cb.to) { let [a, b] = cb.from <= cb.to ? [cb.from, cb.to] : [cb.to, cb.from]; if (b > today) b = today; if (a > b) a = b;   // nothing can be bid in the future
     return { from: a, to: b, label: `${cbShort(a)}, ${a.slice(0, 4)} – ${cbShort(b)}, ${b.slice(0, 4)}` }; }
-  return { from: today.slice(0, 4) + '-01-01', to: today, label: 'year to date' };
+  return { from: cbYearBack(today), to: today, label: 'last 12 months' };   // rolling — never resets on Jan 1
 }
-// Pro-rated goal for a date range: $30M × (days in range ÷ days in that year), summed per calendar year.
+// First day of the running 12 months that end today (Dec 15, 2026 → Dec 16, 2025).
+function cbYearBack(today) { const y = +today.slice(0, 4) - 1, md = today.slice(5) === '02-29' ? '02-28' : today.slice(5); return cbAddDays(`${y}-${md}`, 1); }
+function cbMonthDays(iso) { const y = +iso.slice(0, 4), m = +iso.slice(5, 7); return new Date(Date.UTC(y, m, 0)).getUTCDate(); }
+function cbMonthEnd(iso) { return iso.slice(0, 8) + String(cbMonthDays(iso)).padStart(2, '0'); }
+// Pro-rated goal for a date range: $2.5M × (days of each month in the range ÷ days in that month), summed per month.
 function cbGoalFor(from, to) {
   let g = 0, d = from;
-  while (d <= to) { const y = +d.slice(0, 4), end = `${y}-12-31` < to ? `${y}-12-31` : to; g += CB_GOAL_YEAR * cbDays(d, end) / cbYearDays(y); d = cbAddDays(end, 1); }
+  while (d <= to) { const me = cbMonthEnd(d), end = me < to ? me : to; g += CB_GOAL_MONTH * cbDays(d, end) / cbMonthDays(d); d = cbAddDays(end, 1); }
   return g;
+}
+// Month-by-month split of a range: bid $, won $ and the (pro-rated) $2.5M goal for each calendar month.
+function cbMonths(bids, from, to) {
+  const out = []; let d = from;
+  while (d <= to) {
+    const me = cbMonthEnd(d), end = me < to ? me : to, ym = d.slice(0, 7), inM = bids.filter(b => b.sent.slice(0, 7) === ym);
+    out.push({ from: d, to: end, full: d.slice(8) === '01' && end === me, goal: cbGoalFor(d, end), n: inM.length,
+      total: inM.reduce((t, b) => t + b.value, 0), won: inM.reduce((t, b) => t + (b.won ? b.value : 0), 0) });
+    d = cbAddDays(end, 1);
+  }
+  return out;
+}
+function cbMonthTable(ms) {
+  const today = localTodayISO();
+  const lbl = m => { const n = new Date(m.from + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+    return m.full ? n : m.to === today && m.from.slice(8) === '01' ? `${n} (to date)` : `${n} (${+m.from.slice(8)}–${+m.to.slice(8)})`; };
+  const cls = (v, g) => v >= g ? 'cb-ok' : v >= g * 0.85 ? '' : 'cb-late';
+  return `<div class="nm-modal-h">Month by month — goal ${fmtMoneyCompact(CB_GOAL_MONTH)} a month</div><div class="store-table-wrap" style="margin-bottom:14px;"><table class="store-table"><thead><tr><th>Month</th><th>Bids</th><th style="text-align:right;">Bid $</th><th style="text-align:right;">Goal</th><th style="text-align:right;">Won $</th><th style="text-align:right;">Win rate</th></tr></thead><tbody>
+    ${ms.map(m => `<tr><td>${lbl(m)}</td><td>${m.n}</td><td style="text-align:right;" class="${cls(m.total, m.goal)}">${fmtMoney(m.total)}</td><td style="text-align:right;">${fmtMoney(m.goal)}</td><td style="text-align:right;">${fmtMoney(m.won)}</td><td style="text-align:right;">${m.total ? fmtPct(100 * m.won / m.total) : '—'}</td></tr>`).join('')}
+    </tbody></table></div>`;
 }
 function cbCompute(props, from, to) {
   const bids = [];
@@ -8640,20 +8666,20 @@ function cbSetDate(which, v) { cb[which] = v; if (cb.from && cb.to) cbRender(); 
 
 function cbToolbar(id) {
   const btn = (k, l) => `<button type="button" class="${cb.range === k ? 'active' : ''}" onclick="cbPick('${k}')">${l}</button>`;
-  return `<div class="cb-bar"><div class="view-toggle">${btn('mtd', 'Month to date')}${btn('30d', 'Last 30 days')}${btn('ytd', 'Year to date')}${btn('custom', 'Custom')}</div>
+  return `<div class="cb-bar"><div class="view-toggle">${btn('mtd', 'Month to date')}${btn('30d', 'Last 30 days')}${btn('l12', 'Last 12 months')}${btn('custom', 'Custom')}</div>
     ${cb.range === 'custom' ? `<div class="date-range-custom" style="margin-top:0"><input type="date" id="${id}F" value="${cbE(cb.from)}" max="${localTodayISO()}" onchange="cbSetDate('from',this.value)"> <span>to</span> <input type="date" id="${id}T" value="${cbE(cb.to)}" max="${localTodayISO()}" onchange="cbSetDate('to',this.value)"></div>` : ''}</div>`;
 }
 function cbTiles(s, rg) {
   const goal = cbGoalFor(rg.from, rg.to), pct = goal ? 100 * s.total / goal : 0;
   const winPct = s.total ? 100 * s.won / s.total : null, decided = s.won + s.lost, decPct = decided ? 100 * s.won / decided : null;
-  const today = localTodayISO(), ys = today.slice(0, 4) + '-01-01', ytd = cbCompute(cbProposals() || [], ys, today), yDays = cbDays(ys, today), yLen = cbYearDays(+today.slice(0, 4));
-  const projBid = ytd.total / yDays * yLen, projWon = ytd.won / yDays * yLen;
+  const today = localTodayISO(), ms = today.slice(0, 8) + '01', mtd = cbCompute(cbProposals() || [], ms, today), mDays = cbDays(ms, today), mLen = cbMonthDays(today);
+  const projBid = mtd.total / mDays * mLen, projWon = mtd.won / mDays * mLen, mName = new Date(today + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
   const sent = (p, good) => p == null ? 'neutral' : p >= good ? 'good' : p >= good * 0.85 ? 'neutral' : 'bad';
   return `<div class="kpi-summary cb-tiles">
     ${cbTile('sent', 'Commercial bids sent', fmtMoneyCompact(s.total), `${s.n} bid${s.n === 1 ? '' : 's'} · ${fmtPct(pct)} of the ${fmtMoneyCompact(goal)} goal for this period`, sent(pct, 100))}
     ${cbTile('won', 'Won so far', fmtMoneyCompact(s.won), winPct == null ? 'no bids in this period' : `${fmtPct(winPct)} of bid $ · goal ${Math.round(CB_WIN_GOAL * 100)}%`, sent(winPct, CB_WIN_GOAL * 100))}
     ${cbTile('decided', 'Win rate on decided bids', decPct == null ? '—' : fmtPct(decPct), `${fmtMoneyCompact(s.open)} still open · ${fmtMoneyCompact(s.lost)} declined or expired`, 'neutral')}
-    ${cbTile('pace', `${today.slice(0, 4)} pace`, fmtMoneyCompact(projBid), `bid this year at the current rate · goal ${fmtMoneyCompact(CB_GOAL_YEAR)} · wins on pace for ${fmtMoneyCompact(projWon)} of ${fmtMoneyCompact(CB_GOAL_YEAR * CB_WIN_GOAL)}`, sent(100 * projBid / CB_GOAL_YEAR, 100))}
+    ${cbTile('pace', `${mName} pace`, fmtMoneyCompact(projBid), `${fmtMoneyCompact(mtd.total)} bid in ${mDays} of ${mLen} days · goal ${fmtMoneyCompact(CB_GOAL_MONTH)} · wins on pace for ${fmtMoneyCompact(projWon)} of ${fmtMoneyCompact(CB_GOAL_MONTH * CB_WIN_GOAL)}`, sent(100 * projBid / CB_GOAL_MONTH, 100))}
   </div>`;
 }
 // Cumulative bid $ through the range vs the pro-rated goal line; crosshair + tooltip on hover.
@@ -8668,7 +8694,7 @@ function cbChart(s, rg, id) {
   const path = k => pts.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p[k]).toFixed(1)}`).join('');
   const ticks = [0, 0.5, 1].map(f => maxV / 1.08 * f);
   const last = pts[pts.length - 1];
-  return `<div class="cb-chart" id="${id}"><div class="cb-legend"><span><i class="cb-sw"></i>Bid $, running total</span><span><i class="cb-sw goal"></i>Goal pace (${fmtMoneyCompact(CB_GOAL_YEAR)} a year)</span></div>
+  return `<div class="cb-chart" id="${id}"><div class="cb-legend"><span><i class="cb-sw"></i>Bid $, running total</span><span><i class="cb-sw goal"></i>Goal pace (${fmtMoneyCompact(CB_GOAL_MONTH)} a month)</span></div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Commercial bids, running total ${fmtMoneyCompact(last.v)} against a goal pace of ${fmtMoneyCompact(last.g)}" onmousemove="cbHover(event,'${id}')" onmouseleave="cbHover(null,'${id}')" ontouchstart="cbHover(event,'${id}')">
       ${ticks.map(t => `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" class="cb-grid-l"/><text x="${L - 8}" y="${y(t) + 4}" text-anchor="end" class="cb-ax">${fmtMoneyCompact(t)}</text>`).join('')}
       <text x="${L}" y="${H - 6}" class="cb-ax">${cbShort(rg.from)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" class="cb-ax">${cbShort(end)}</text>
@@ -8773,8 +8799,8 @@ function cbShow(kind) {
   if (kind === 'sent') {
     title = `Commercial bids sent — ${fmtMoney(s.total)} (${s.n})`;
     sub = `Sent ${rg.label}. B2B / Commercial New Installation and Retrofit proposals in ServiceMinder, any status except Voided, at their Subtotal.`;
-    body = cbByRep(s.bids) + `<div class="nm-modal-h">Bids (${s.n}) — largest first</div>` + cbBidTable(big(s.bids));
-    foot = `Goal for this period: ${fmtMoney(cbGoalFor(rg.from, rg.to))} ($30M a year, spread evenly over the days).`;
+    body = (rg.from.slice(0, 7) !== rg.to.slice(0, 7) ? cbMonthTable(cbMonths(s.bids, rg.from, rg.to)) : '') + cbByRep(s.bids) + `<div class="nm-modal-h">Bids (${s.n}) — largest first</div>` + cbBidTable(big(s.bids));
+    foot = `Goal for this period: ${fmtMoney(cbGoalFor(rg.from, rg.to))} ($2.5M a month, pro-rated by the days of each month — a running goal that doesn't reset at the new year).`;
   } else if (kind === 'won') {
     const w = s.bids.filter(b => b.won);
     title = `Won so far — ${fmtMoney(s.won)} (${w.length} bids)`;
@@ -8786,10 +8812,12 @@ function cbShow(kind) {
     sub = `Bids sent ${rg.label} that have an outcome: won (Accepted, Scheduled, Invoiced, Complete) ${fmtMoney(s.won)} ÷ won + declined/expired ${fmtMoney(dv)}. Bids still open (${fmtMoney(s.open)}) are left out until they're decided.`;
     body = cbByRep(d, 'decided') + `<div class="nm-modal-h">Decided bids (${d.length}) — largest first</div>` + cbBidTable(big(d));
   } else if (kind === 'pace') {
-    const t = localTodayISO(), ys = t.slice(0, 4) + '-01-01', y = cbCompute(cbProposals() || [], ys, t), days = cbDays(ys, t), len = cbYearDays(+t.slice(0, 4));
-    title = `${t.slice(0, 4)} pace — ${fmtMoney(y.total / days * len)}`;
-    sub = `Bid so far this year ${fmtMoney(y.total)} over ${days} days, projected to ${len} days. Won so far ${fmtMoney(y.won)} → on pace for ${fmtMoney(y.won / days * len)} (goal ${fmtMoney(CB_GOAL_YEAR * CB_WIN_GOAL)}).`;
-    body = cbByRep(y.bids) + `<div class="nm-modal-h">Bids this year (${y.n}) — largest first</div>` + cbBidTable(big(y.bids));
+    const t = localTodayISO(), ms = t.slice(0, 8) + '01', m = cbCompute(cbProposals() || [], ms, t), days = cbDays(ms, t), len = cbMonthDays(t);
+    const yb = cbYearBack(t), y = cbCompute(cbProposals() || [], yb, t), mName = new Date(t + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+    title = `${mName} pace — ${fmtMoney(m.total / days * len)}`;
+    sub = `Bid so far this month ${fmtMoney(m.total)} over ${days} of ${len} days, projected to the month's end; goal ${fmtMoney(CB_GOAL_MONTH)}. Won so far ${fmtMoney(m.won)} → on pace for ${fmtMoney(m.won / days * len)} (goal ${fmtMoney(CB_GOAL_MONTH * CB_WIN_GOAL)}). Below: the running 12 months, month by month.`;
+    body = cbMonthTable(cbMonths(y.bids, yb, t)) + cbByRep(m.bids) + `<div class="nm-modal-h">Bids this month (${m.n}) — largest first</div>` + cbBidTable(big(m.bids));
+    foot = `Last 12 months: ${fmtMoney(y.total)} bid of a ${fmtMoney(cbGoalFor(yb, t))} goal · ${fmtMoney(y.won)} won (${y.total ? fmtPct(100 * y.won / y.total) : '—'}).`;
   } else if (kind === 'open') {
     const o = L.open;
     title = `Open bids — awaiting a decision — ${fmtMoney(sum(o))} (${o.length})`;

@@ -21,7 +21,7 @@
     s = s || {}; const roll = s.roll === 'next' ? ' (next business day)' : '';
     switch (s.type) {
       case 'daily': return 'Every day';
-      case 'weekdays': return 'Every weekday';
+      case 'weekdays': return (s.days && s.days.length && s.days.join() !== '1,2,3,4,5') ? 'Every ' + s.days.map(d => DOW[d]).join(', ') : 'Every weekday';
       case 'weekly': return 'Every ' + DOW[s.dow];
       case 'biweekly': return s.anchor ? 'Every other ' + DOW[new Date(s.anchor + 'T12:00:00').getDay() || 7] + ' (from ' + fd(s.anchor) + ')' : 'Every other week — needs a date';
       case 'monthly': return 'Monthly on the ' + ord(+s.day) + roll;
@@ -358,6 +358,7 @@
   .te-own{display:flex;gap:6px;flex-wrap:wrap}
   .te-own label{display:inline-flex;align-items:center;gap:6px;border:1px solid #d6dbe2;border-radius:999px;padding:4px 12px 4px 5px;cursor:pointer;font-size:13px;font-weight:600;color:#42505f;background:#fff}
   .te-own input{display:none}.te-own label.on{border-color:#1F3864;background:#1F3864;color:#fff}
+  .te-dw label{padding:4px 12px}
   .te-dates{display:flex;flex-direction:column;gap:6px}
   .te-dr{display:flex;gap:6px;align-items:center}.te-dr select{width:auto}
   .te-dr .x{border:0;background:none;color:#8a94a0;font-size:18px;cursor:pointer;padding:0 4px}.te-dr .x:hover{color:#B42318}
@@ -383,7 +384,7 @@
       const d = new Date(start); d.setDate(d.getDate() + i); let hit = false;
       switch (sc.type) {
         case 'daily': hit = true; break;
-        case 'weekdays': hit = isoDow(d) <= 5; break;
+        case 'weekdays': hit = (sc.days && sc.days.length ? sc.days : [1, 2, 3, 4, 5]).includes(isoDow(d)); break;
         case 'weekly': hit = isoDow(d) === +sc.dow; break;
         case 'biweekly': hit = !!sc.anchor && Math.round((d - new Date(sc.anchor + 'T12:00:00')) / 864e5) % 14 === 0; break;
         case 'monthly': hit = d.getDate() === Math.min(+sc.day, lastDay(d)); break;
@@ -402,9 +403,10 @@
 
   function editTemplate(id) {
     const x = templates.find(y => y.id === id) || { company: fCo || '', title: '', owner: myName() === 'Pranav' ? 'Alejandra' : (myName() || 'Alejandra'), schedule: { type: 'monthly', day: 1 }, how: '', active: true };
-    const s = x.schedule || { type: 'none' };
+    const s0 = x.schedule || { type: 'none' };
+    const s = (s0.type === 'weekdays' && s0.days && s0.days.length && s0.days.join() !== '1,2,3,4,5') ? { ...s0, type: 'days' } : s0;
     const cos = [...new Set(['Sonaya Group', 'Great Clips', 'Koala', 'Del Taco', 'Patel Paisano', 'Patel Real Estate', 'Taxes', 'Cross-company', ...templates.map(y => y.company)])];
-    const types = [['monthly', 'Monthly'], ['monthly_dow_after', 'Monthly on a weekday'], ['daily', 'Daily'], ['weekdays', 'Every weekday'], ['weekly', 'Weekly'], ['biweekly', 'Every other week'], ['yearly', 'Yearly'], ['once', 'One time'], ['covered', 'Covered by the daily run (no reminders)'], ['none', 'No date yet']];
+    const types = [['monthly', 'Monthly'], ['monthly_dow_after', 'Monthly on a weekday'], ['daily', 'Daily'], ['weekdays', 'Every weekday'], ['days', 'Certain days of the week'], ['weekly', 'Weekly'], ['biweekly', 'Every other week'], ['yearly', 'Yearly'], ['once', 'One time'], ['covered', 'Covered by the daily run (no reminders)'], ['none', 'No date yet']];
     const dowSel = (idv, v) => `<select id="${idv}">${DOW.slice(1).map((d, i) => `<option value="${i + 1}"${+v === i + 1 ? ' selected' : ''}>${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][i]}</option>`).join('')}</select>`;
     const daySel = v => `<select id="teDay">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${+v === i + 1 ? ' selected' : ''}>${ord(i + 1)}</option>`).join('')}</select>`;
     openModal(`<div class="te">
@@ -425,6 +427,7 @@
           <label class="te-f" data-f="date"><span>Date</span><input type="date" id="teDate" value="${e(s.date || '')}"></label>
           <label class="te-f" data-f="roll"><span>If it lands on a weekend</span><select id="teRoll"><option value="prev"${s.roll !== 'next' ? ' selected' : ''}>Friday before</option><option value="next"${s.roll === 'next' ? ' selected' : ''}>Monday after</option></select></label>
         </div>
+        <div class="te-f" data-f="days"><span>On these days</span><div class="te-own te-dw" id="teDays">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d, i) => `<label class="${(s.days || []).includes(i + 1) ? 'on' : ''}"><input type="checkbox" value="${i + 1}"${(s.days || []).includes(i + 1) ? ' checked' : ''}>${d}</label>`).join('')}</div></div>
         <div class="te-f" data-f="dates"><span>Dates each year</span><div class="te-dates" id="teDl"></div><button type="button" class="te-link" id="teDadd">+ Add another date</button></div>
         <div class="te-prev" id="tePrev"></div>
       </div>
@@ -432,7 +435,8 @@
       <div class="te-foot"><label class="te-sw"><input type="checkbox" id="teA"${x.active ? ' checked' : ''}> Active</label>
         <button class="btn" id="teX">Cancel</button><button class="btn primary" id="teS">${id ? 'Save changes' : 'Create task'}</button></div>
     </div>`);
-    document.querySelectorAll('.te-own label').forEach(l => l.onclick = () => { document.querySelectorAll('.te-own label').forEach(z => z.classList.toggle('on', z === l)); });
+    document.querySelectorAll('.te-own:not(.te-dw) label').forEach(l => l.onclick = () => { document.querySelectorAll('.te-own:not(.te-dw) label').forEach(z => z.classList.toggle('on', z === l)); });
+    document.querySelectorAll('#teDays input').forEach(z => z.addEventListener('change', () => z.parentElement.classList.toggle('on', z.checked)));
     $('teC').onchange = () => { const nw = $('teC').value === '__new'; $('teCn').style.display = nw ? '' : 'none'; if (nw) $('teCn').focus(); };
     const dRow = v => { const [m, d] = (v || '01-01').split('-').map(Number), r = document.createElement('div'); r.className = 'te-dr';
       r.innerHTML = `<select class="te-m">${MON.map((z, i) => `<option value="${i + 1}"${i + 1 === m ? ' selected' : ''}>${z}</option>`).join('')}</select><select class="te-d">${Array.from({ length: 31 }, (_, i) => `<option${i + 1 === d ? ' selected' : ''}>${i + 1}</option>`).join('')}</select><button type="button" class="x" title="Remove">×</button>`;
@@ -443,6 +447,7 @@
     $('teDadd').onclick = () => { dRow(null); preview(); };
     const collect = () => {
       const t = $('teY').value, sc = { type: t };
+      if (t === 'days') { sc.type = 'weekdays'; sc.days = [...document.querySelectorAll('#teDays input:checked')].map(z => +z.value).sort((a, b) => a - b); }
       if (t === 'weekly') sc.dow = +$('teDow').value;
       if (t === 'biweekly' && $('teAnc').value) sc.anchor = $('teAnc').value;
       if (t === 'monthly') { sc.day = +$('teDay').value; if ($('teRoll').value === 'next') sc.roll = 'next'; }
@@ -452,7 +457,7 @@
       return sc;
     };
     function preview() {
-      const t = $('teY').value, need = { weekly: ['dow'], biweekly: ['anchor'], monthly: ['day', 'roll'], monthly_dow_after: ['day', 'dow'], yearly: ['dates', 'roll'], once: ['date'] }[t] || [];
+      const t = $('teY').value, need = { days: ['days'], weekly: ['dow'], biweekly: ['anchor'], monthly: ['day', 'roll'], monthly_dow_after: ['day', 'dow'], yearly: ['dates', 'roll'], once: ['date'] }[t] || [];
       document.querySelectorAll('#modalBox [data-f]').forEach(l => l.style.display = need.includes(l.dataset.f) ? '' : 'none');
       $('teDayL').textContent = t === 'monthly_dow_after' ? 'On or after the' : 'On the';
       $('teDowL').textContent = t === 'monthly_dow_after' ? 'First' : 'Every';
@@ -462,6 +467,7 @@
       const sc = collect();
       if (t === 'biweekly' && !sc.anchor) { p.innerHTML = 'Pick any one due date in the cycle.'; return; }
       if (t === 'once' && !sc.date) { p.innerHTML = 'Pick the date.'; return; }
+      if (t === 'days' && !sc.days.length) { p.innerHTML = 'Pick at least one day.'; return; }
       const nd = nextDates(sc, 3);
       p.innerHTML = nd.length ? `<b>${e(schedText(sc))}</b> · next due ${nd.map(d => e(fd(d))).join(', ')}` : `<b>${e(schedText(sc))}</b> · no upcoming dates`;
     }
@@ -472,6 +478,7 @@
       const t = $('teY').value, sc = collect();
       if (t === 'biweekly' && !sc.anchor) return toast('Pick any one due date in the cycle', 2500);
       if (t === 'once' && !sc.date) return toast('Pick the date', 2500);
+      if (t === 'days' && !sc.days.length) return toast('Pick at least one day', 2500);
       const company = $('teC').value === '__new' ? $('teCn').value.trim() : $('teC').value;
       const owner = (document.querySelector('input[name=teO]:checked') || {}).value;
       const row = { title: $('teT').value.trim(), company, owner, schedule: sc, how: $('teH').value.trim() || null, active: $('teA').checked, updated_at: new Date().toISOString(), updated_email: me().email || null };

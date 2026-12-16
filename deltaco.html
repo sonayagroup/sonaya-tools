@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.15c -->
+<!-- v2026.12.16a -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -859,6 +859,15 @@ body {
 .gmcl-dep-f.wide { grid-column:1 / -1; }
 .gmcl-dep-f input { font:inherit; font-size:14px; padding:7px 9px; border:1px solid var(--border-color); border-radius:6px; background:var(--card-bg); color:var(--text-primary); min-width:0; }
 .gmcl-dep-prev { font-size:13px; font-weight:600; }
+.gmcl-dep-card { display:flex; flex-direction:column; gap:8px; padding:10px; border:1px dashed var(--border-color); border-radius:6px; }
+.gmcl-dep-cardhd { display:flex; justify-content:space-between; align-items:center; font-size:13px; color:var(--text-primary); }
+.gmcl-dep-gap { display:flex; flex-direction:column; gap:6px; padding:10px; border-radius:6px; border:1px solid var(--brand-red); font-size:13px; color:var(--text-primary); }
+.gmcl-dep-gapday { font-weight:700; min-width:44px; align-self:center; font-size:13px; }
+.gmcl-dep-gapline { font-size:12px; color:var(--brand-red); font-weight:600; }
+.gmcl-dep-line { margin-bottom:4px; }
+.gmcl-dep-sum .okc { color:var(--brand-green); font-weight:600; }
+.gmcl-dep-btn.sm { font-size:12px; padding:5px 9px; }
+.gmcl-note.neg { color:var(--brand-red); }
 .gmcl-dep-prev:empty { display:none; }
 .gmcl-dep-prev.ok { color:var(--brand-green); }
 .gmcl-dep-prev.off { color:var(--brand-red); }
@@ -15626,128 +15635,240 @@ function gmclRender() {
   });
 }
 
-/* ---- Deposit matches POS (feeds dt_deposit_check -> accounting dashboard) ---- */
-let gmclDep = {};          // storeId|checklistDate -> row
+const GMCL_DEP_SINCE = '2026-12-15';
+/* ---- Deposit to Bank & Matches POS (feeds dt_deposit_check -> accounting dashboard + bank-clearing cross-check) ----
+   One checklist day can hold several deposits (line_no 1..n). Each deposit covers sales days sales_from..business_date.
+   Every sales day from GMCL_DEP_COVER_SINCE on should be covered by exactly one deposit; uncovered days are flagged. */
+let gmclDep = {};          // storeId|checklistDate -> [rows]
+let gmclDepAll = {};       // storeId -> [rows] (loaded window, used for missing-day checks)
 let gmclDepOpenKey = null; // storeId|checklistDate whose form is open
+let gmclDepDraft = null;   // { key, lines:[{from,to,pos,act,closed}], note, warned }
+const GMCL_DEP_COVER_SINCE = '2026-12-15'; // first sales day GMs enter amounts for
 function gmclDepMoney(v) { const n = Number(v); return (n < 0 ? '-$' : '$') + Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
 function gmclDepMD(d) { const p = String(d || '').split('-'); return p.length === 3 ? (+p[1]) + '/' + (+p[2]) : d; }
+function gmclDepRange(from, to) { return (!from || from === to) ? gmclDepMD(to) : gmclDepMD(from) + '–' + gmclDepMD(to); }
+function gmclDepRows(storeId, periodDate) { return gmclDep[storeId + '|' + periodDate] || []; }
+function gmclDepHas(storeId, periodDate) { return gmclDepRows(storeId, periodDate).length > 0; }
+function gmclDepDays(from, to) { const out = []; if (!from || !to || from > to) return out; let d = from; let guard = 0; while (d <= to && guard++ < 60) { out.push(d); d = clAddDays(d, 1); } return out; }
 async function gmclDepLoad(storeId, fromDate, toDate) {
   try {
-    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=gte.' + fromDate + '&checklist_date=lte.' + toDate + '&select=*', {
+    const from = clAddDays(fromDate, -14);
+    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=gte.' + from + '&checklist_date=lte.' + clAddDays(toDate, 14) + '&select=*&order=checklist_date,line_no', {
       headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() }
     });
     const rows = await res.json();
     Object.keys(gmclDep).forEach(k => { if (k.startsWith(storeId + '|')) delete gmclDep[k]; });
-    (Array.isArray(rows) ? rows : []).forEach(r => { gmclDep[r.store_id + '|' + r.checklist_date] = r; });
+    gmclDepAll[storeId] = Array.isArray(rows) ? rows : [];
+    gmclDepAll[storeId].forEach(r => { const k = r.store_id + '|' + r.checklist_date; (gmclDep[k] = gmclDep[k] || []).push(r); });
   } catch (e) { console.error('Deposit check load error:', e); }
 }
-const GMCL_DEP_SINCE = '2026-12-15';
+/* Sales days covered by deposits entered on OTHER checklist days: day -> checklist date */
+function gmclDepCoveredElsewhere(storeId, periodDate) {
+  const map = {};
+  (gmclDepAll[storeId] || []).forEach(r => { if (r.checklist_date === periodDate) return; gmclDepDays(r.sales_from || r.business_date, r.business_date).forEach(d => { map[d] = r.checklist_date; }); });
+  return map;
+}
+/* Sales days in the look-back window with no deposit (from other days or the given lines) */
+function gmclDepGaps(storeId, periodDate, lines) {
+  const start = [GMCL_DEP_COVER_SINCE, clAddDays(periodDate, -10)].sort()[1];
+  const end = clAddDays(periodDate, -1);
+  const cov = gmclDepCoveredElsewhere(storeId, periodDate);
+  (lines || []).forEach(l => gmclDepDays(l.from || l.to, l.to).forEach(d => { cov[d] = periodDate; }));
+  return gmclDepDays(start, end).filter(d => !cov[d]);
+}
+function gmclDepLineStatus(r) {
+  if (r.status === 'adjusted') return '<span class="gmcl-note">' + (r.adjusted_by && /Bank clearing/.test(r.adjusted_by) ? 'Booked by bank clearing' : 'Adjusted by accounting') + '</span>';
+  if (r.bank_status === 'differs') return '<span class="gmcl-note neg">Bank shows ' + gmclDepMoney(r.bank_amount) + '; accounting is checking</span>';
+  if (r.bank_status === 'matched') return '<span class="gmcl-note">Bank confirmed</span>';
+  if (!r.matches) return '<span class="gmcl-note">Sent to accounting</span>';
+  return '';
+}
 function gmclDepRenderItem(storeId, periodDate, it, isChecked, badge) {
   const dk = storeId + '|' + periodDate;
-  const row = gmclDep[dk];
-  const open = gmclDepOpenKey === dk;
-  const locked = row && row.status === 'adjusted';
+  const rows = gmclDepRows(storeId, periodDate);
+  const open = gmclDepOpenKey === dk && gmclDepDraft && gmclDepDraft.key === dk;
+  const locked = rows.some(r => r.status === 'adjusted' || r.status === 'linked' || r.bank_item_id);
   let h = '<div class="gmcl-item gmcl-dep' + (isChecked && !open ? ' checked' : '') + '">' +
     '<input type="checkbox" id="gmcl_' + it.key + '" ' + (isChecked ? 'checked' : '') + ' onclick="event.preventDefault();gmclDepOpen(\'' + storeId + '\',\'' + periodDate + '\')">' +
     '<div class="gmcl-dep-body"><label for="gmcl_' + it.key + '">' + it.text + badge + '</label>';
   if (!open) {
-    if (row && row.matches) {
-      h += '<div class="gmcl-dep-sum ok"><span>Matched POS</span> · ' + gmclDepMoney(row.actual_amount) + ' · <span>Sales day</span> ' + gmclDepMD(row.business_date);
-    } else if (row) {
-      h += '<div class="gmcl-dep-sum off"><span>Sales day</span> <b>' + gmclDepMD(row.business_date) + '</b> · <span>Deposited</span> ' + gmclDepMoney(row.actual_amount) +
-        ' · <span>POS</span> ' + gmclDepMoney(row.pos_amount) +
-        (row.over_short != null ? ' · <b class="' + (row.over_short < 0 ? 'neg' : 'pos') + '">' + (row.over_short < 0 ? 'Short' : 'Over') + ' ' + gmclDepMoney(Math.abs(row.over_short)) + '</b>' : '') +
-        '<br><span class="gmcl-note">' + (locked ? 'Adjusted by accounting' : 'Sent to accounting') + '</span>';
-    } else if (isChecked) {
-      h += '<div class="gmcl-dep-sum off"><span class="neg">Amounts not entered</span>';
-    }
-    if (row || isChecked) {
-      if (!locked) h += ' <a href="#" class="gmcl-dep-link" onclick="event.preventDefault();gmclDepOpen(\'' + storeId + '\',\'' + periodDate + '\')">' + (row ? 'Change' : 'Enter amounts') + '</a>';
+    if (rows.length) {
+      h += '<div class="gmcl-dep-sum">';
+      rows.forEach(r => {
+        const closed = Number(r.pos_amount) === 0 && Number(r.actual_amount) === 0;
+        h += '<div class="gmcl-dep-line"><span>Sales</span> <b>' + gmclDepRange(r.sales_from, r.business_date) + '</b> · ';
+        if (closed) h += '<span>Store closed</span>';
+        else if (r.matches) h += '<span class="okc">Matched POS</span> ' + gmclDepMoney(r.actual_amount);
+        else h += '<span>Deposited</span> ' + gmclDepMoney(r.actual_amount) + ' · <span>POS</span> ' + gmclDepMoney(r.pos_amount) + ' · <b class="' + (r.over_short < 0 ? 'neg' : 'pos') + '">' + (r.over_short < 0 ? 'Short' : 'Over') + ' ' + gmclDepMoney(Math.abs(r.over_short)) + '</b>';
+        const st = gmclDepLineStatus(r); if (st) h += '<br>' + st;
+        h += '</div>';
+      });
+      if (!locked) h += '<a href="#" class="gmcl-dep-link" onclick="event.preventDefault();gmclDepOpen(\'' + storeId + '\',\'' + periodDate + '\')">Change</a>';
       h += '</div>';
+    } else if (isChecked) {
+      h += '<div class="gmcl-dep-sum"><span class="neg">Amounts not entered</span> <a href="#" class="gmcl-dep-link" onclick="event.preventDefault();gmclDepOpen(\'' + storeId + '\',\'' + periodDate + '\')">Enter amounts</a></div>';
     } else {
       h += '<span class="gmcl-note">' + it.note + '</span>';
     }
+    if (periodDate <= clTodayStr()) {
+      // before today's deposit is entered, the day before is expected to be in it — only flag older days
+      const gaps = gmclDepGaps(storeId, periodDate, rows.map(r => ({ from: r.sales_from || r.business_date, to: r.business_date }))).filter(d => rows.length || d < clAddDays(periodDate, -1));
+      if (gaps.length) h += '<div class="gmcl-dep-gapline"><span>No deposit entered for sales day</span> ' + gaps.map(gmclDepMD).join(', ') + '</div>';
+    }
   } else {
-    const bd = (row && row.business_date) || clAddDays(periodDate, -1);
-    const v = (x) => (x == null ? '' : x);
-    h += '<div class="gmcl-dep-form"><div class="gmcl-dep-grid">' +
-      '<label class="gmcl-dep-f"><span>Sales day this deposit is for</span><input type="date" id="gmclDepDay" value="' + bd + '" max="' + periodDate + '"></label>' +
-      '<label class="gmcl-dep-f"><span>POS amount</span><input type="number" step="0.01" min="0" inputmode="decimal" id="gmclDepPos" placeholder="0.00" oninput="gmclDepPreview()" value="' + v(row && row.pos_amount) + '"></label>' +
-      '<label class="gmcl-dep-f"><span>Actual amount deposited</span><input type="number" step="0.01" min="0" inputmode="decimal" id="gmclDepAct" placeholder="0.00" oninput="gmclDepPreview()" value="' + v(row && row.actual_amount) + '"></label>' +
-      '<label class="gmcl-dep-f wide"><span>Note (required if over/short)</span><input type="text" id="gmclDepNote" maxlength="300" placeholder="What happened?" value="' + (row && row.note ? String(row.note).replace(/"/g, '&quot;') : '') + '"></label>' +
-      '</div><div class="gmcl-dep-prev" id="gmclDepPrev"></div><div class="gmcl-dep-err" id="gmclDepErr"></div><div class="gmcl-dep-btns">' +
-      '<button type="button" class="gmcl-dep-btn yes" onclick="gmclDepSave(\'' + storeId + '\',\'' + periodDate + '\')">Save</button>' +
-      ((row || isChecked) ? '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepClear(\'' + storeId + '\',\'' + periodDate + '\')">Uncheck</button>' : '') +
-      '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepOpenKey=null;gmclRender()">Cancel</button></div></div>';
+    const D = gmclDepDraft;
+    h += '<div class="gmcl-dep-form">';
+    const gaps = gmclDepGaps(storeId, periodDate, D.lines);
+    if (gaps.length) {
+      h += '<div class="gmcl-dep-gap"><div><b><span>No deposit entered for sales day</span> ' + gaps.map(gmclDepMD).join(', ') + '</b></div><div class="gmcl-note"><span>Was it part of this deposit, a separate deposit, or was the store closed?</span></div>';
+      gaps.forEach(d => {
+        h += '<div class="gmcl-dep-btns"><span class="gmcl-dep-gapday">' + gmclDepMD(d) + '</span>' +
+          '<button type="button" class="gmcl-dep-btn sm" onclick="gmclDepFixGap(\'' + d + '\',\'include\')">Part of this deposit</button>' +
+          '<button type="button" class="gmcl-dep-btn sm" onclick="gmclDepFixGap(\'' + d + '\',\'separate\')">Separate deposit</button>' +
+          '<button type="button" class="gmcl-dep-btn sm ghost" onclick="gmclDepFixGap(\'' + d + '\',\'closed\')">Store closed</button></div>';
+      });
+      h += '</div>';
+    }
+    D.lines.forEach((l, i) => {
+      h += '<div class="gmcl-dep-card">' +
+        '<div class="gmcl-dep-cardhd"><b><span>Deposit</span> ' + (i + 1) + '</b>' + (l.closed ? ' · <span>Store closed</span>' : '') +
+        (D.lines.length > 1 ? '<a href="#" class="gmcl-dep-link" onclick="event.preventDefault();gmclDepRemoveLine(' + i + ')">Remove</a>' : '') + '</div>' +
+        '<div class="gmcl-dep-grid">' +
+        '<label class="gmcl-dep-f"><span>Sales from</span><input type="date" value="' + (l.from || '') + '" max="' + periodDate + '" onchange="gmclDepSet(' + i + ',\'from\',this.value)"></label>' +
+        '<label class="gmcl-dep-f"><span>Sales through</span><input type="date" value="' + (l.to || '') + '" max="' + periodDate + '" onchange="gmclDepSet(' + i + ',\'to\',this.value)"></label>' +
+        (l.closed ? '' :
+        '<label class="gmcl-dep-f"><span>POS amount</span><input type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" value="' + (l.pos == null ? '' : l.pos) + '" oninput="gmclDepSet(' + i + ',\'pos\',this.value,true)"></label>' +
+        '<label class="gmcl-dep-f"><span>Actual amount deposited</span><input type="number" step="0.01" min="0" inputmode="decimal" placeholder="0.00" value="' + (l.act == null ? '' : l.act) + '" oninput="gmclDepSet(' + i + ',\'act\',this.value,true)"></label>') +
+        '</div><div class="gmcl-dep-prev" id="gmclDepPrev' + i + '"></div></div>';
+    });
+    h += '<div class="gmcl-dep-btns"><button type="button" class="gmcl-dep-btn sm" onclick="gmclDepAddLine()">+ Add another deposit</button></div>' +
+      '<label class="gmcl-dep-f wide"><span>Note (required if over/short)</span><input type="text" id="gmclDepNote" maxlength="300" placeholder="What happened?" value="' + String(D.note || '').replace(/"/g, '&quot;') + '" oninput="gmclDepDraft.note=this.value"></label>' +
+      '<div class="gmcl-dep-err" id="gmclDepErr">' + (D.err || '') + '</div><div class="gmcl-dep-btns">' +
+      '<button type="button" class="gmcl-dep-btn yes" onclick="gmclDepSave(\'' + storeId + '\',\'' + periodDate + '\')">' + (D.warned ? 'Save anyway' : 'Save') + '</button>' +
+      ((rows.length || isChecked) ? '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepClear(\'' + storeId + '\',\'' + periodDate + '\')">Uncheck</button>' : '') +
+      '<button type="button" class="gmcl-dep-btn ghost" onclick="gmclDepOpenKey=null;gmclDepDraft=null;gmclRender()">Cancel</button></div></div>';
   }
   h += '</div></div>';
   return h;
 }
 function gmclDepPreview() {
-  const el = document.getElementById('gmclDepPrev'); if (!el) return;
-  const pos = parseFloat((document.getElementById('gmclDepPos') || {}).value);
-  const act = parseFloat((document.getElementById('gmclDepAct') || {}).value);
-  if (!(pos >= 0) || !(act >= 0)) { el.textContent = ''; el.className = 'gmcl-dep-prev'; return; }
-  const d = +(act - pos).toFixed(2);
-  if (Math.abs(d) < 0.005) { el.textContent = 'Matches POS'; el.className = 'gmcl-dep-prev ok'; }
-  else { el.textContent = (d < 0 ? 'Short ' : 'Over ') + gmclDepMoney(Math.abs(d)) + ' (will be sent to accounting)'; el.className = 'gmcl-dep-prev off'; }
+  if (!gmclDepDraft) return;
+  gmclDepDraft.lines.forEach((l, i) => {
+    const el = document.getElementById('gmclDepPrev' + i); if (!el) return;
+    const pos = parseFloat(l.pos), act = parseFloat(l.act);
+    if (l.closed || !(pos >= 0) || !(act >= 0)) { el.textContent = ''; el.className = 'gmcl-dep-prev'; return; }
+    const d = +(act - pos).toFixed(2);
+    if (Math.abs(d) < 0.005) { el.textContent = 'Matches POS'; el.className = 'gmcl-dep-prev ok'; }
+    else { el.textContent = (d < 0 ? 'Short ' : 'Over ') + gmclDepMoney(Math.abs(d)) + ' (will be sent to accounting)'; el.className = 'gmcl-dep-prev off'; }
+  });
+}
+function gmclDepRerender() { const n = document.getElementById('gmclDepNote'); if (n && gmclDepDraft) gmclDepDraft.note = n.value; gmclRender(); gmclDepPreview(); }
+function gmclDepSet(i, field, val, noRender) {
+  const l = gmclDepDraft && gmclDepDraft.lines[i]; if (!l) return;
+  l[field] = val; gmclDepDraft.warned = false;
+  if (field === 'from' && (!l.to || l.to < val)) l.to = val;
+  if (field === 'to' && (!l.from || l.from > val)) l.from = val;
+  if (noRender) gmclDepPreview(); else gmclDepRerender();
+}
+function gmclDepAddLine(from, to, closed) {
+  const pd = gmclDepDraft.key.split('|')[1]; const d = clAddDays(pd, -1);
+  gmclDepDraft.lines.push({ from: from || d, to: to || from || d, pos: closed ? 0 : null, act: closed ? 0 : null, closed: !!closed });
+  gmclDepDraft.warned = false; gmclDepRerender();
+}
+function gmclDepRemoveLine(i) { gmclDepDraft.lines.splice(i, 1); gmclDepDraft.warned = false; gmclDepRerender(); }
+function gmclDepFixGap(day, how) {
+  const D = gmclDepDraft; if (!D) return;
+  if (how === 'include') {
+    // extend the deposit whose range sits closest after the missing day (usually Deposit 1)
+    let best = D.lines.filter(l => !l.closed).sort((a, b) => (a.from || a.to).localeCompare(b.from || b.to)).find(l => (l.from || l.to) > day) || D.lines.find(l => !l.closed);
+    if (!best) { gmclDepAddLine(day, day); return; }
+    if (!best.from || day < best.from) best.from = day; if (!best.to || day > best.to) best.to = day;
+    D.warned = false; gmclDepRerender();
+  } else if (how === 'separate') gmclDepAddLine(day, day);
+  else gmclDepAddLine(day, day, true);
 }
 function gmclDepOpen(storeId, periodDate) {
   if (periodDate > clTodayStr()) { const st = document.getElementById('gmclSaveStatus'); if (st) { st.textContent = "Can't check off a future date"; setTimeout(function() { st.textContent = ''; }, 2500); } return; }
-  const row = gmclDep[storeId + '|' + periodDate];
-  if (row && row.status === 'adjusted') return;
+  const rows = gmclDepRows(storeId, periodDate);
+  if (rows.some(r => r.status === 'adjusted' || r.status === 'linked' || r.bank_item_id)) return;
+  const y = clAddDays(periodDate, -1);
   gmclDepOpenKey = storeId + '|' + periodDate;
-  gmclRender();
-  gmclDepPreview();
-  const f = document.getElementById(row ? 'gmclDepAct' : 'gmclDepPos'); if (f) try { f.focus(); } catch (e) {}
+  gmclDepDraft = { key: gmclDepOpenKey, note: (rows.find(r => r.note) || {}).note || '', warned: false,
+    lines: rows.length ? rows.map(r => ({ from: r.sales_from || r.business_date, to: r.business_date, pos: r.pos_amount, act: r.actual_amount, closed: Number(r.pos_amount) === 0 && Number(r.actual_amount) === 0 }))
+                       : [{ from: y, to: y, pos: null, act: null, closed: false }] };
+  gmclRender(); gmclDepPreview();
 }
+function gmclDepErr(msg) { if (gmclDepDraft) gmclDepDraft.err = msg; const e = document.getElementById('gmclDepErr'); if (e) e.textContent = msg; }
 async function gmclDepSave(storeId, periodDate) {
+  const D = gmclDepDraft; if (!D) return;
+  const ne = document.getElementById('gmclDepNote'); if (ne) D.note = ne.value;
   let who = 'GM';
   try { who = (currentPerms && currentPerms.name) || (currentUser && currentUser.email) || 'GM'; } catch (e) {}
-  const err = document.getElementById('gmclDepErr');
-  const day = (document.getElementById('gmclDepDay') || {}).value;
-  const pos = parseFloat((document.getElementById('gmclDepPos') || {}).value);
-  const act = parseFloat((document.getElementById('gmclDepAct') || {}).value);
-  const note = ((document.getElementById('gmclDepNote') || {}).value || '').trim();
-  if (!day) { err.textContent = 'Pick the sales day this deposit is for.'; return; }
-  if (day > periodDate) { err.textContent = 'The sales day can\'t be after the checklist date.'; return; }
-  if (!(pos >= 0)) { err.textContent = 'Enter the POS amount.'; return; }
-  if (!(act >= 0)) { err.textContent = 'Enter the actual amount deposited.'; return; }
-  const matches = Math.abs(act - pos) < 0.005;
-  if (!matches && !note) { err.textContent = 'It\'s over/short. Add a note saying what happened.'; return; }
-  const body = { store_id: storeId, checklist_date: periodDate, matches: matches, business_date: day, pos_amount: +pos.toFixed(2), actual_amount: +act.toFixed(2),
-    note: note || null, submitted_by: who, submitted_at: new Date().toISOString(), status: matches ? 'n/a' : 'open' };
+  if (!D.lines.length) return gmclDepErr('Add at least one deposit.');
+  const note = String(D.note || '').trim();
+  const elsewhere = gmclDepCoveredElsewhere(storeId, periodDate);
+  const seen = {};
+  const body = [];
+  for (let i = 0; i < D.lines.length; i++) {
+    const l = D.lines[i], n = 'Deposit ' + (i + 1) + ': ';
+    if (!l.from || !l.to) return gmclDepErr(n + 'pick the sales day(s).');
+    if (l.from > l.to) return gmclDepErr(n + '"Sales from" is after "Sales through".');
+    if (l.to > periodDate) return gmclDepErr(n + 'sales day can\'t be after the checklist date.');
+    if (gmclDepDays(l.from, l.to).length > 14) return gmclDepErr(n + 'that covers more than 14 days. Check the dates.');
+    for (const d of gmclDepDays(l.from, l.to)) {
+      if (seen[d]) return gmclDepErr('Sales day ' + gmclDepMD(d) + ' is in two deposits.');
+      if (elsewhere[d]) return gmclDepErr('Sales day ' + gmclDepMD(d) + ' was already entered on the ' + gmclDepMD(elsewhere[d]) + ' checklist.');
+      seen[d] = 1;
+    }
+    const pos = l.closed ? 0 : parseFloat(l.pos), act = l.closed ? 0 : parseFloat(l.act);
+    if (!(pos >= 0)) return gmclDepErr(n + 'enter the POS amount.');
+    if (!(act >= 0)) return gmclDepErr(n + 'enter the actual amount deposited.');
+    const matches = Math.abs(act - pos) < 0.005;
+    if (!matches && !note) return gmclDepErr('A deposit is over/short. Add a note saying what happened.');
+    body.push({ store_id: storeId, checklist_date: periodDate, line_no: i + 1, sales_from: l.from, business_date: l.to, matches: matches,
+      pos_amount: +pos.toFixed(2), actual_amount: +act.toFixed(2), note: l.closed ? (note || 'Store closed') : (note || null),
+      submitted_by: who, submitted_at: new Date().toISOString(), status: matches ? 'n/a' : 'open' });
+  }
+  const gaps = gmclDepGaps(storeId, periodDate, D.lines);
+  if (gaps.length && !D.warned) { D.warned = true; gmclDepRerender(); return gmclDepErr('Sales day ' + gaps.map(gmclDepMD).join(', ') + ' still has no deposit. Use the buttons above, or click "Save anyway".'); }
   const st = document.getElementById('gmclSaveStatus');
   if (st) st.textContent = 'Saving...';
+  const h = { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() };
   try {
-    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?on_conflict=store_id,checklist_date', {
-      method: 'POST',
-      headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken(), 'Content-Type': 'application/json', 'Prefer': 'resolution=merge-duplicates,return=representation' },
-      body: JSON.stringify(body)
+    if (gmclDepHas(storeId, periodDate)) {
+      const del = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=eq.' + periodDate, { method: 'DELETE', headers: h });
+      if (!del.ok) throw new Error(await del.text());
+    }
+    const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check', {
+      method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json', 'Prefer': 'return=representation' }, h), body: JSON.stringify(body)
     });
     if (!res.ok) throw new Error(await res.text());
     const out = await res.json();
-    gmclDep[storeId + '|' + periodDate] = (out && out[0]) || body;
-    gmclDepOpenKey = null;
+    const k = storeId + '|' + periodDate;
+    gmclDep[k] = Array.isArray(out) && out.length ? out : body;
+    gmclDepAll[storeId] = (gmclDepAll[storeId] || []).filter(r => r.checklist_date !== periodDate).concat(gmclDep[k]);
+    gmclDepOpenKey = null; gmclDepDraft = null;
     _cacheInvalidate('gmcl');
     gmclToggle(storeId, 'deposit', periodDate, 'daily', true);
-    if (st) { st.textContent = matches ? 'Saved' : 'Saved, sent to accounting'; setTimeout(function() { st.textContent = ''; }, 2500); }
+    const off = body.some(b => !b.matches);
+    if (st) { st.textContent = off ? 'Saved, sent to accounting' : 'Saved'; setTimeout(function() { st.textContent = ''; }, 2500); }
   } catch (e) {
     console.error('Deposit check save error:', e);
-    if (err) err.textContent = 'Save failed. Try again.';
+    gmclDepErr('Save failed. Try again.');
     if (st) { st.textContent = 'Save failed'; setTimeout(function() { st.textContent = ''; }, 2500); }
   }
 }
 async function gmclDepClear(storeId, periodDate) {
   try {
-    if (gmclDep[storeId + '|' + periodDate]) {
-      const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=eq.' + periodDate + '&status=neq.adjusted', {
+    if (gmclDepHas(storeId, periodDate)) {
+      const res = await fetch(SUPABASE_URL + '/rest/v1/dt_deposit_check?store_id=eq.' + storeId + '&checklist_date=eq.' + periodDate, {
         method: 'DELETE', headers: { 'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + sbToken() }
       });
       if (!res.ok) throw new Error(await res.text());
     }
     delete gmclDep[storeId + '|' + periodDate];
-    gmclDepOpenKey = null;
+    gmclDepAll[storeId] = (gmclDepAll[storeId] || []).filter(r => r.checklist_date !== periodDate);
+    gmclDepOpenKey = null; gmclDepDraft = null;
     _cacheInvalidate('gmcl');
     gmclToggle(storeId, 'deposit', periodDate, 'daily', false);
   } catch (e) { console.error('Deposit check clear error:', e); }
@@ -15800,7 +15921,7 @@ async function gmclToggle(storeId, itemKey, periodDate, periodType, completed) {
     if (st) { st.textContent = "Can't check off a future date"; setTimeout(function() { st.textContent = ''; }, 2500); }
     gmclRender(); return;
   }
-  if (itemKey === 'deposit' && completed && periodDate >= GMCL_DEP_SINCE && !gmclDep[storeId + '|' + periodDate]) { gmclDepOpen(storeId, periodDate); return; }
+  if (itemKey === 'deposit' && completed && periodDate >= GMCL_DEP_SINCE && !gmclDepHas(storeId, periodDate)) { gmclDepOpen(storeId, periodDate); return; }
   const k = storeId + '|' + itemKey + '|' + periodDate;
   const prevState = gmclState[k];
   gmclState[k] = completed;
@@ -15830,7 +15951,7 @@ function gmclMarkAllSection(sectionType) {
   items.forEach(function(it) {
     if (it.since && periodDate < it.since) return;
     const k = storeId + '|' + it.key + '|' + periodDate;
-    if (it.formSince && periodDate >= it.formSince && !gmclDep[storeId + '|' + periodDate]) { _depSkipped = true; return; }
+    if (it.formSince && periodDate >= it.formSince && !gmclDepHas(storeId, periodDate)) { _depSkipped = true; return; }
     if (!gmclState[k]) {
       gmclState[k] = true;
       const body = { store_id: storeId, item_key: it.key, period_type: sectionType, period_date: periodDate, completed: true, completed_at: new Date().toISOString(), updated_at: new Date().toISOString() };
@@ -15839,7 +15960,7 @@ function gmclMarkAllSection(sectionType) {
   });
   gmclRender();
   gmclRenderOverview();
-  if (_depSkipped) { gmclDepOpenKey = storeId + '|' + periodDate; gmclRender(); const st = document.getElementById('gmclSaveStatus'); if (st) { st.textContent = 'Enter the deposit amounts to finish'; setTimeout(function() { st.textContent = ''; }, 4000); } }
+  if (_depSkipped) { gmclDepOpen(storeId, periodDate); const st = document.getElementById('gmclSaveStatus'); if (st) { st.textContent = 'Enter the deposit amounts to finish'; setTimeout(function() { st.textContent = ''; }, 4000); } }
   clearTimeout(_gmclFlushTimer);
   _gmclFlushTimer = setTimeout(_gmclFlush, 1500);
 }
@@ -17791,6 +17912,19 @@ async function adminSaveUser(userId) {
 "Amounts not entered": "Cantidades no ingresadas",
 "Enter amounts": "Ingresar cantidades",
 "Uncheck": "Desmarcar",
+"Deposit": "Depósito",
+"Sales from": "Ventas desde",
+"Sales through": "Ventas hasta",
+"Store closed": "Tienda cerrada",
+"+ Add another deposit": "+ Agregar otro depósito",
+"Part of this deposit": "Parte de este depósito",
+"Separate deposit": "Depósito separado",
+"No deposit entered for sales day": "No se ingresó depósito para el día de ventas",
+"Was it part of this deposit, a separate deposit, or was the store closed?": "¿Fue parte de este depósito, un depósito separado, o la tienda estaba cerrada?",
+"Save anyway": "Guardar de todos modos",
+"Remove": "Quitar",
+"Bank confirmed": "Confirmado por el banco",
+"Booked by bank clearing": "Registrado por conciliación bancaria",
 "Change": "Cambiar",
 "Description": "Descripción",
 "Details": "Detalles",

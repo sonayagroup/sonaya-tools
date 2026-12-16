@@ -3145,18 +3145,22 @@ async function loadYearEndProjection() {
    on switching into the Sales Performance tab. Falls back to the dataStore.revenue static snapshot for
    On the Books on any error; the allProposals-derived metrics simply show as unavailable. */
 let liveProposals = { status: 'idle' };
+// allProposals tuple [value, status, acceptedDate, owner, leadSource, sentDate, name, proposalId]: customer named "test…" = a test entry
+function smIsTestProposal(p) { return /^\s*test\d*\b/i.test(String((p && p[6]) || '')); }
 let lastLiveProposals = null;
 async function loadLiveProposalsSummary() {
   liveProposals = { status: 'loading' };
   renderSalesTab();
   try {
     const result = await callSMEdge({ report: 'onthebooks' });
+    // Test proposals entered in ServiceMinder (customer "test2 test2" etc.) never count anywhere — 12/16/2026, per Pranav.
+    const all = result.allProposals || [], tests = all.filter(smIsTestProposal), testOpen = tests.filter(p => p[1] === 'Open');
     liveProposals = lastLiveProposals = {
       status: 'ready', fetchedAt: new Date(),
       onTheBooksValue: result.totalValue, onTheBooksCount: result.count,
-      openProposalsCount: result.openProposals ? result.openProposals.count : null,
-      openProposalsValue: result.openProposals ? result.openProposals.totalValue : null,
-      allProposals: result.allProposals || [],
+      openProposalsCount: result.openProposals ? result.openProposals.count - testOpen.length : null,
+      openProposalsValue: result.openProposals ? result.openProposals.totalValue - testOpen.reduce((s, p) => s + (Number(p[0]) || 0), 0) : null,
+      allProposals: tests.length ? all.filter(p => !smIsTestProposal(p)) : all,
     };
   } catch (err) {
     liveProposals = { status: 'error', error: err.message };
@@ -5793,7 +5797,7 @@ async function standupLoad(opts = {}) {
   try {
     const since = suAddDays(today, -21) + 'T00:00:00';
     const [proposals, deals, activity, todayMeeting, lastMeeting, meetings, commitments] = await Promise.all([
-      (liveProposals.status === 'ready' && !opts.freshProposals) ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => r.allProposals || []),
+      (liveProposals.status === 'ready' && !opts.freshProposals) ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => (r.allProposals || []).filter(p => !smIsTestProposal(p))),
       crmFetchDeals(),
       suGet(`${CRM_ACTIVITY_REST}?created_at=gte.${encodeURIComponent(new Date(since).toISOString())}&select=deal_id,action,detail,actor,created_at&order=created_at.desc&limit=5000`),
       suGet(`${STANDUP_REST.meetings}?held_on=eq.${today}&select=*`),
@@ -6647,7 +6651,7 @@ function ehLoad(opts) {
         ehFetchJSON(`${CRM_ACTIVITY_REST}?action=eq.stage_change&detail=ilike.*${encodeURIComponent('to Estimate Completed')}*&created_at=gte.${iso(150)}&select=deal_id,detail,created_at&order=created_at.asc&limit=5000`),
         ehFetchJSON(`${CRM_ACTIVITY_REST}?created_at=gte.${iso(17)}&action=in.(note,stage_change,created,trello_comment)&select=deal_id,action,detail,created_at&limit=10000`),
         ehFetchJSON(`${STANDUP_REST.commitments}?due_on=gte.${suAddDays(today, -45)}&select=rep,kind,status,due_on,subject,action,target,created_at&order=created_at.asc&limit=3000`),
-        liveProposals.status === 'ready' ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => r.allProposals || []),
+        liveProposals.status === 'ready' ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => (r.allProposals || []).filter(p => !smIsTestProposal(p))),
         ehFetchJSON(`${EH_REST_SNAP}?snap_date=gte.${suAddDays(today, -21)}&select=snap_date,rep,score&limit=500`).catch(() => []),
         ehFetchJSON(`${CRM_REST}?archived=eq.true&select=id,name,stage,reps,next_followup_date&limit=3000`).catch(() => []),
         ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_221_log?logged_on=gte.${suAddDays(today, -16)}&select=rep,kind,logged_on&limit=5000`).catch(() => []),
@@ -7466,7 +7470,7 @@ async function l10Compute(force) {
   const safe = async (name, p) => { try { src[name] = await p; } catch (e) { errs.push(name + ': ' + (e.message || e)); src[name] = null; } };
   const monthStart = weeks[0].slice(0, 7) + '-01';
   await Promise.all([
-    safe('props', (typeof liveProposals !== 'undefined' && liveProposals.status === 'ready' && liveProposals.allProposals) ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => r.allProposals || [])),
+    safe('props', (typeof liveProposals !== 'undefined' && liveProposals.status === 'ready' && liveProposals.allProposals) ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => (r.allProposals || []).filter(p => !smIsTestProposal(p)))),
     safe('inv', callSMEdge({ report: 'invoicelist', from: monthStart, through: wEnd(rw) }).then(r => r.jobs || [])),
     safe('goal', fetch(`${SUPABASE_URL}/rest/v1/koala_dashboard_settings?key=in.(team_mtd_revenue_goal,sales_close_rate_goal)&select=key,value`, { headers: { apikey: SM_ANON_KEY, Authorization: `Bearer ${SM_ANON_KEY}` } }).then(r => r.json())),
     safe('office', l10Office('action=data')),
@@ -8604,7 +8608,7 @@ function cbProposals() {
   if (cb.props) return cb.props;
   if (!cb.propsLoading) {
     cb.propsLoading = true;
-    callSMEdge({ report: 'onthebooks' }).then(r => { cb.props = r.allProposals || []; cb.propsErr = null; }).catch(e => { cb.propsErr = e.message; }).finally(() => { cb.propsLoading = false; cbRender(); });
+    callSMEdge({ report: 'onthebooks' }).then(r => { cb.props = (r.allProposals || []).filter(p => !smIsTestProposal(p)); cb.propsErr = null; }).catch(e => { cb.propsErr = e.message; }).finally(() => { cb.propsLoading = false; cbRender(); });
   }
   return null;
 }
@@ -11356,6 +11360,12 @@ let rf = { status: 'idle', error: null, data: null, at: 0, inflight: null, rep: 
 try { const v = localStorage.getItem('koala_rf_rep'); if (v != null) rf.rep = v; } catch (e) {}
 
 function rfEsc(s) { return crmEsc(s); }
+// Test proposals entered in ServiceMinder (customer "test2 test2", test@test.com …) never count — 12/16/2026, per Pranav:
+// a $120 "test2 test2" proposal under Alex Kittelson (not a Koala employee) was showing him as an estimator.
+function rfIsTest(p) {
+  const ex = (p && p.extra) || {}, email = String(ex.Email || ex.email || '').toLowerCase();
+  return /^\s*test\d*\b/i.test(String((p && p.name) || '')) || /@(test|example)\.(com|org|net)$/.test(email);
+}
 function rfNk(s) { return ehNormName(s); }
 function rfIso(s) { return suSmISO(s); }
 function rfLocalDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
@@ -11379,7 +11389,7 @@ function rfLoad(force) {
       ]);
       const by = Object.fromEntries((cache || []).map(r => [r.id, r]));
       rf.data = {
-        proposals: ((by.proposals && by.proposals.payload && by.proposals.payload.proposals) || []),
+        proposals: ((by.proposals && by.proposals.payload && by.proposals.payload.proposals) || []).filter(p => !rfIsTest(p)),
         proposalsAt: by.proposals ? by.proposals.fetched_at : null,
         evaluations: (by.appointments && by.appointments.payload && by.appointments.payload.evaluations) || [],
         installs: (by.appointments && by.appointments.payload && by.appointments.payload.installs) || [],

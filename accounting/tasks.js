@@ -20,6 +20,7 @@
   function schedText(s) {
     s = s || {}; const roll = s.roll === 'next' ? ' (next business day)' : '';
     switch (s.type) {
+      case 'daily': return 'Every day';
       case 'weekdays': return 'Every weekday';
       case 'weekly': return 'Every ' + DOW[s.dow];
       case 'biweekly': return s.anchor ? 'Every other ' + DOW[new Date(s.anchor + 'T12:00:00').getDay() || 7] + ' (from ' + fd(s.anchor) + ')' : 'Every other week — needs a date';
@@ -377,10 +378,11 @@
   function nextDates(sc, n) {
     const out = [], start = new Date(today() + 'T12:00:00'), iso = d => d.toISOString().slice(0, 10);
     const isoDow = d => d.getDay() || 7, lastDay = d => new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    const roll = sc.roll || (sc.type === 'weekdays' || sc.type === 'weekly' ? 'none' : 'prev');
+    const roll = sc.roll || (sc.type === 'daily' || sc.type === 'weekdays' || sc.type === 'weekly' ? 'none' : 'prev');
     for (let i = 0; i < 800 && out.length < n; i++) {
       const d = new Date(start); d.setDate(d.getDate() + i); let hit = false;
       switch (sc.type) {
+        case 'daily': hit = true; break;
         case 'weekdays': hit = isoDow(d) <= 5; break;
         case 'weekly': hit = isoDow(d) === +sc.dow; break;
         case 'biweekly': hit = !!sc.anchor && Math.round((d - new Date(sc.anchor + 'T12:00:00')) / 864e5) % 14 === 0; break;
@@ -402,7 +404,7 @@
     const x = templates.find(y => y.id === id) || { company: fCo || '', title: '', owner: myName() === 'Pranav' ? 'Alejandra' : (myName() || 'Alejandra'), schedule: { type: 'monthly', day: 1 }, how: '', active: true };
     const s = x.schedule || { type: 'none' };
     const cos = [...new Set(['Sonaya Group', 'Great Clips', 'Koala', 'Del Taco', 'Patel Paisano', 'Patel Real Estate', 'Taxes', 'Cross-company', ...templates.map(y => y.company)])];
-    const types = [['monthly', 'Monthly'], ['monthly_dow_after', 'Monthly on a weekday'], ['weekly', 'Weekly'], ['biweekly', 'Every other week'], ['weekdays', 'Every weekday'], ['yearly', 'Yearly'], ['once', 'One time'], ['covered', 'Covered by the daily run (no reminders)'], ['none', 'No date yet']];
+    const types = [['monthly', 'Monthly'], ['monthly_dow_after', 'Monthly on a weekday'], ['daily', 'Daily'], ['weekdays', 'Every weekday'], ['weekly', 'Weekly'], ['biweekly', 'Every other week'], ['yearly', 'Yearly'], ['once', 'One time'], ['covered', 'Covered by the daily run (no reminders)'], ['none', 'No date yet']];
     const dowSel = (idv, v) => `<select id="${idv}">${DOW.slice(1).map((d, i) => `<option value="${i + 1}"${+v === i + 1 ? ' selected' : ''}>${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][i]}</option>`).join('')}</select>`;
     const daySel = v => `<select id="teDay">${Array.from({ length: 31 }, (_, i) => `<option value="${i + 1}"${+v === i + 1 ? ' selected' : ''}>${ord(i + 1)}</option>`).join('')}</select>`;
     openModal(`<div class="te">

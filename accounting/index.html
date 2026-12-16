@@ -304,7 +304,7 @@ async function loadAll() {
     sb.from('acct_actions').select('*').order('created_at', { ascending: false }).limit(1000),
     sb.from('acct_reviews').select('*').order('reviewed_at', { ascending: false }).limit(500),
     sb.from('acct_claude_notes').select('*').order('created_at', { ascending: false }).limit(300),
-    sb.from('dt_deposit_check').select('*').eq('matches', false).order('business_date', { ascending: true }).limit(400),
+    sb.from('dt_deposit_check').select('*').or('status.eq.open,status.eq.linked,checklist_date.gte.' + new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10)).order('business_date', { ascending: true }).limit(1500),
   ]);
   S.dep = (dp && !dp.error && dp.data) || []; S.depOk = !(dp && dp.error);
   S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || []; S.reviewsOk = !rv.error; S.reviews = rv.data || []; S.notes = cn.data || [];
@@ -494,7 +494,7 @@ function coStats(i) {
   const bank = mine(S.items).filter(x => x.status === 'open' && KIND[x.kind]); const gm = mine(S.items).filter(x => x.status === 'waiting_gm').length;
   const runs = mine(S.runs); const lastRun = runs[0] ? runs[0].run_at : null;
   const rev = S.reviews.find(r => r.review_date === todayDen() && coList(r.company).includes(i));
-  const dep = i === DT_IDX ? (S.dep || []).filter(x => x.status === 'open').length : 0;
+  const dep = i === DT_IDX ? (S.dep || []).filter(x => x.status === 'open').length + depMissing().length : 0;
   return { dep, q: td.filter(x => x.ord === 1).length, alerts: td.filter(x => x.ord === 5).length, links: td.filter(x => x.ord === 3).length,
     bills: td.filter(x => x.ord === 2).length, bank: bank.length, gm, lastRun, rev, open: td.length + bank.length + dep };
 }
@@ -503,7 +503,7 @@ function renderReview() {
   const stats = COMPANIES.map((c, i) => ({ i, ...coStats(i) }));
   const reviewed = stats.filter(s => s.rev).length, total = COMPANIES.length;
   const sy = S.sync || {}, stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
-  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length;
+  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length + depMissing().length;
   let html = `<div class="dr-top"><h1>Daily review · ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Denver' })}</h1>
     <div class="prog"><div class="small muted" style="margin-bottom:4px"><b style="color:var(--ink)">${reviewed} of ${total}</b> companies reviewed today · ${allOpen} open item(s)</div><div class="bar"><i style="width:${Math.round(reviewed / total * 100)}%"></i></div></div>
     <span class="chip ${stale ? 'bad' : 'ok'}" title="Invoice script → dashboard sync">${stale ? '⚠ Invoices not synced ' + ago(sy.last_push) : '● Invoices synced ' + ago(sy.last_push)}</span></div>`;
@@ -525,7 +525,7 @@ function renderReview() {
     const late = bankLate(s.i, s.lastRun); const hot = s.bank || s.q, cls = (s.rev && !s.open ? 'done' : hot ? 'hot' : s.open ? 'has' : s.rev ? 'done' : '') + (late && !hot ? ' late' : '');
     const bankAge = s.lastRun ? Math.floor((Date.now() - new Date(s.lastRun)) / 86400000) : null;
     html += `<button class="tile ${cls}${String(s.i) === S.company ? ' sel' : ''}" data-co="${s.i}"${late ? ` title="Bank not updated since its scheduled day (${late})"` : ''}><span class="nm">${esc(tileName(s.i)[0])}<span class="sub">${esc(tileName(s.i)[1])}</span></span><span class="ct">
-      ${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} over/short</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
+      ${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} deposit issue${s.dep > 1 ? 's' : ''}</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
       <span class="ft">${s.rev ? `<b style="color:var(--green)">✓ ${new Date(s.rev.reviewed_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} ${esc(firstName(s.rev.reviewed_email))}</b>` : 'Not reviewed'} · bank ${bankAge === null ? '—' : bankAge === 0 ? 'today' : bankAge + 'd'}</span></button>`;
   });
   html += `</div>`;
@@ -718,26 +718,49 @@ function gmSection(list, wrapDetails) { if (!list.length) return '';
 const DT_IDX = COMPANIES.findIndex(c => /Patel DT/.test(c[0]));
 const DT_STORE = { '726': 'Montgomery', '898': 'Coors', '1029': 'Central', '1056': 'Los Lunas', '1153': 'Rio Rancho', '1187': 'Alamogordo', '1205': 'Gallup', '1357': 'T or C', '1364': 'Bernalillo', '1391': 'Gibson' };
 const depShow = () => S.company === '' || Number(S.company) === DT_IDX;
+const DEP_COVER_SINCE = '2026-12-15'; // first sales day GMs enter deposit amounts for
+const depRange = x => (!x.sales_from || x.sales_from === x.business_date) ? fmtD(x.business_date) : fmtD(x.sales_from) + '–' + fmtD(x.business_date);
+const addDaysISO = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
+// sales days (from DEP_COVER_SINCE through 2 days ago) that no GM deposit entry covers, per store
+function depMissing() {
+  const cov = {}; (S.dep || []).forEach(x => { let d = x.sales_from || x.business_date, g = 0; while (d && d <= x.business_date && g++ < 40) { cov[x.store_id + '|' + d] = 1; d = addDaysISO(d, 1); } });
+  const end = addDaysISO(todayDen(), -2), out = [];
+  Object.keys(DT_STORE).forEach(st => { let d = DEP_COVER_SINCE; while (d <= end) { if (!cov[st + '|' + d]) out.push({ store: st, day: d }); d = addDaysISO(d, 1); } });
+  return out;
+}
 function depSection(wrapDetails) {
   if (!depShow()) return '';
-  const open = (S.dep || []).filter(x => x.status === 'open');
+  const off = (S.dep || []).filter(x => !x.matches && (x.status === 'open' || x.status === 'linked'));
+  const open = off.filter(x => x.status === 'open');
+  const differs = (S.dep || []).filter(x => x.bank_status === 'differs' && x.status !== 'adjusted');
+  const miss = depMissing();
   const done = (S.dep || []).filter(x => x.status === 'adjusted').sort((a, b) => String(b.adjusted_at).localeCompare(String(a.adjusted_at))).slice(0, 20);
-  if (!open.length && !(done.length && !wrapDetails)) return '';
+  if (!off.length && !miss.length && !differs.length && !(done.length && !wrapDetails)) return '';
   const net = open.reduce((a, x) => a + (x.over_short != null ? Number(x.over_short) : 0), 0);
   let h = '';
-  if (open.length) {
-    h += `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Sales day</th><th class="n">POS deposit</th><th class="n">Actually deposited</th><th class="n">Over / short</th><th>Reported</th><th>GM note</th><th></th></tr></thead><tbody>`;
-    open.forEach(x => { const os = x.over_short != null ? Number(x.over_short) : null;
-      h += `<tr><td><b>${esc(x.store_id)}</b> ${esc(DT_STORE[x.store_id] || '')}</td><td class="nw"><b>${fmtD(x.business_date)}</b></td><td class="n">${money(x.pos_amount)}</td><td class="n">${money(x.actual_amount)}</td>
+  if (off.length) {
+    h += `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Sales day(s)</th><th class="n">POS</th><th class="n">Deposited</th><th class="n">Over / short</th><th>Reported</th><th>GM note</th><th></th></tr></thead><tbody>`;
+    off.forEach(x => { const os = x.over_short != null ? Number(x.over_short) : null;
+      h += `<tr><td><b>${esc(x.store_id)}</b> ${esc(DT_STORE[x.store_id] || '')}</td><td class="nw"><b>${depRange(x)}</b></td><td class="n">${money(x.pos_amount)}</td><td class="n">${money(x.actual_amount)}</td>
         <td class="n" style="font-weight:700${os != null && os < 0 ? ';color:#B00020' : ''}">${os == null ? '' : (os < 0 ? 'Short ' : 'Over ') + money(Math.abs(os))}</td>
         <td class="small">${x.submitted_by ? esc(x.submitted_by) + ' · ' : ''}${fmtD(x.checklist_date)}</td><td class="small muted nt"><span class="clip">${esc(x.note || '')}</span></td>
-        <td><div class="rowacts"><button class="btn sm good" data-depadj="${x.id}" title="You booked the manual Cash Over/Short entry in QuickBooks">Adjusted ✓</button></div></td></tr>`; });
-    h += `</tbody></table></div><p class="small muted" style="margin:6px 0 0">Net ${net < 0 ? 'short' : 'over'} ${money(Math.abs(net))} across ${open.length} day(s). Book each difference to Cash Over/Short in Del Taco – Patel DT LLC for the day shown, then click <b>Adjusted</b>.</p>`;
-  } else h += `<p class="hint">Nothing waiting. GMs enter the POS and deposited amounts on their daily checklist; any difference shows up here.</p>`;
-  if (done.length && !wrapDetails) h += `<details class="notes"><summary>Recently adjusted (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.store_id)} ${esc(DT_STORE[x.store_id] || '')} · ${fmtD(x.business_date)} · ${x.over_short != null ? (Number(x.over_short) < 0 ? 'short ' : 'over ') + money(Math.abs(x.over_short)) : money(x.actual_amount)} <span class="muted">(${esc(firstName(x.adjusted_by || ''))} ${fmtD(x.adjusted_at)})</span> <button class="btn sm" data-depundo="${x.id}">Undo</button></li>`).join('')}</ul></details>`;
-  const why = 'GMs said the bank deposit didn’t match the POS — each day needs a manual Over/Short adjustment';
-  return wrapDetails ? `<details class="sec amber" data-key="dep" open><summary>Deposit over/short from GMs <span class="n">${open.length}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
-    : `<div class="card"><h2>Deposit over/short reported by GMs (${open.length})</h2><p class="hint">${why}. These come from the “Deposit to Bank &amp; Matches POS” item on the Del Taco GM checklist, where GMs enter the POS amount and the amount deposited every day.</p>${h}</div>`;
+        <td>${x.status === 'linked' ? `<span class="pill review" title="Matched to bank deposit ${money(x.bank_amount)} on ${fmtD(x.bank_date)}">Bank clearing books it</span>`
+          : `<div class="rowacts"><button class="btn sm good" data-depadj="${x.id}" title="You booked the manual Cash Over/Short entry in QuickBooks">Adjusted ✓</button></div>`}</td></tr>`; });
+    h += `</tbody></table></div><p class="small muted" style="margin:6px 0 0">${open.length ? `Net ${net < 0 ? 'short' : 'over'} ${money(Math.abs(net))} across ${open.length} deposit(s) to book. Book each difference to Cash Over/Short in Del Taco – Patel DT LLC on the last sales day shown, then click <b>Adjusted</b>. ` : ''}Rows marked “Bank clearing books it” were matched to the bank deposit automatically — Claude books those on its next run.</p>`;
+  }
+  if (differs.length) {
+    h += `<div class="note" style="margin-top:10px"><b>GM amount doesn’t match the bank (${differs.length})</b><ul style="margin:6px 0 0">${differs.map(x => `<li>${esc(x.store_id)} ${esc(DT_STORE[x.store_id] || '')} · sales ${depRange(x)}: GM says ${money(x.actual_amount)} deposited, bank shows ${money(x.bank_amount)} on ${fmtD(x.bank_date)} — see the bank item in Bank Clearing.</li>`).join('')}</ul></div>`;
+  }
+  if (miss.length) {
+    const byStore = {}; miss.forEach(m => (byStore[m.store] = byStore[m.store] || []).push(m.day));
+    h += `<div class="note" style="margin-top:10px"><b>No deposit entered yet (${miss.length} sales day${miss.length > 1 ? 's' : ''})</b><ul style="margin:6px 0 0">${Object.keys(byStore).map(st => `<li><b>${esc(st)}</b> ${esc(DT_STORE[st] || '')}: ${byStore[st].map(fmtD).join(', ')}</li>`).join('')}</ul><div class="small muted" style="margin-top:4px">The GM hasn’t entered a deposit covering these days on the checklist. Ask the GM, or check the bank for a late or combined deposit.</div></div>`;
+  }
+  if (!off.length && !miss.length && !differs.length) h += `<p class="hint">Nothing waiting. GMs enter the POS and deposited amounts on their daily checklist; any difference shows up here.</p>`;
+  if (done.length && !wrapDetails) h += `<details class="notes"><summary>Recently adjusted (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.store_id)} ${esc(DT_STORE[x.store_id] || '')} · ${depRange(x)} · ${x.over_short != null ? (Number(x.over_short) < 0 ? 'short ' : 'over ') + money(Math.abs(x.over_short)) : money(x.actual_amount)} <span class="muted">(${esc(/Bank clearing/.test(x.adjusted_by || '') ? 'bank clearing' : firstName(x.adjusted_by || ''))} ${fmtD(x.adjusted_at)})</span>${x.bank_item_id ? '' : ` <button class="btn sm" data-depundo="${x.id}">Undo</button>`}</li>`).join('')}</ul></details>`;
+  const why = 'over/short deposits to book, and sales days with no deposit entered';
+  const n = open.length + miss.length;
+  return wrapDetails ? `<details class="sec amber" data-key="dep" open><summary>Del Taco deposits from GMs <span class="n">${n}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
+    : `<div class="card"><h2>Del Taco deposits from GMs (${n})</h2><p class="hint">From the “Deposit to Bank &amp; Matches POS” item on the GM checklist — GMs enter the POS and deposited amount for every deposit. When bank clearing flags a Del Taco cash deposit, it’s matched to these automatically, so there’s no need to email the GM.</p>${h}</div>`;
 }
 async function depSet(id, adjusted) {
   const upd = adjusted ? { status: 'adjusted', adjusted_by: S.me.email, adjusted_at: new Date().toISOString() } : { status: 'open', adjusted_by: null, adjusted_at: null };

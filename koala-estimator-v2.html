@@ -4455,7 +4455,7 @@ function v2ActInvRender() {
 const JC = { tab: 'jobs', filter: 'needs', q: '', month: new Date().toISOString().slice(0, 7), loaded: false, admin: null,
   roster: [], costs: [], rows: [], cands: [], open: null, busy: false, threshold: 5, bonusPct: 5 };
 const JC_TYPES = ['Residential (Retrofit)', 'Residential (New Construction/Remodel)', 'Commercial (Retrofit)', 'Commercial (New Construction/Remodel)', 'Material Sale'];
-(function () { const st = document.createElement('style'); st.textContent = '.jc-h{margin:18px 0 8px;font-size:1rem;color:var(--navy);border-top:1px solid var(--border);padding-top:12px}.jc-h .sub{font-weight:400;font-size:.78rem;color:var(--muted)}'; document.head.appendChild(st); })();
+(function () { const st = document.createElement('style'); st.textContent = '.jc-h{margin:18px 0 8px;font-size:1rem;color:var(--navy);border-top:1px solid var(--border);padding-top:12px}.jc-h .sub{font-weight:400;font-size:.78rem;color:var(--muted)}.jcs-drop{border:2px dashed var(--border);border-radius:10px;padding:12px 14px;margin:8px 0;background:var(--bg,#fafbfc)}.jcs-drop.on{border-color:var(--green-dark,#2e7d32);background:#eef8ef}'; document.head.appendChild(st); })();
 const JC_ROLES = ['Field Supervisor', 'Crew Lead', 'Installer', 'Helper'];
 const JC_CLOSE = [['smNotes', 'SM notes checked for additional labor'], ['smAmount', 'SM amount matches the estimate proposal'], ['invoiced', 'Customer was invoiced']];
 const jr2 = v => Math.round((num(v) + Number.EPSILON) * 100) / 100;
@@ -4845,13 +4845,14 @@ function jcRenderJob() {
     </div>
 
     <h3 class="jc-h">Material (true cost) <span class="sub">blow-in & batts: opened bags count — partial bags round up</span></h3>
+    ${jcSheetsHtml(d, lock)}
     ${lock ? '' : `<button class="btn sm" onclick="jcFillMats()">Fill from estimate quantities</button> <span class="small muted">then change each to what the crew reports using</span>`}
     <datalist id="jcCostList">${costNames}</datalist>
-    <table class="list" style="margin-top:8px"><thead><tr><th>Item</th><th style="width:90px">Used</th><th style="width:70px">Unit</th><th style="text-align:right;width:110px">True cost</th><th style="text-align:right;width:110px">Cost</th><th></th></tr></thead><tbody>
+    <div style="overflow-x:auto"><table class="list" style="margin-top:8px"><thead><tr><th>Item</th><th style="width:90px">Used</th><th style="width:70px">Unit</th><th style="text-align:right;width:110px">True cost</th><th style="text-align:right;width:110px">Cost</th><th></th></tr></thead><tbody>
       ${c.mats.map((m, i) => `<tr><td><input list="jcCostList" data-jc="mats.${i}.name" data-jcr="1" value="${esc(m.name)}" ${dis} style="width:100%"></td><td><input type="number" step="any" data-jc="mats.${i}.qty" value="${esc(d.mats[i].qty)}" ${dis} style="width:80px">${m.used !== num(d.mats[i].qty) ? `<div class="small muted">→ ${m.used}</div>` : ''}</td>
         <td class="small">${esc(m.unit || '')}</td><td style="text-align:right">${money(m.unit_cost)}</td><td style="text-align:right">${money(m.cost)}</td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('mats',${i})">✕</button>`}</td></tr>`).join('')}
       ${lock ? '' : `<tr><td colspan="6"><button class="btn sm" onclick="jcAdd('mats')">+ Add material</button></td></tr>`}
-    </tbody></table>
+    </tbody></table></div>
     <div class="grid" style="margin-top:10px">
       <div class="field"><label>SPF closed cell — gallons used (A + B, all days)</label>${inp('spf.ccGal', d.spf.ccGal, 'type="number" step="any"')}<div class="small muted">${money(c.ccCost)}</div></div>
       <div class="field"><label>SPF open cell — gallons used</label>${inp('spf.ocGal', d.spf.ocGal, 'type="number" step="any"')}<div class="small muted">${money(c.ocCost)}</div></div>
@@ -4949,11 +4950,14 @@ function jcAdd(k) { JC.open.data[k].push(k === 'mats' ? { name: '', qty: '', cat
 function jcDel(k, i) { JC.open.data[k].splice(i, 1); jcTouch(); const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y); }
 // Printable material checklist for the crew: what the estimate says to load, what was used / returned, SPF + DC-315
 // readings and foam field data — the crew lead fills it in, the office types it into this job.
-function jcPrintChecklist() {
+async function jcPrintChecklist() {
   const r = JC.open, d = r.data, est = d.est || {}, H = d.header || {};
   const mats = (est.materials || []).filter(m => m && m.name), hasSpf = (est.spf || []).length || /spf|foam/i.test(mats.map(m => m.name).join(' ')), hasDc = num(est.dcSf) > 0 || /DC-315/i.test(mats.map(m => m.name).join(' '));
   const line = '<td class="w"></td>';
   const w = window.open('', '_blank'); if (!w) return toast('Allow pop-ups to print the checklist', 'error');
+  w.document.write('<p style="font:14px Arial;margin:20px">Loading the checklist…</p>');
+  const notes = await jcEstNotes(r);   // notes from the estimate (Dec 17 2026, Pranav) — read fresh
+  w.document.open();
   w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Material checklist — ${esc(est.customer || '')}</title><style>
     body{font:12px/1.35 Arial,sans-serif;margin:18px;color:#111}h1{font-size:18px;margin:0 0 2px}h2{font-size:13px;margin:14px 0 4px;border-bottom:2px solid #0b3a5b;color:#0b3a5b;text-transform:uppercase;letter-spacing:.04em}
     table{width:100%;border-collapse:collapse}th,td{border:1px solid #999;padding:5px 6px;text-align:left;vertical-align:top}th{background:#eef2f6;font-size:11px}td.w{width:13%}td.n{text-align:right;white-space:nowrap}
@@ -4964,6 +4968,7 @@ function jcPrintChecklist() {
     <div class="hd"><div><b>Customer</b> ${esc(est.customer || '')}</div><div><b>Address</b> ${esc(est.address || '')}</div><div><b>Option</b> ${esc(est.option || '')}</div>
       <div><b>Project type</b> ${esc(H.projectType || est.projectType || '')}</div><div><b>Estimator</b> ${esc(H.salesEstimator || est.estimator || '')}</div><div><b>Crew lead</b> ${esc((H.crewLeads || []).filter(Boolean).join(' & ')) || '<span class="blank"></span>'}</div>
       <div><b>Est. hours</b> ${fmtN(est.estHours, 2)}${num(est.crewSize) ? ' (' + num(est.crewSize) + ' crew)' : ''}</div><div><b>Start date</b> <span class="blank"></span></div><div><b>Finish date</b> <span class="blank"></span></div></div>
+    ${notes.length ? `<h2>Notes from the estimate</h2><table><tbody>${notes.map(([l, t]) => `<tr><td style="width:22%"><b>${esc(l)}</b></td><td style="white-space:pre-wrap">${esc(t)}</td></tr>`).join('')}</tbody></table>` : ''}
     <h2>Materials</h2><table><thead><tr><th>Material</th><th class="n">Estimate</th><th>Unit</th><th>Loaded</th><th>Used</th><th>Returned</th></tr></thead><tbody>
       ${mats.map(m => `<tr><td>${esc(m.name)}</td><td class="n">${fmtN(m.qty, 2)}</td><td>${esc(m.unit && m.unit !== 'each' ? m.unit : 'each')}</td>${line}${line}${line}</tr>`).join('')}
       ${Array.from({ length: 4 }, () => `<tr><td>&nbsp;</td><td></td><td></td>${line}${line}${line}</tr>`).join('')}
@@ -5611,6 +5616,172 @@ async function rcSaveSettings() {
   if (v && !/\.apps\.googleusercontent\.com$/.test(v)) return toast('That doesn’t look like a Google client ID', 'error');
   try { await jcReq('POST', 'koala_jc_settings?on_conflict=key', { key: 'google', value: { clientId: v }, updated_at: new Date().toISOString(), updated_by: jcWho() }, 'resolution=merge-duplicates,return=minimal');
     RC.cfg = { clientId: v }; RC.token = null; closeModal(); toast('Saved', 'ok'); } catch (e) { toast(e.message, 'error'); }
+}
+
+// ─── CREW MATERIAL SHEET (Dec 17 2026, per Pranav) ───────────────────────────────────────────────────────────
+// On a job's Actuals page: drag & drop (or choose / take a photo of) the crew's filled-in Material Checklist — a photo or a
+// PDF. It is stored with the job (private bucket koala-jc-sheets, Koala Dashboard admins only) and read by Claude
+// (edge function koala-jc-sheet-read). The office reviews what was read and ticks what to put in the job: materials used
+// (matched to the true-cost list), SPF gallons / board feet, DC-315 buckets / sq ft and the finish date. Nothing changes
+// until they click Add, and the job still needs Save. Crew hours and notes on the sheet are shown for checking only.
+const JCS_BUCKET = 'koala-jc-sheets';
+const JCS = { busy: false, read: null, idx: -1 };
+
+function jcSheetsHtml(d, lock) {
+  const L = d.sheets || [];
+  return `<div class="jcs">
+    ${lock ? '' : `<div id="jcDrop" class="jcs-drop" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="event.preventDefault();this.classList.remove('on');jcSheetFiles(event.dataTransfer.files)">
+      <b>📄 Crew material sheet</b> — drop the photo or PDF here, or <label class="btn sm" style="margin:0 4px">Choose / take a photo<input type="file" accept="image/*,application/pdf" multiple style="display:none" onchange="jcSheetFiles(this.files);this.value=''"></label>
+      <div class="small muted">It's saved with this job and read for you — you check what was read before anything is added.</div>
+      <div id="jcsStatus" class="small" style="margin-top:4px">${JCS.busy ? '⏳ ' + esc(JCS.busy) : ''}</div></div>`}
+    ${L.length ? `<div class="small" style="margin-top:6px">${L.map((s, i) => `<div class="row" style="gap:6px;align-items:center;flex-wrap:wrap;padding:3px 0">
+        <span>📄 <a href="#" onclick="jcSheetOpen(${i});return false">${esc(s.name || 'Sheet')}</a></span>
+        <span class="muted">${s.at ? new Date(s.at).toLocaleString() : ''}${s.by ? ' · ' + esc(s.by) : ''}${s.read ? ` · read: ${s.read.n} line${s.read.n === 1 ? '' : 's'}${s.read.applied != null ? `, ${s.read.applied} added` : ''}` : ''}</span>
+        ${lock ? '' : `<button class="btn sm" onclick="jcSheetRead(${i})">${s.read ? 'Read again' : 'Read it'}</button><button class="btn sm ghost" title="Remove this sheet" onclick="jcSheetRemove(${i})">✕</button>`}
+        ${s.read && s.read.notes ? `<div class="muted" style="flex-basis:100%;padding-left:20px">Crew notes: ${esc(s.read.notes)}</div>` : ''}</div>`).join('')}</div>` : ''}
+  </div>`;
+}
+function jcsStatus(msg) { JCS.busy = msg || false; const el = $('jcsStatus'); if (el) el.textContent = msg ? '⏳ ' + msg : ''; }
+// Photos are shrunk to 2400 px JPEG before upload (phone photos are 4–12 MB; this keeps them readable and fast)
+async function jcSheetPrep(file) {
+  if (/pdf$/i.test(file.type) || /\.pdf$/i.test(file.name)) return { blob: file, type: 'application/pdf', ext: 'pdf' };
+  try {
+    const bmp = await createImageBitmap(file), k = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+    const cv = document.createElement('canvas'); cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+    cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.88));
+    if (blob) return { blob, type: 'image/jpeg', ext: 'jpg' };
+  } catch { }
+  if (/^image\/(jpeg|png|webp|gif)$/.test(file.type)) return { blob: file, type: file.type, ext: file.type.split('/')[1].replace('jpeg', 'jpg') };
+  throw new Error(`${file.name}: this browser can't open that photo type (HEIC?) — save it as JPG or take the photo from the phone's browser`);
+}
+async function jcStorage(method, path, body, type) {
+  const s = await refreshSession(); if (!s) { jcAuthModal(); throw new Error('Your sign-in ended — sign in again'); }
+  const res = await fetch(SUPABASE_URL + '/storage/v1/' + path, { method, headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + s.access_token, ...(type ? { 'Content-Type': type } : {}) }, body });
+  const t = await res.text(); let j = {}; try { j = JSON.parse(t); } catch { }
+  if (!res.ok) throw new Error(j.message || j.error || 'Storage ' + res.status);
+  return j;
+}
+async function jcSheetFiles(files) {
+  const r = JC.open; if (!r || r.status === 'complete' || !files || !files.length) return;
+  const d = r.data; d.sheets = d.sheets || [];
+  for (const f of [...files]) {
+    try {
+      jcsStatus('Uploading ' + f.name + '…');
+      const p = await jcSheetPrep(f);
+      const base = (f.name || 'sheet').replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9 _-]+/g, '').trim().slice(0, 60) || 'sheet';
+      const path = `${r.source}/${r.estimate_id}/${Date.now()}-${base.replace(/\s+/g, '_')}.${p.ext}`;
+      await jcStorage('POST', 'object/' + JCS_BUCKET + '/' + path, p.blob, p.type);
+      d.sheets.push({ path, name: f.name || base, at: new Date().toISOString(), by: jcWho() });
+      jcTouch(); const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
+      await jcSheetRead(d.sheets.length - 1);
+    } catch (e) { jcsStatus(''); toast(e.message, 'error'); }
+  }
+}
+async function jcSheetOpen(i) {
+  const s = (JC.open.data.sheets || [])[i]; if (!s) return;
+  const w = window.open('', '_blank');
+  try { const j = await jcStorage('POST', 'object/sign/' + JCS_BUCKET + '/' + s.path, JSON.stringify({ expiresIn: 3600 }), 'application/json'); const u = SUPABASE_URL + '/storage/v1' + (j.signedURL || j.signedUrl); if (w) w.location = u; else window.open(u, '_blank'); }
+  catch (e) { if (w) w.close(); toast('Could not open the sheet: ' + e.message, 'error'); }
+}
+async function jcSheetRemove(i) {
+  const d = JC.open.data, s = (d.sheets || [])[i]; if (!s || !confirm('Remove ' + (s.name || 'this sheet') + ' from the job? (Materials already added stay.)')) return;
+  try { await jcStorage('DELETE', 'object/' + JCS_BUCKET + '/' + s.path); } catch { }       // gone already is fine
+  d.sheets.splice(i, 1); jcTouch(); const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
+}
+async function jcSheetRead(i) {
+  const r = JC.open, d = r.data, s = (d.sheets || [])[i]; if (!s) return;
+  jcsStatus('Reading ' + (s.name || 'the sheet') + '… (about 20 seconds)');
+  try {
+    const j = await jcFn('koala-jc-sheet-read', { path: s.path, job_id: r.id || null, est_materials: ((d.est || {}).materials || []).map(m => ({ name: m.name, qty: m.qty, unit: m.unit })) });
+    jcsStatus('');
+    JCS.read = j; JCS.idx = i;
+    s.read = { at: new Date().toISOString(), n: (j.sheet.materials || []).length, notes: j.sheet.notes || '', logId: j.log_id };
+    jcTouch();
+    jcSheetReview();
+  } catch (e) { jcsStatus(''); toast('Could not read the sheet: ' + e.message, 'error'); }
+}
+function jcSheetReview() {
+  const r = JC.open, d = r.data, S0 = JCS.read.sheet || {}, ms = S0.materials || [];
+  const cur = name => (d.mats || []).find(m => m.name === name);
+  const fx = v => v == null ? '' : fmtN(v, 2);
+  const sp = S0.spf || {}, dc = S0.dc315 || {}, gray = /gr[ae]y/i.test(dc.color || '');
+  const extras = [
+    ['ccGal', 'SPF closed cell — gallons used', sp.cc_gal, d.spf.ccGal], ['ocGal', 'SPF open cell — gallons used', sp.oc_gal, d.spf.ocGal],
+    ['ccBdft', 'CC board feet sprayed', sp.cc_bdft, d.spf.ccBdft], ['ocBdft', 'OC board feet sprayed', sp.oc_bdft, d.spf.ocBdft],
+    ['dcBuckets', `DC-315 ${gray ? 'Ice Gray' : 'White'} — buckets`, dc.buckets, ((d.spf.dc || [])[gray ? 1 : 0] || {}).buckets], ['dcSf', 'DC-315 sq ft coated', dc.sqft, d.spf.dcSf],
+    ['finished', 'Date project was finished', S0.finish_date, d.header.finished],
+  ].filter(x => x[2] != null && x[2] !== '');
+  const crew = (S0.crew || []).filter(c => c && c.name).map(c => `${esc(c.name)}: ${(c.hours || []).filter(h => h != null).map(h => fmtN(h, 2)).join(' / ') || '—'}`).join(' · ');
+  modal(`<div class="modal-hd"><h3>What the sheet says</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
+    <div class="modal-bd">
+      ${S0.is_checklist === false ? '<div class="w warn"><span class="ic">⚠</span><span>This doesn\'t look like a material sheet — check the file.</span></div>' : ''}
+      ${(S0.problems || []).map(p => `<div class="w warn"><span class="ic">⚠</span><span>${esc(p)}</span></div>`).join('')}
+      <div class="small muted" style="margin-bottom:6px">Ticked lines go into Material used (an item already on the job gets this quantity). Pick the true-cost item where it's blank. Opened bags count as used.</div>
+      <datalist id="jcsCostList">${JC.costs.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
+      ${ms.length ? `<div style="overflow-x:auto"><table class="list small"><thead><tr><th></th><th>On the sheet</th><th style="text-align:right">Loaded</th><th style="text-align:right">Returned</th><th>True-cost item</th><th style="width:90px">Used</th><th style="text-align:right">On the job now</th></tr></thead><tbody>
+        ${ms.map((m, k) => { const ok = !!m.cost_name && m.used != null; const c = m.cost_name && cur(m.cost_name); return `<tr${m.unclear ? ' style="background:#fff7e6"' : ''}>
+          <td><input type="checkbox" data-jcs="m${k}" ${ok ? 'checked' : ''}></td>
+          <td>${esc(m.sheet_item)}${m.unclear ? ' <b style="color:var(--amber)">check</b>' : ''}${m.note ? `<div class="muted">${esc(m.note)}</div>` : ''}</td>
+          <td style="text-align:right">${fx(m.loaded)}</td><td style="text-align:right">${fx(m.returned)}</td>
+          <td><input list="jcsCostList" data-jcs-n="${k}" value="${esc(m.cost_name || '')}" placeholder="pick an item" style="width:100%;min-width:170px"></td>
+          <td><input type="number" step="any" data-jcs-q="${k}" value="${m.used == null ? '' : esc(m.used)}" style="width:80px"></td>
+          <td style="text-align:right">${c ? fmtN(num(c.qty), 2) : '—'}</td></tr>`; }).join('')}
+      </tbody></table></div>` : '<div class="small muted">No material rows were filled in on the sheet.</div>'}
+      ${extras.length ? `<h4 style="margin:12px 0 4px">Spray foam / DC-315 / dates</h4><table class="list small"><tbody>${extras.map(([k, l, v, now]) => `<tr><td><input type="checkbox" data-jcs="${k}" ${now == null || now === '' ? 'checked' : ''}></td><td>${esc(l)}</td><td style="text-align:right"><b>${esc(typeof v === 'number' ? fmtN(v, 2) : v)}</b></td><td class="muted">${now == null || now === '' ? 'blank on the job' : 'on the job now: ' + esc(now)}</td></tr>`).join('')}</tbody></table>` : ''}
+      ${crew ? `<div class="small" style="margin-top:10px"><b>Crew hours on the sheet</b> (check against ServiceMinder — not added): ${crew}</div>` : ''}
+      ${S0.crew_lead ? `<div class="small"><b>Crew lead on the sheet:</b> ${esc(S0.crew_lead)}</div>` : ''}
+      ${S0.notes ? `<div class="small" style="margin-top:6px"><b>Crew notes:</b> ${esc(S0.notes)}</div>` : ''}
+    </div>
+    <div class="modal-ft"><span class="small muted" style="margin-right:auto">Read by ${esc(JCS.read.model || 'Claude')} — check before adding</span><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="jcSheetApply()">Add ticked lines</button></div>`, true);
+}
+function jcSheetApply() {
+  const r = JC.open, d = r.data, S0 = JCS.read.sheet || {}, ms = S0.materials || [];
+  const on = k => { const el = document.querySelector(`[data-jcs="${k}"]`); return el && el.checked; };
+  let n = 0; const miss = [];
+  ms.forEach((m, k) => {
+    if (!on('m' + k)) return;
+    const name = (document.querySelector(`[data-jcs-n="${k}"]`)?.value || '').trim(), q = document.querySelector(`[data-jcs-q="${k}"]`)?.value;
+    if (!name || q === '' || q == null || !isFinite(+q)) { miss.push(m.sheet_item); return; }
+    const it = jcCost(name) || jcMatchCost(name), ex = (d.mats || []).find(x => x.name === (it ? it.name : name));
+    if (ex) ex.qty = +q;
+    else d.mats.push(it ? { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost, qty: +q, from: 'sheet' } : { name, cat: 'Misc', unit: 'each', unit_cost: 0, qty: +q, from: 'sheet' });
+    n++;
+  });
+  const sp = S0.spf || {}, dc = S0.dc315 || {}, gray = /gr[ae]y/i.test(dc.color || '');
+  d.spf = d.spf || {}; d.spf.dc = d.spf.dc || [];
+  if (on('ccGal')) { d.spf.ccGal = sp.cc_gal; n++; } if (on('ocGal')) { d.spf.ocGal = sp.oc_gal; n++; }
+  if (on('ccBdft')) { d.spf.ccBdft = sp.cc_bdft; n++; } if (on('ocBdft')) { d.spf.ocBdft = sp.oc_bdft; n++; }
+  if (on('dcBuckets')) { const i = gray ? 1 : 0; d.spf.dc[i] = { ...(d.spf.dc[i] || {}), color: gray ? 'Ice Gray' : 'White', buckets: dc.buckets }; if (!d.spf.dc[1 - i]) d.spf.dc[1 - i] = { color: gray ? 'White' : 'Ice Gray', buckets: '' }; n++; }
+  if (on('dcSf')) { d.spf.dcSf = dc.sqft; n++; }
+  if (on('finished') && /^\d{4}-\d{2}-\d{2}$/.test(S0.finish_date || '')) { d.header.finished = S0.finish_date; n++; }
+  const s = (d.sheets || [])[JCS.idx]; if (s && s.read) s.read.applied = n;
+  if (JCS.read.log_id) jcFn('koala-jc-sheet-read', { action: 'applied', log_id: JCS.read.log_id, n_applied: n }).catch(() => { });
+  closeModal(); jcTouch(); const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
+  toast(miss.length ? `Added ${n}. Skipped (no item or quantity): ${miss.join(', ')}` : `Added ${n} line${n === 1 ? '' : 's'} from the sheet — check them, then Save`, miss.length ? 'error' : 'ok');
+}
+
+// Notes from the estimate for the printed checklist — read fresh (notes can still be edited on a won estimate)
+async function jcEstNotes(r) {
+  const est = (r.data || {}).est || {}, out = [], add = (l, t) => { t = String(t || '').trim(); if (t) out.push([l, t]); };
+  try {
+    if (r.source === 'v2') {
+      const [row] = await api('GET', 'koala_v2_estimates?id=eq.' + r.estimate_id + '&select=data');
+      const e = (row && row.data) || {}, b = (S.builders || []).find(x => x.id === e.builderId);
+      add('Estimate notes', e.notes);
+      const opts = est.optionKey === 'final' || est.optionKey == null ? (e.options || []) : [(e.options || [])[+est.optionKey]].filter(Boolean);
+      opts.forEach(o => (o.scopes || []).forEach(sc => { if (sc && String(sc.comment || '').trim()) add((opts.length > 1 ? o.name + ' · ' : '') + (sc.location || (METHODS[sc.method] || {}).label || 'Scope'), sc.comment); }));
+      if (b) { add('Builder notes', b.notes); add('Builder scheduling', b.scheduling_notes); }
+    } else {
+      const [row] = await api('GET', 'koala_estimates?id=eq.' + r.estimate_id + '&select=notes,form_data');
+      const fd = (row && row.form_data) || {}, opts = fd.options || [];
+      add('Job notes', fd.notes); add('Estimate notes', row && row.notes);
+      const sold = opts.find(o => o.name === est.optionKey) || opts.find(o => o.isFinal || o.name === 'Final / Combined');
+      const use = sold && Array.isArray(sold.sources) && sold.sources.length ? opts.filter(o => sold.sources.includes(o.name) || o === sold) : sold ? [sold] : opts;
+      use.forEach(o => add('Option: ' + o.name, o.jobDetailsOverride && o.jobDetailsOverride.notes));
+    }
+  } catch { }
+  return out;
 }
 
 </script>

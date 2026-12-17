@@ -1393,6 +1393,9 @@ const KG = (() => {
           if (mobTr && mobTr.nextElementSibling) mobTr.parentNode.appendChild(mobTr); }
         // Residential: no mobilization and no drive-time labor (drive time is covered by the trip charge — GM, Oct 6 2026)
         set(g(p + 'tripDays'), c.trips);
+        // Dec 17 2026 (Gabriel): once the estimator deletes the Lodging / Per Diem row or types their own numbers, leave them alone
+        // (before, the next recalculation put the deleted rows straight back). Changing the Overnight setting turns it back on.
+        if (G.stayOff) { /* estimator's own lodging / per diem */ } else {
         const hasStayRow = opt.rows.misc.some(x => /^(Lodging \(hotel\)|Per Diem)$/.test(document.querySelector(`.${CSS.escape(p)}ms-name[data-id="${x.id}"]`)?.value || ''));
         if (!hasStayRow && g(p + 'lodgingQty')) {   // Dec 17 2026: fill the Lodging / Per Diem boxes in the Trip Charge card
           [['lodgingQty', 'lodgingRate', R.travel.lodgingPerNight], ['perDiemQty', 'perDiemRate', R.travel.perDiem]].forEach(([qk, rk, price]) => {
@@ -1414,6 +1417,7 @@ const KG = (() => {
             if (tr && tr.dataset.auto === '1' && !tr.dataset.userEdited && (nm === 'Lodging (hotel)' || nm === 'Per Diem')) { tr.remove(); opt.rows.misc = opt.rows.misc.filter(x => x !== m); changed = true; }
           });
         }
+        }
         G.synced = true;
       }
     } finally { busy = false; }
@@ -1432,7 +1436,7 @@ const KG = (() => {
     const G = opt.guide;
     const val = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.kgauto) { G.auto = el.checked; render(opt); if (G.auto) sync(opt); }
-    else if (el.dataset.kg) { G[el.dataset.kg] = val; if (el.tagName === 'SELECT' || ev.type === 'input') refresh(opt); }
+    else if (el.dataset.kg) { G[el.dataset.kg] = val; if (el.dataset.kg === 'overnight') delete G.stayOff; if (el.tagName === 'SELECT' || ev.type === 'input') refresh(opt); }
     else if (el.dataset.adj) { const a = R.adjustments.find(x => x.key === el.dataset.adj); if (el.checked) G.adj[a.key] = a.min; else delete G.adj[a.key]; render(opt); }
     else if (el.dataset.adjv) { G.adj[el.dataset.adjv] = val; refresh(opt); }
     else if (el.dataset.kl) {
@@ -1964,6 +1968,7 @@ function createOption(name) {
   return opt;
 }
 
+function stayManual(p) { const o = options.find(x => optPrefixFor(x) === p); if (o && o.guide) o.guide.stayOff = true; }
 // Lodging & per diem in the Trip Charge card (Dec 17 2026): read / write with the trip; a Final / Combined adds up its options' costs
 function stayRead(p) { const v = k => $(p + k)?.value; return { lodgingQty: v('lodgingQty') || '0', lodgingRate: v('lodgingRate') || '0', perDiemQty: v('perDiemQty') || '0', perDiemRate: v('perDiemRate') || '0', stayAuto: $(p + 'lodgingQty')?.dataset.auto === '1' && !$(p + 'lodgingQty')?.dataset.userEdited ? '1' : '' }; }
 function stayWrite(p, t) {
@@ -2485,7 +2490,7 @@ function buildOptionContainer(opt) {
       <div class="row internal-only" style="margin-top:4px; align-items:flex-end">
         <div class="field" style="flex:1; max-width:160px">
           <label title="Lodging: rooms × nights (one room per crew member)">Lodging Nights</label>
-          <input type="number" id="${p}lodgingQty" value="0" min="0" step="1" oninput="this.dataset.userEdited='1'; recalc()" style="text-align:right">
+          <input type="number" id="${p}lodgingQty" value="0" min="0" step="1" oninput="this.dataset.userEdited='1'; stayManual('${p}'); recalc()" style="text-align:right">
         </div>
         <div class="field" style="flex:1; max-width:140px">
           <label title="Lodging cost per room per night">$/Night</label>
@@ -2493,7 +2498,7 @@ function buildOptionContainer(opt) {
         </div>
         <div class="field" style="flex:1; max-width:160px">
           <label title="Per diem: people × days">Per Diem Days</label>
-          <input type="number" id="${p}perDiemQty" value="0" min="0" step="1" oninput="this.dataset.userEdited='1'; recalc()" style="text-align:right">
+          <input type="number" id="${p}perDiemQty" value="0" min="0" step="1" oninput="this.dataset.userEdited='1'; stayManual('${p}'); recalc()" style="text-align:right">
         </div>
         <div class="field" style="flex:1; max-width:140px">
           <label title="Per diem per person per day">$/Day</label>
@@ -2878,6 +2883,7 @@ function updateMiscUnitLabel(tr, unit, coverage) {
 
 function removeRow(section, trId, id) {
   const opt = getOpt();
+  if (section === 'misc' && opt.guide && /per[\s-]*diem|lodging|hotel/i.test(document.getElementById(trId)?.querySelector('[class*="ms-name"]')?.value || '')) opt.guide.stayOff = true;   // stays deleted (Dec 17 2026)
   document.getElementById(trId).remove();
   if (section === 'misc') {
     opt.rows[section] = opt.rows[section].filter(x => x.id !== id);

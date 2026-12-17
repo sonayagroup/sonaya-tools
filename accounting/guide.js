@@ -43,7 +43,7 @@
       <li><b style="color:#0B6A0B">Green ✓</b> — reviewed today, nothing open.</li></ul>
       <p><b>bank late</b> on a tile means Claude didn’t clear that company’s bank on its scheduled day — tell Pranav.</p>
       <p>The bottom line shows who reviewed it and when the bank was last cleared. <b>Click a tile</b> to work that company.</p>
-      <p class="small">Claude clears Del Taco and Koala Mon–Fri, Great Clips Tue–Fri, and Sonaya, Paisano and Real Estate on Wednesdays — so “bank 2 days ago” on those is normal.</p>` },
+      <p class="small">Claude clears Del Taco and Koala Mon–Fri, Great Clips Tue, Thu and Fri, and Sonaya, Paisano and Real Estate on Wednesdays — so “bank 2 days ago” on those is normal.</p>` },
     { el: '.focusbar', before: tab('todo'), title: 'Work one company, then sign it off',
       body: `<p>With a company picked, clear its items below, then click <b>✓ Mark reviewed for today</b>.</p>
       <p><b>Next →</b> jumps to the next company that isn’t signed off. Keyboard: <kbd>N</kbd> next, <kbd>R</kbd> mark reviewed, <kbd>A</kbd> all companies.</p>` },
@@ -141,7 +141,7 @@
   <details><summary>When Claude updates each company</summary><div class="b"><ul>
     <li><b>Del Taco</b> — every weekday morning, plus bill coding every hour during the day.</li>
     <li><b>Koala</b> — every weekday morning.</li>
-    <li><b>Great Clips (15 salons)</b> — Tuesday to Friday (managers deposit Mondays and Fridays).</li>
+    <li><b>Great Clips (15 salons)</b> — Tuesday, Thursday and Friday (managers deposit Mondays and Fridays).</li>
     <li><b>Sonaya Group, Patel Paisano, Patel Real Estate</b> — Wednesdays only.</li></ul>
     <p>Review a company on the days it was updated; on other days its tile usually has nothing new.</p></div></details>
   <details><summary>Tile colors</summary><div class="b legend"><p><span style="background:#FFC7CE;color:#9C0006">Red</span> reconciliation issue or question — urgent.

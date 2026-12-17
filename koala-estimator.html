@@ -1393,7 +1393,15 @@ const KG = (() => {
           if (mobTr && mobTr.nextElementSibling) mobTr.parentNode.appendChild(mobTr); }
         // Residential: no mobilization and no drive-time labor (drive time is covered by the trip charge — GM, Oct 6 2026)
         set(g(p + 'tripDays'), c.trips);
-        if (c.overnight) {
+        const hasStayRow = opt.rows.misc.some(x => /^(Lodging \(hotel\)|Per Diem)$/.test(document.querySelector(`.${CSS.escape(p)}ms-name[data-id="${x.id}"]`)?.value || ''));
+        if (!hasStayRow && g(p + 'lodgingQty')) {   // Dec 17 2026: fill the Lodging / Per Diem boxes in the Trip Charge card
+          [['lodgingQty', 'lodgingRate', R.travel.lodgingPerNight], ['perDiemQty', 'perDiemRate', R.travel.perDiem]].forEach(([qk, rk, price]) => {
+            const qi = g(p + qk), ri = g(p + rk); if (!qi || qi.dataset.userEdited) return;
+            const qty = c.overnight ? c.nights * c.C : 0;
+            if (n(qi.value) !== qty && (c.overnight || qi.dataset.auto === '1')) { set(qi, qty); changed = true; }
+            if (c.overnight) { qi.dataset.auto = '1'; delete qi.dataset.userEdited; if (ri && !n(ri.value)) set(ri, price); }
+          });
+        } else if (c.overnight) {
           [['Lodging (hotel)', c.nights * c.C, R.travel.lodgingPerNight], ['Per Diem', c.nights * c.C, R.travel.perDiem]].forEach(([name, qty, price]) => {
             let m = opt.rows.misc.find(x => (document.querySelector(`.${CSS.escape(p)}ms-name[data-id="${x.id}"]`)?.value || '') === name);
             if (!m) { if (options[activeOptionIdx] !== opt) activeOptionIdx = options.indexOf(opt); addMisc(name, qty, true); m = opt.rows.misc[opt.rows.misc.length - 1]; activeOptionIdx = options.indexOf(wasActive); changed = true; }
@@ -1956,6 +1964,20 @@ function createOption(name) {
   return opt;
 }
 
+// Lodging & per diem in the Trip Charge card (Dec 17 2026): read / write with the trip; a Final / Combined adds up its options' costs
+function stayRead(p) { const v = k => $(p + k)?.value; return { lodgingQty: v('lodgingQty') || '0', lodgingRate: v('lodgingRate') || '0', perDiemQty: v('perDiemQty') || '0', perDiemRate: v('perDiemRate') || '0', stayAuto: $(p + 'lodgingQty')?.dataset.auto === '1' && !$(p + 'lodgingQty')?.dataset.userEdited ? '1' : '' }; }
+function stayWrite(p, t) {
+  if (!t || !$(p + 'lodgingQty')) return; const tr = KG.rules().travel;
+  $(p + 'lodgingQty').value = t.lodgingQty || '0'; $(p + 'perDiemQty').value = t.perDiemQty || '0';
+  $(p + 'lodgingRate').value = t.lodgingRate != null ? t.lodgingRate : tr.lodgingPerNight; $(p + 'perDiemRate').value = t.perDiemRate != null ? t.perDiemRate : tr.perDiem;
+  ['lodgingQty', 'perDiemQty'].forEach(k => { const el = $(p + k); if (t.stayAuto === '1') { el.dataset.auto = '1'; delete el.dataset.userEdited; } else { delete el.dataset.auto; if (+el.value) el.dataset.userEdited = '1'; } });
+}
+function stayCombine(cp, trips) {
+  const sum = (q, r) => trips.reduce((a, t) => a + (parseFloat(t[q]) || 0) * (parseFloat(t[r]) || 0), 0), qty = q => trips.reduce((a, t) => a + (parseFloat(t[q]) || 0), 0);
+  const tr = KG.rules().travel, L = sum('lodgingQty', 'lodgingRate'), Lq = qty('lodgingQty'), D = sum('perDiemQty', 'perDiemRate'), Dq = qty('perDiemQty');
+  stayWrite(cp, { lodgingQty: String(Lq), lodgingRate: String(Lq ? L / Lq : tr.lodgingPerNight), perDiemQty: String(Dq), perDiemRate: String(Dq ? D / Dq : tr.perDiem) });   // qty × average rate = the options' total exactly
+}
+
 // Option names stay unique (the email / Final / Combined match options by name). 'Custom 2' taken → 'Custom 3', etc. (Dec 1 2026)
 function uniqueOptName(name, except) {
   const taken = n => (n.toLowerCase() === RESERVED_OPT.toLowerCase() && !(except && except.isFinal)) || options.some(o => o !== except && o.name.toLowerCase() === n.toLowerCase());
@@ -2087,7 +2109,8 @@ function duplicateOptionInner() {
       chargeAmt: $(sp + 'tripChargeAmt')?.value || '0',
       days: $(sp + 'tripDays')?.value || '1',
       genHours: $(sp + 'genHours')?.value || '0',
-      fuelRate: $(sp + 'fuelRate')?.value || String(GENERATOR_FUEL_RATE)
+      fuelRate: $(sp + 'fuelRate')?.value || String(GENERATOR_FUEL_RATE),
+      ...stayRead(sp)
     },
     blowIn: [], batt: [], spf: [], labor: [], misc: []
   };
@@ -2172,6 +2195,7 @@ function duplicateOptionInner() {
     $(p + 'tripDays').value = srcData.trip.days || '1';
     $(p + 'genHours').value = srcData.trip.genHours || '0';
     $(p + 'fuelRate').value = srcData.trip.fuelRate || GENERATOR_FUEL_RATE.toFixed(2);
+    stayWrite(p, srcData.trip);
   }
 
   // Blow-in
@@ -2471,6 +2495,28 @@ function buildOptionContainer(opt) {
         </div>
         <div class="field internal-only" style="flex:1; max-width:200px; display:flex; align-items:flex-end">
           <span style="font-size:.85rem; color:var(--green-dark); font-weight:600; padding-bottom:8px" id="${p}tripTotal">Trip+Fuel: $0.00</span>
+        </div>
+      </div>
+      <!-- Lodging & per diem (Dec 17 2026, Pranav): crew costs, added after the margin like the trip charge — never marked up -->
+      <div class="row internal-only" style="margin-top:4px; align-items:flex-end">
+        <div class="field" style="flex:1; max-width:160px">
+          <label title="Lodging: rooms × nights (one room per crew member)">Lodging Nights</label>
+          <input type="number" id="${p}lodgingQty" value="0" min="0" step="1" oninput="this.dataset.userEdited='1'; recalc()" style="text-align:right">
+        </div>
+        <div class="field" style="flex:1; max-width:140px">
+          <label title="Lodging cost per room per night">$/Night</label>
+          <input type="number" id="${p}lodgingRate" value="${KG.rules().travel.lodgingPerNight}" min="0" step="5" oninput="recalc()" style="text-align:right">
+        </div>
+        <div class="field" style="flex:1; max-width:160px">
+          <label title="Per diem: people × days">Per Diem Days</label>
+          <input type="number" id="${p}perDiemQty" value="0" min="0" step="1" oninput="this.dataset.userEdited='1'; recalc()" style="text-align:right">
+        </div>
+        <div class="field" style="flex:1; max-width:140px">
+          <label title="Per diem per person per day">$/Day</label>
+          <input type="number" id="${p}perDiemRate" value="${KG.rules().travel.perDiem}" min="0" step="5" oninput="recalc()" style="text-align:right">
+        </div>
+        <div class="field" style="flex:1; max-width:240px; display:flex; align-items:flex-end">
+          <span style="font-size:.85rem; color:var(--green-dark); font-weight:600; padding-bottom:8px" id="${p}stayTotal" title="Cost only — added after the margin, like the trip charge">Lodging + Per Diem: $0.00 · no margin</span>
         </div>
       </div>
     </div>
@@ -3394,6 +3440,11 @@ function calcOption(opt) {
   }
   const tripDays = Math.max(1, parseInt($(p + 'tripDays')?.value) || 1);
   let tripCharge = tripPerVisit * tripDays;
+  // Lodging & per diem boxes in the Trip Charge card: cost only, added after the margin (Dec 17 2026). Older saves (v1 pricing) never had them.
+  { const lq = parseFloat($(p + 'lodgingQty')?.value) || 0, lr = parseFloat($(p + 'lodgingRate')?.value) || 0, dq = parseFloat($(p + 'perDiemQty')?.value) || 0, dr = parseFloat($(p + 'perDiemRate')?.value) || 0;
+    const L = lq * lr, PD = dq * dr;
+    if (v2) { lodging += L; perDiem += PD; }
+    const st = $(p + 'stayTotal'); if (st) st.textContent = 'Lodging + Per Diem: ' + fmt(L + PD) + ' · no margin'; }
   // Generator fuel: hours × rate
   const genHours = parseFloat($(p + 'genHours')?.value) || 0;
   const fuelRate = parseFloat($(p + 'fuelRate')?.value) || GENERATOR_FUEL_RATE;
@@ -3849,7 +3900,8 @@ function serializeForm() {
         chargeAmt: $(p + 'tripChargeAmt')?.value || '0',
         days: $(p + 'tripDays')?.value || '1',
         genHours: $(p + 'genHours')?.value || '0',
-        fuelRate: $(p + 'fuelRate')?.value || String(GENERATOR_FUEL_RATE)
+        fuelRate: $(p + 'fuelRate')?.value || String(GENERATOR_FUEL_RATE),
+        ...stayRead(p)
       },
       guide: opt.guide || null,
       blowIn: [],
@@ -4017,6 +4069,7 @@ function deserializeForm(data) {
       $(p + 'tripDays').value = optData.trip.days || '1';
       $(p + 'genHours').value = optData.trip.genHours || '0';
       $(p + 'fuelRate').value = optData.trip.fuelRate || '4.00';   // older saves without a rate were priced at $4.00
+      stayWrite(p, optData.trip);
     }
 
     // Blow-in rows
@@ -4769,7 +4822,8 @@ function createFinalCombined() {
         chargeAmt: $(sp + 'tripChargeAmt')?.value || '0',
         days: $(sp + 'tripDays')?.value || '1',
         genHours: $(sp + 'genHours')?.value || '0',
-        fuelRate: $(sp + 'fuelRate')?.value || String(GENERATOR_FUEL_RATE)
+        fuelRate: $(sp + 'fuelRate')?.value || String(GENERATOR_FUEL_RATE),
+        ...stayRead(sp)
       });
     }
   });
@@ -4892,6 +4946,7 @@ function createFinalCombined() {
     $(cp + 'tripDays').value = totalDays;
     $(cp + 'genHours').value = totalGenHours;
     $(cp + 'fuelRate').value = bestFuelRate;
+    stayCombine(cp, combinedData.trips);
   }
   } finally { _restoring = false; }
   KG.render(combined);

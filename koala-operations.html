@@ -8151,7 +8151,7 @@ function trDiagram(k) {
   if (k === 'leadplan') {
     const d = [104, 242, 380, 518, 656], lab = [['2 calls', '1 email'], ['1 call', '1 email'], ['1 call', '1 email'], ['1 call', '1 email'], ['Send to', 'Retreva']];
     let s = ''; d.forEach((cx, i) => { s += box(cx - 58, 68, 116, 72, i === 4) + t(cx, 92, 'Day ' + (i + 1), { bold: 1, anchor: 'middle' }) + t(cx, 112, lab[i][0], { size: 11.5, quiet: i < 4, anchor: 'middle' }) + t(cx, 128, lab[i][1], { size: 11.5, quiet: i < 4, anchor: 'middle' }); if (i < 4) s += ar(`M${cx + 58} 104H${d[i + 1] - 58}`) + ln(`M${cx} 140V178`); });
-    const outs = [[148, 'Scheduled', 'Booked: follow-up stops'], [380, 'Waiting / On Hold', 'Check in on the set date'], [612, 'Closed out', 'Lost, or Not a lead']];
+    const outs = [[148, 'Scheduled', 'Booked: follow-up stops'], [380, 'Waiting / On Hold', 'Check in on the set date'], [612, 'Closed out', 'Lost, phone estimate, not a lead, other']];
     outs.forEach(([cx, a, b]) => { s += ar(`M${cx} 178V226`) + box(cx - 100, 226, 200, 52) + t(cx, 248, a, { bold: 1, anchor: 'middle' }) + t(cx, 266, b, { size: 11.5, quiet: 1, anchor: 'middle' }); });
     return `<figure class="tr-fig"><svg viewBox="0 0 760 302" role="img" aria-label="Every lead gets four days of calls, then goes to Retreva">${defs}${t(24, 30, 'Every lead gets four days of calls, then goes to Retreva', { size: 15, bold: 1 })}${t(24, 50, 'Business days only. Log every call and email in Front Office.', { size: 11.5, quiet: 1 })}${ln('M104 178H612')}${t(532, 170, 'From any of Days 1–4', { size: 11.5, quiet: 1 })}${s}</svg></figure>`;
   }
@@ -8882,7 +8882,7 @@ initAuthGate();
    days of install jobs to confirm, and the daily checklist from the office email. All of the rules (which
    contacts are leads, the business-day cadence, the Office Health score) live in the koala-office edge
    function so the tab and the 4:45pm email always agree; this file renders it and writes what she logs:
-     office_lead_touches (Call / Email), office_lead_status (Sent to Retreva / Lost / Not a lead),
+     office_lead_touches (Call / Email), office_lead_status (Sent to Retreva / Lost / Phone estimate / Not a lead / Other),
      office_job_confirms (Confirmed / Couldn't reach), office_checklist (Done / N/A / Issue + note).
    Cadence: day 1 = 2 calls + 1 email; days 2–4 (business days) = 1 call + 1 email; day 5 = send to Retreva.
    A lead drops out once it has an appointment in ServiceMinder or is closed out here. */
@@ -8952,6 +8952,14 @@ function officeToast(html, onUndo) {
   office.toastTimer = setTimeout(() => el.classList.remove('show'), 6000);
 }
 function officeUndoTouch(id, contactId) { officeDo(`u:${id}`, () => officeRest(`office_lead_touches?id=eq.${encodeURIComponent(id)}`, 'DELETE')); }
+// Close-out reasons (Phone estimate + Other added 12/17/2026, per Pranav; Other needs a typed reason).
+const OF_CLOSE = {
+  retreva: { title: 'Send to Retreva', chip: 'Sent to Retreva', ph: 'Optional note' },
+  lost: { title: 'Mark as lost', chip: 'Lost', ph: 'Why? (e.g. went with another company)' },
+  phone_estimate: { title: 'Phone estimate', chip: 'Phone estimate', ph: 'Optional note (e.g. quoted $2,400 over the phone)' },
+  not_lead: { title: 'Not a lead', chip: 'Not a lead', ph: 'Why? (spam, wrong number, vendor…)' },
+  other: { title: 'Other', chip: 'Other', ph: 'Reason (required)', needNote: true },
+};
 function officeStartClose(contactId, status) {
   const d = office.data, l = officeLead(contactId);
   office.closing = { contactId, status };
@@ -9009,6 +9017,10 @@ function officeSaveClose() {
     if (!note.trim()) { c.note = note; c.err = 'Add a short note so everyone knows what we\'re waiting for.'; renderOffice(); const el = document.getElementById('officeCloseNote'); if (el) el.focus(); return; }
     if (!date || date <= office.data.today) { c.note = note; c.err = 'Pick a follow-up date after today.'; renderOffice(); return; }
     row.follow_up = date;
+  }
+  if (OF_CLOSE[c.status] && OF_CLOSE[c.status].needNote && !note.trim()) {
+    c.note = note; c.err = 'Type the reason so everyone knows why this lead was closed out.'; renderOffice();
+    const el = document.getElementById('officeCloseNote'); if (el) el.focus(); return;
   }
   office.closing = null;
   officeDo(`s:${c.contactId}`, () => officeRest('office_lead_status?on_conflict=contact_id', 'POST', row, { Prefer: 'resolution=merge-duplicates,return=minimal' }));
@@ -9101,7 +9113,7 @@ function officePhaseChip(l) {
     case 'retreva_overdue': return `<span class="of-chip bad">Retreva overdue · was due ${officeDay(l.retrevaDue)}</span>`;
     case 'scheduled': return l.apptService === 'proposal' ? `<span class="of-chip teal">Proposal sent · ${officeDay(l.scheduledOn)}</span>` : `<span class="of-chip teal">${l.apptService === 'served' ? 'Served' : 'Booked'}${l.apptDate ? ' · ' + officeDay(l.apptDate) : ''}</span>`;
     case 'retreva': return `<span class="of-chip">Sent to Retreva ${suShort(l.status.date)}${l.status.by ? ' · ' + officeEsc(l.status.by.split(' ')[0]) : ''}</span>`;
-    case 'closed': return `<span class="of-chip">${l.status.status === 'lost' ? 'Lost' : 'Not a lead'} ${suShort(l.status.date)}${l.status.by ? ' · ' + officeEsc(l.status.by.split(' ')[0]) : ''}</span>`;
+    case 'closed': return `<span class="of-chip">${officeEsc((OF_CLOSE[l.status.status] || OF_CLOSE.not_lead).chip)} ${suShort(l.status.date)}${l.status.by ? ' · ' + officeEsc(l.status.by.split(' ')[0]) : ''}</span>`;
     case 'before_tracking': return `<span class="of-chip muted">Before tracking</span>`;
   }
   return '';
@@ -9172,14 +9184,17 @@ function officeLeadHtml(l) {
              ${held ? '' : `<button onclick="this.closest('details').open=false;officeStartClose('${id}','waiting')">Waiting on Customer / On Hold…</button>`}
              ${retrevaNow ? '' : `<button onclick="this.closest('details').open=false;officeStartClose('${id}','retreva')">Sent to Retreva</button>`}
              <button onclick="this.closest('details').open=false;officeStartClose('${id}','lost')">Lost — not interested</button>
+             <button onclick="this.closest('details').open=false;officeStartClose('${id}','phone_estimate')">Phone estimate</button>
              <button onclick="this.closest('details').open=false;officeStartClose('${id}','not_lead')">Not a lead (spam, vendor…)</button>
+             <button onclick="this.closest('details').open=false;officeStartClose('${id}','other')">Other…</button>
            </div></details>` : ''}`}
       ${last ? `<span class="of-last">Last ${last.kind} ${officeDay(last.date) === officeDay(d.today) ? 'today' : officeDay(last.date)} ${officeTime(last.at)}${last.by ? ' · ' + officeEsc(last.by.split(' ')[0]) : ''}${myToday.length && myToday[myToday.length - 1].id === last.id ? ` · <a href="#" onclick="officeUndoTouch('${officeJsArg(last.id)}','${id}');return false;">undo</a>` : ''}</span>` : ''}
     </footer>
     ${closing && closing.status === 'waiting' ? officeWaitFormHtml(l) : closing ? `<div class="of-inline">
-      <b>${closing.status === 'retreva' ? 'Send to Retreva' : closing.status === 'lost' ? 'Mark as lost' : 'Not a lead'}</b>
-      <input id="officeCloseNote" class="of-input" maxlength="300" placeholder="${closing.status === 'retreva' ? 'Optional note' : closing.status === 'lost' ? 'Why? (e.g. went with another company)' : 'Why? (spam, wrong number, vendor…)'}" onkeydown="if(event.key==='Enter')officeSaveClose();if(event.key==='Escape')officeCancelClose();">
+      <b>${(OF_CLOSE[closing.status] || OF_CLOSE.not_lead).title}</b>
+      <input id="officeCloseNote" class="of-input" maxlength="300" placeholder="${officeEsc((OF_CLOSE[closing.status] || OF_CLOSE.not_lead).ph)}" value="${officeEsc(closing.note || '')}"${closing.err ? ' aria-invalid="true"' : ''} onkeydown="if(event.key==='Enter')officeSaveClose();if(event.key==='Escape')officeCancelClose();">
       <button class="of-btn primary" onclick="officeSaveClose()">Save</button><button class="of-btn ghost" onclick="officeCancelClose()">Cancel</button>
+      ${closing.err ? `<div class="of-wait-err" role="alert">${officeEsc(closing.err)}</div>` : ''}
     </div>` : ''}
   </article>`;
 }
@@ -9803,7 +9818,7 @@ function ofTourSteps() {
     { sel: '#ofLeads .of-lead-actions', title: 'Log every call and email', fallback: true,
       body: `Each time you call or email a lead, click <b>Log call</b> or <b>Log email</b>. It records the time and your name. The buttons turn green when that lead still needs one today.<br><br>Clicked by mistake? Use <b>undo</b> next to "Last call" (same day only).<br><br>Tip: click the phone number or email to call or write them right from here.` },
     { sel: '#ofLeads .of-menu', title: 'Send to Retreva or close it out', fallback: true,
-      body: `On day 5, a <b>Send to Retreva</b> button appears on the lead. Click it once you've sent it over.<br><br>Use <b>Close out</b> for anything else: <b>Lost</b> (not interested) or <b>Not a lead</b> (spam, a vendor, a wrong number). You can add a short note, and you can always undo it.<br><br>Talked to them but waiting on something (photos, measurements, approval)? Pick <b>Waiting on Customer / On Hold</b>: the calls stop, and on the follow-up date the lead comes back for one check-in.` },
+      body: `On day 5, a <b>Send to Retreva</b> button appears on the lead. Click it once you've sent it over.<br><br>Use <b>Close out</b> for anything else: <b>Lost</b> (not interested), <b>Phone estimate</b> (quoted over the phone, no appointment needed), <b>Not a lead</b> (spam, a vendor, a wrong number) or <b>Other</b> (type the reason). You can add a short note, and you can always undo it.<br><br>Talked to them but waiting on something (photos, measurements, approval)? Pick <b>Waiting on Customer / On Hold</b>: the calls stop, and on the follow-up date the lead comes back for one check-in.` },
     { sel: '#ofJobs', title: 'Confirm upcoming jobs',
       body: `These are the install jobs starting ${win}. Call each customer before the job starts, then click <b>Confirmed</b>.<br><br>If you can't reach them, click <b>Couldn't reach</b> and say what you tried (voicemail, text…). Evaluations aren't listed here — the estimators confirm those.` },
     { sel: '#ofChecklist', title: 'Your daily checklist',

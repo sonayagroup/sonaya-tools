@@ -9224,8 +9224,9 @@ function officeTodayModel(d) {
   const fuDone = d.leads.filter(l => l.followUp && l.followUp.checkedIn && l.followUp.checkedIn.date === d.today && l.followUp.due <= d.today).length;
   const jobN = d.jobs.length, jobG = d.jobs.filter(j => j.confirm).length;
   const ckN = d.checklist.length, ckG = d.checklist.filter(i => i.entry || (i.freq === 'weekly' && i.doneEarlier)).length;
-  const tDue = (d.tasks || []).filter(t => t.status === 'due_today' || t.status === 'overdue');
-  const tDoneToday = (d.tasks || []).filter(t => t.done && t.done.on === d.today && t.dueOn && t.dueOn <= d.today);
+  const mgrTasks = (d.tasks || []).filter(t => !d.taskAssignee || t.assigneeId === d.taskAssignee.id);   // other people's tasks don't count here
+  const tDue = mgrTasks.filter(t => t.status === 'due_today' || t.status === 'overdue');
+  const tDoneToday = mgrTasks.filter(t => t.done && t.done.on === d.today && t.dueOn && t.dueOn <= d.today);
   const rows = [
     { key: 'calls', icon: OF_ICON.phone, label: 'Lead calls', done: callG, total: callN, target: 'ofLeads' },
     { key: 'emails', icon: OF_ICON.mail, label: 'Lead emails', done: emG, total: emN, target: 'ofLeads' },
@@ -9344,7 +9345,8 @@ function officeTaskSave() {
   if (!title) { office.error = 'Give the task a short title.'; renderOffice(); return; }
   const recur = v('ofTaskRecur') || 'none';
   const d = office.data || {};
-  const assignee = (d.taskAssignee && d.taskAssignee.id) || v('ofTaskAssignee');
+  // 12/18/2026 (per Pranav): admins pick who it's for (any login); the office manager is the default.
+  const assignee = (officeIsAdmin() && v('ofTaskAssignee')) || (d.taskAssignee && d.taskAssignee.id) || v('ofTaskAssignee');
   if (!assignee) { office.error = 'No one is set up to receive tasks yet.'; renderOffice(); return; }
   const row = { title, notes: v('ofTaskNotes') || null, assignee_id: assignee, assigned_by_id: officeIsAdmin() ? (v('ofTaskAssignedBy') || null) : undefined, recur,
     due_date: recur === 'none' ? (v('ofTaskDue') || null) : null, weekday: recur === 'weekly' ? Number(v('ofTaskWd') || 5) : null };
@@ -9408,10 +9410,10 @@ function officeTaskFormHtml(d) {
   const people = (d.assignable || []);
   const dr = f.draft || {};
   const pick = (k, fallback) => (dr[k] !== undefined ? dr[k] : fallback);
-  // Every task goes to the office manager (d.taskAssignee); the form picks who is asking for it.
+  // Admins pick who it's for (any active login, 12/18/2026), defaulting to the office manager (d.taskAssignee).
   const fixed = d.taskAssignee;
   const defaultAssignee = pick('assignee', t ? t.assigneeId : (((fixed && people.find(u => u.id === fixed.id)) || people.find(u => u.role !== 'admin') || people[0] || {}).id || ''));
-  const assigners = people.filter(u => !fixed || u.id !== fixed.id);
+  const assigners = people;
   const myId = currentUser ? currentUser.id : '';
   const defaultBy = pick('assignedBy', t ? (t.assignedById || '') : (assigners.some(u => u.id === myId) ? myId : ''));
   const recur = pick('recur', t ? t.recur : 'none');
@@ -9428,7 +9430,7 @@ function officeTaskFormHtml(d) {
     ${existing.length || f.pics.length ? `<div class="of-pics">${existing.map((x, i) => officePicHtml(t.id, x, i)).join('')}${f.pics.map(x => `<span class="of-pic pending" title="${officeEsc(x.file.name)} (not saved yet)"><img src="${x.url}" alt="${officeEsc(x.file.name)}" onerror="this.parentNode.classList.add('noprev')"><span class="of-pic-ph">${officeEsc(officePicExt(x.file.name))}</span><button type="button" class="of-pic-x" aria-label="Remove ${officeEsc(x.file.name)}" onclick="officeFormRemovePic('${x.key}')">&times;</button></span>`).join('')}</div>` : ''}
     <div class="of-task-row">
       ${!officeIsAdmin() ? `<span class="of-task-for">Added by <b>you</b></span>` : `<label>Assigned by <select id="ofTaskAssignedBy" class="of-input">${t && t.assignedById && !assigners.some(u => u.id === t.assignedById) ? `<option value="${officeEsc(t.assignedById)}" selected>${officeEsc(t.assignedByName || 'Unknown')}</option>` : ''}${assigners.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultBy ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
-      ${fixed && !officeIsAdmin() ? '' : fixed ? `<span class="of-task-for">For <b>${officeEsc(fixed.name)}</b></span>` : `<label>Assign to <select id="ofTaskAssignee" class="of-input">${people.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultAssignee ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
+      ${!officeIsAdmin() ? '' : `<label>Assign to <select id="ofTaskAssignee" class="of-input">${t && t.assigneeId && !people.some(u => u.id === t.assigneeId) ? `<option value="${officeEsc(t.assigneeId)}" selected>${officeEsc(t.assigneeName || 'Unknown')}</option>` : ''}${people.map(u => `<option value="${officeEsc(u.id)}" ${u.id === defaultAssignee ? 'selected' : ''}>${officeEsc(u.name)}</option>`).join('')}</select></label>`}
       <label>Repeat <select id="ofTaskRecur" class="of-input" onchange="officeTaskRecurChanged()">
         <option value="none" ${recur === 'none' ? 'selected' : ''}>One time</option>
         <option value="daily" ${recur === 'daily' ? 'selected' : ''}>Every business day</option>
@@ -9443,7 +9445,7 @@ function officeTaskFormHtml(d) {
         ? `<span class="of-del-confirm">Remove this task? <button class="of-btn bad-btn" onclick="officeTaskDelete()">Yes, remove</button><button class="of-btn ghost" onclick="office.taskForm.confirmDelete=false;renderOffice()">Keep</button></span>`
         : `<button class="of-btn ghost of-del" onclick="officeTaskAskDelete()">Remove task</button>`) : ''}
     </div>
-    <div class="of-meta">${t ? '' : !officeIsAdmin() ? `It goes on your list right away, marked “Added by you”. Ones with a due date count toward your Front Office Health score, the same as assigned tasks.` : `${fixed ? officeEsc(fixed.name.split(' ')[0]) : 'The assignee'} gets it in Front Office right away${fixed ? ' (and an email)' : ''}. Tasks with a due date count toward the Front Office Health score.`}</div>
+    <div class="of-meta">${t ? '' : !officeIsAdmin() ? `It goes on your list right away, marked “Added by you”. Ones with a due date count toward your Front Office Health score, the same as assigned tasks.` : `The person you pick gets it in Front Office right away (and an email).${fixed ? ` Only ${officeEsc(fixed.name.split(' ')[0])}’s tasks with a due date count toward the Front Office Health score.` : ''}`}</div>
   </div>`;
 }
 function officeTaskRowHtml(t) {

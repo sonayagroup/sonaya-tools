@@ -183,6 +183,7 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
   <a class="brand" href="../"><img src="../cam/sonaya-logo.png" alt="Sonaya Group"><span class="t"><b>Accounting</b><small id="whoami"></small></span></a>
   <label class="pick">Company<select id="selCompany"><option value="">All companies</option></select></label>
   <button class="btn sm primary" id="btnUpload" title="Invoices from a vendor portal, or DoorDash / Uber Eats / Grubhub / ezCater / Olo payout reports">⬆ Upload</button>
+  <button class="btn sm" id="btnFileOnly" title="Drop invoices that only need to be saved in Google Drive – no QuickBooks entry and no credit card journal row">📁 File only</button>
   <button class="btn sm" id="btnRefresh">Refresh</button>
   <button class="btn sm" id="btnSignOut">Sign out</button>
 </div>
@@ -380,7 +381,7 @@ async function checkAmexAlert() {
   el.innerHTML = `<div class="note warn" style="display:flex;gap:12px;align-items:center;justify-content:space-between"><div><b>Upload the ${esc(mon)} American Express statement.</b> Claude uses it to fix each day’s AMEX line in the Del Taco sales journal entries (differences go to Cash Over/Short) so the open AMEX items clear.</div><button class="btn sm primary" id="amexUp">Upload AMEX statement</button></div>`;
   $('amexUp').onclick = () => { openUpload(); setTimeout(() => $('upKindAmex') && $('upKindAmex').click(), 50); };
 }
-async function openUpload(preFiles) {
+async function openUpload(preFiles, startKind) {
   const cur = S.company !== '' ? Number(S.company) : -1;
   let opts = '<option value="">Pick the company…</option>', grp = '';
   COMPANIES.forEach((c, i) => { const g = GROUP_OF(i); if (g !== grp) { if (grp) opts += '</optgroup>'; opts += `<optgroup label="${esc(g)}">`; grp = g; }
@@ -388,23 +389,24 @@ async function openUpload(preFiles) {
   opts += '</optgroup>';
   const payAlerts = (S.items || []).filter(x => x.status === 'open' && x.kind === 'missing_in_qbo' && /doordash|uber|grubhub|ez ?cater|payoneer|olo/i.test(x.description || ''));
   openModal(`<h2 style="margin-top:0">Upload</h2>
-    <div class="seg" style="display:flex;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button><button class="btn sm" id="upKindAmex">AMEX statement</button><button class="btn sm" id="upKindBank">Bank statement</button></div>
+    <div class="seg" style="display:flex;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button><button class="btn sm" id="upKindAmex">AMEX statement</button><button class="btn sm" id="upKindBank">Bank statement</button><button class="btn sm" id="upKindFile">File only (no entry)</button></div>
     <p class="hint" id="upHint">For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.</p>
     ${payAlerts.length ? `<div class="note warn" id="upPayAlerts" style="margin-bottom:8px"><b>Payout reports Claude is waiting for:</b><ul style="margin:4px 0 0 18px">${payAlerts.map(a => `<li>${esc(a.description || '')} · ${fmtD(a.txn_date)} · ${money(a.amount)}</li>`).join('')}</ul></div>` : ''}
     <div class="form"><label class="wide" id="upPlatWrap" style="display:none">Which platform?<select id="upPlat"><option value="">Pick one…</option><option>DoorDash</option><option>Uber Eats</option><option>Grubhub</option><option>ezCater</option><option>Olo</option></select></label>
     <label class="wide" id="upMonWrap" style="display:none">Statement month<input id="upMon" placeholder="e.g. November 2026"></label>
-    <label class="wide">Company<select id="upCo">${opts}</select></label>
+    <label class="wide">Company<select id="upCo">${opts}<option value="unknown">Not sure – Claude works it out from the invoice</option></select></label>
     <div class="wide"><div class="drop" id="upDrop">Drag files here or <b>click to choose</b><div id="upPicked" style="margin-top:8px;color:var(--ink2)"></div></div>
       <input type="file" id="upFile" multiple accept=".pdf,.png,.jpg,.jpeg,.heic,.heif,.webp,.csv,.xls,.xlsx,.docx" style="display:none"></div>
     <label class="wide">Note for Claude (optional)<input id="upNote" placeholder="e.g. Comcast – 1364 Bernalillo, autopay on the 15th"></label>
     <div class="row wide"><button class="btn primary" id="upGo">Upload</button><button class="btn" id="upCancel">Close</button><span class="err" id="upErr" style="color:#B00020;font-size:13px"></span></div></div>
     <h2 style="font-size:14px;margin:22px 0 0">Recent uploads</h2><ul class="uplist" id="upRecent"><li class="muted">Loading…</li></ul>`);
   let files = [], upKind = 'invoice';
-  const setKind = k => { upKind = k; $('upKindInv').classList.toggle('primary', k === 'invoice'); $('upKindPay').classList.toggle('primary', k === 'payout'); $('upKindAmex').classList.toggle('primary', k === 'amex'); $('upKindBank').classList.toggle('primary', k === 'bank');
+  const setKind = k => { upKind = k; $('upKindInv').classList.toggle('primary', k === 'invoice'); $('upKindPay').classList.toggle('primary', k === 'payout'); $('upKindAmex').classList.toggle('primary', k === 'amex'); $('upKindBank').classList.toggle('primary', k === 'bank'); $('upKindFile').classList.toggle('primary', k === 'file');
     $('upPlatWrap').style.display = k === 'payout' ? '' : 'none'; $('upMonWrap').style.display = (k === 'amex' || k === 'bank') ? '' : 'none'; if ((k === 'amex' || k === 'bank') && !$('upMon').value) $('upMon').value = prevMonthLabel();
-    $('upHint').textContent = k === 'bank' ? 'The monthly bank statement for the company you pick (PDF, CSV or Excel). Claude files it in that company’s Bank Statements folder and uses it to reconcile the month. Needed for Patel Real Estate, which isn’t at Wells Fargo; for the others it confirms the month-end balance.' : k === 'amex' ? 'The American Express merchant statement for last month (PDF, CSV or Excel), one file per store or one for all stores. Claude compares each day’s AMEX settlement with that day’s sales journal entry, fixes the AMEX line to match and puts any difference in Cash Over/Short.' : k === 'payout' ? 'The weekly payout report (CSV or Excel) from DoorDash, Uber Eats, Grubhub or ezCater, or an Olo payout export. Claude books one journal entry per store per payout from it and matches it to the Wells Fargo deposit.' : 'For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.';
+    $('upHint').textContent = k === 'file' ? 'For invoices that are already handled and only need to be saved in Google Drive – nothing goes into QuickBooks and no credit card journal row is added. Drop as many as you like. Claude files each one in the right company’s Invoices folder (year and vendor folder) with the usual file name, following the Filing Guide. Pick the company if you know it; otherwise Claude works it out from the invoice.' : k === 'bank' ? 'The monthly bank statement for the company you pick (PDF, CSV or Excel). Claude files it in that company’s Bank Statements folder and uses it to reconcile the month. Needed for Patel Real Estate, which isn’t at Wells Fargo; for the others it confirms the month-end balance.' : k === 'amex' ? 'The American Express merchant statement for last month (PDF, CSV or Excel), one file per store or one for all stores. Claude compares each day’s AMEX settlement with that day’s sales journal entry, fixes the AMEX line to match and puts any difference in Cash Over/Short.' : k === 'payout' ? 'The weekly payout report (CSV or Excel) from DoorDash, Uber Eats, Grubhub or ezCater, or an Olo payout export. Claude books one journal entry per store per payout from it and matches it to the Wells Fargo deposit.' : 'For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.';
     if ((k === 'payout' || k === 'amex') && $('upCo').value === '') { const i = COMPANIES.findIndex(c => /Del Taco/.test(c[0])); if (i >= 0) $('upCo').value = String(i); } };
-  $('upKindInv').onclick = () => setKind('invoice'); $('upKindPay').onclick = () => setKind('payout'); $('upKindAmex').onclick = () => setKind('amex'); $('upKindBank').onclick = () => setKind('bank');
+  $('upKindInv').onclick = () => setKind('invoice'); $('upKindPay').onclick = () => setKind('payout'); $('upKindAmex').onclick = () => setKind('amex'); $('upKindBank').onclick = () => setKind('bank'); $('upKindFile').onclick = () => setKind('file');
+  if (startKind) setKind(startKind);
   const show = () => { $('upPicked').innerHTML = files.map(f => esc(f.name) + ' <span class="muted">(' + Math.max(1, Math.round(f.size / 1024)) + ' KB)</span>').join('<br>'); };
   const add = list => { for (const f of list) { if (!UP_OK.test(f.name)) { $('upErr').textContent = f.name + ': only PDF, photos, Excel/CSV or Word files.'; continue; }
       if (f.size > UP_MAX) { $('upErr').textContent = f.name + ' is over 25 MB.'; continue; } if (!files.some(x => x.name === f.name && x.size === f.size)) files.push(f); } show(); };
@@ -419,12 +421,13 @@ async function openUpload(preFiles) {
   $('upGo').onclick = async () => {
     $('upErr').textContent = '';
     const ci = $('upCo').value; if (ci === '') { $('upErr').textContent = 'Pick the company first.'; return; }
+    if (ci === 'unknown' && upKind !== 'file') { $('upErr').textContent = 'Pick the company (“Not sure” only works for File only).'; return; }
     if (!files.length) { $('upErr').textContent = 'Choose at least one file.'; return; }
     const plat = upKind === 'payout' ? $('upPlat').value : null; if (upKind === 'payout' && !plat) { $('upErr').textContent = 'Pick the platform (DoorDash, Uber Eats, Grubhub, ezCater or Olo).'; return; }
     const mon = (upKind === 'amex' || upKind === 'bank') ? $('upMon').value.trim() : ''; if ((upKind === 'amex' || upKind === 'bank') && !mon) { $('upErr').textContent = 'Enter the statement month.'; return; }
     const b = $('upGo'); b.disabled = true;
     const { data: { session } } = await sb.auth.getSession();
-    const company = COMPANIES[Number(ci)][0], note = [upKind === 'payout' ? 'DELIVERY PAYOUT – ' + plat : upKind === 'amex' ? 'AMEX STATEMENT – ' + mon : upKind === 'bank' ? 'BANK STATEMENT – ' + mon : '', $('upNote').value.trim()].filter(Boolean).join(' · ') || null;
+    const company = ci === 'unknown' ? 'Company unknown' : COMPANIES[Number(ci)][0], note = [upKind === 'file' ? 'FILE ONLY – no QuickBooks, no card journal' : upKind === 'payout' ? 'DELIVERY PAYOUT – ' + plat : upKind === 'amex' ? 'AMEX STATEMENT – ' + mon : upKind === 'bank' ? 'BANK STATEMENT – ' + mon : '', $('upNote').value.trim()].filter(Boolean).join(' · ') || null;
     let ok = 0;
     for (const f of files) {
       b.textContent = `Uploading ${ok + 1} of ${files.length}…`;
@@ -461,6 +464,7 @@ async function deleteUpload(id) {
   toast(status === 'deleted' ? 'Deleted — it will not be picked up' : 'Marked for deletion — Claude will remove it from Invoice Staging', 4000);
   loadRecentUploads(); }
 $('btnUpload').onclick = () => openUpload();
+$('btnFileOnly').onclick = () => openUpload(null, 'file');
 // Dropping a file anywhere on the page (while signed in) opens the upload box with it.
 document.addEventListener('dragover', e => { if (S.me && e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
 document.addEventListener('drop', e => { if (!S.me || !e.dataTransfer || !e.dataTransfer.files.length) return; if (e.target.closest && e.target.closest('#upDrop')) return; e.preventDefault(); if ($('upDrop')) return; openUpload(e.dataTransfer.files); });

@@ -1613,7 +1613,7 @@ function renderEstimate() {
         <datalist id="supList">${SUPPLIES.map(s => `<option value="${esc(s.name)}">`).join('')}</datalist>
         <table class="list" style="font-size:.86rem"><thead><tr><th>Item</th><th style="width:80px">Qty</th><th style="width:100px">Unit $</th><th style="width:100px;text-align:right">Total</th><th style="width:30px"></th></tr></thead>
           <tbody>${curOpt().misc.map((m, i) => `<tr>
-            <td><input list="supList" data-b="misc.${i}.name" data-t="str" data-r="misc" value="${esc(m.name)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px;${miscGeneric(m) ? MISC_DESC_STYLE : ''}" ${miscGeneric(m) ? `title="${esc(MISC_DESC_MSG)}"` : ''}>${miscGeneric(m) ? `<div class="small" style="color:var(--red)">${esc(MISC_DESC_MSG)}</div>` : ''}</td>
+            <td><input list="supList" data-b="misc.${i}.name" data-t="str" data-r="misc" value="${esc(m.name)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px;${miscGeneric(m) ? MISC_DESC_STYLE : ''}" ${miscGeneric(m) ? `title="${esc(MISC_DESC_MSG)}"` : ''}>${miscGeneric(m) ? `<div class="small" style="color:var(--red)">${esc(MISC_DESC_MSG)}</div>` : ''}${ROLFLEX_RE.test(m.name || '') ? `<div class="small" style="color:var(--amber);font-weight:600">${esc(rolflexNote(curOpt()))}</div>` : ''}</td>
             <td><input type="number" data-b="misc.${i}.qty" data-t="num" value="${esc(m.qty)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px"></td>
             <td><input type="number" step="0.01" data-b="misc.${i}.price" data-t="num" value="${esc(m.price)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px"></td>
             <td style="text-align:right" id="misc-cost-${i}">${money(num(m.qty) * num(m.price))}</td>
@@ -1748,7 +1748,7 @@ function scopeCard(s, i) {
 function scopeMiscHtml(s) {
   const P = 'scope.' + s.id + '.misc.';
   const rows = (s.misc || []).map((m, i) => `<tr>
-      <td><input list="supList" data-b="${P}${i}.name" data-t="str" data-r="smisc" value="${esc(m.name || '')}" placeholder="Item (e.g. Baffles, FSK tape)" ${miscGeneric(m) ? `style="${MISC_DESC_STYLE}" title="${esc(MISC_DESC_MSG)}"` : ''}>${miscGeneric(m) ? `<div class="small" style="color:var(--red)">${esc(MISC_DESC_MSG)}</div>` : ''}</td>
+      <td><input list="supList" data-b="${P}${i}.name" data-t="str" data-r="smisc" value="${esc(m.name || '')}" placeholder="Item (e.g. Baffles, FSK tape)" ${miscGeneric(m) ? `style="${MISC_DESC_STYLE}" title="${esc(MISC_DESC_MSG)}"` : ''}>${miscGeneric(m) ? `<div class="small" style="color:var(--red)">${esc(MISC_DESC_MSG)}</div>` : ''}${ROLFLEX_RE.test(m.name || '') ? `<div class="small" style="color:var(--amber);font-weight:600">${esc(rolflexNote(curOpt()))}</div>` : ''}</td>
       <td style="width:70px"><input type="number" step="any" data-b="${P}${i}.qty" data-t="num" value="${esc(m.qty ?? '')}"></td>
       <td style="width:84px"><input type="number" step="0.01" data-b="${P}${i}.price" data-t="num" value="${esc(m.price ?? '')}" placeholder="$ each"></td>
       <td style="width:80px;text-align:right;font-weight:700" id="smc-${s.id}-${i}">${money(num(m.qty) * num(m.price))}</td>
@@ -2091,6 +2091,10 @@ function addScissorLift() {
 const MISC_GENERIC_RE = /^\s*(misc\.?|miscellaneous|misc(\.|ellaneous)?\s+(items?|supplies|materials?|costs?|expenses?|charges?)|other|extras?|supplies|materials?|items?|charges?)\s*$/i;
 const miscGeneric = m => !!m && MISC_GENERIC_RE.test(String(m.name || '')) && num(m.qty) * num(m.price) > 0;
 function estGenericMisc(e) { const out = []; (e && e.options || []).forEach(o => { (o.misc || []).forEach(m => { if (miscGeneric(m)) out.push(o.name); }); (o.scopes || []).forEach(sc => (sc.misc || []).forEach(m => { if (miscGeneric(m)) out.push(o.name); })); }); return out; }
+// Rolflex is 14" tall: a blow-in deeper than 14" (e.g. 17") needs two rows — double the footage (Dec 18 2026, Jacob)
+const ROLFLEX_RE = /^\s*rol?l?flex\b/i;
+function optBlowDepth(o) { let d = 0; (o && o.scopes || []).forEach(sc => { if (/attic/.test(sc.method || '') && sc.blowProduct === 'jetstream') { const t = (COVERAGE.jetstream.thickness || {})[num(sc.rValue)]; if (t > d) d = t; } }); return d; }
+function rolflexNote(o) { const d = optBlowDepth(o); return d > 14 ? `⚠ Blow-in here is ${d}" deep — Rolflex is 14" tall, so it takes two rows: double the footage.` : 'Rolflex is 14" tall — on blow-ins deeper than 14" (e.g. 17") use two rows: double the footage.'; }
 const MISC_DESC_STYLE = 'border:2px solid var(--red) !important;background:#fff5f5';
 const MISC_DESC_MSG = 'Say what this “misc” is for — type it in the item box, e.g. “Misc — ladder rental”. Needed before the job email.';
 function addMisc() { if (lockedGuard()) return; curOpt().misc.push({ name: '', qty: 1, price: '' }); markDirty(); renderEstimate(); }

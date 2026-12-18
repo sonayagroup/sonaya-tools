@@ -1972,6 +1972,13 @@ function createOption(name) {
 // A Misc Supplies line called just "misc" (or "other", "supplies"…) must say what it's for (Dec 18 2026, Jacob): the box is
 // outlined red and the email can't be generated until it's described (e.g. "Misc — ladder rental").
 const MISC_GENERIC_RE = /^\s*(misc\.?|miscellaneous|misc(\.|ellaneous)?\s+(items?|supplies|materials?|costs?|expenses?|charges?)|other|extras?|supplies|materials?|items?|charges?)\s*$/i;
+// Rolflex is 14" tall: a blow-in deeper than 14" (e.g. 17") needs two rows — double the footage (Dec 18 2026, Jacob)
+const ROLFLEX_RE = /^\s*rol?l?flex\b/i;
+function blowDepthIn(p) {   // deepest "Min. installed thickness" shown on this option's blow-in rows (Jet Stream chart), in inches
+  const FR = { '¼': .25, '½': .5, '¾': .75, '⅛': .125, '⅜': .375, '⅝': .625, '⅞': .875 }; let d = 0;
+  for (const m of (($(p + 'blowInBody') || {}).textContent || '').matchAll(/thickness\s+(\d+)([¼½¾⅛⅜⅝⅞]?)\s*"/g)) d = Math.max(d, +m[1] + (FR[m[2]] || 0));
+  return d;
+}
 function genericMiscRows() {
   const out = [];
   options.forEach(o => { const q = optPrefixFor(o); o.rows.misc.forEach(m => { const nm = document.querySelector(`.${CSS.escape(q)}ms-name[data-id="${m.id}"]`), qt = parseFloat(document.querySelector(`.${CSS.escape(q)}ms-qty[data-id="${m.id}"]`)?.value) || 0, pr = parseFloat(document.querySelector(`.${CSS.escape(q)}ms-price[data-id="${m.id}"]`)?.value) || 0;
@@ -3426,6 +3433,10 @@ function calcOption(opt) {
       if (costEl) costEl.textContent = fmt(cost);
       const nm = nameInput.value.trim();
       { const tr = nameInput.closest('tr'); if (tr) tr.classList.toggle('internal-only', /per[\s-]*diem|lodging|hotel/i.test(nm)); }   // crew costs: not shown in customer view
+      { const td = nameInput.closest('td'); let ne = td && td.querySelector('.rolflex-note');
+        if (ROLFLEX_RE.test(nm) && td) { if (!ne) { ne = document.createElement('div'); ne.className = 'rolflex-note internal-only'; ne.style.cssText = 'font-size:.75rem;color:#b26a00;font-weight:600;margin-top:2px'; td.appendChild(ne); }
+          const dIn = blowDepthIn(p); ne.textContent = dIn > 14 ? `⚠ Blow-in here is ${dIn}" deep — Rolflex is 14" tall, so it takes two rows: double the footage.` : 'Rolflex is 14" tall — on blow-ins deeper than 14" (e.g. 17") use two rows: double the footage.'; }
+        else if (ne) ne.remove(); }
       { const gen = MISC_GENERIC_RE.test(nm) && cost > 0; nameInput.classList.toggle('ms-generic', gen); nameInput.title = gen ? 'Say what this misc is for, e.g. "Misc — ladder rental". Needed before the email.' : ''; }
       if (v2 && /per[\s-]*diem/i.test(nm)) perDiem += cost;
       else if (v2 && /lodging|hotel/i.test(nm)) lodging += cost;

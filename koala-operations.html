@@ -896,6 +896,30 @@ svg text { fill: var(--text-secondary); font-family: system-ui, -apple-system, s
 .of-input { flex: 1 1 180px; min-width: 0; border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 8px; padding: 7px 10px; font-size: 13px; font-family: inherit; }
 .of-input:focus { outline: none; border-color: var(--brand-teal); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-teal) 18%, transparent); }
 
+/* Front Office: past-due invoices (2026-12-18) */
+.of-inv-sec { margin-top: 22px; }
+.of-invs { display: flex; flex-direction: column; background: var(--surface-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); }
+.of-inv { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; padding: 12px 14px; border-bottom: 1px solid var(--border); align-items: start; }
+.of-inv:last-of-type { border-bottom: none; }
+.of-inv.s-overdue { box-shadow: inset 3px 0 0 var(--status-critical); }
+.of-inv.s-due { box-shadow: inset 3px 0 0 var(--status-warn); }
+.of-inv-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.of-inv-name { font-size: 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.of-inv-late { color: var(--status-critical); }
+.of-inv-last, .of-inv-hist { font-size: 12.5px; color: var(--text-secondary); }
+.of-inv-hist { border-left: 2px solid var(--border); padding-left: 8px; display: flex; flex-direction: column; gap: 3px; }
+.of-inv-upd { line-height: 1.4; }
+.of-inv-side { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; text-align: right; }
+.of-inv-side .of-btn { justify-content: center; min-width: 118px; }
+.of-inv-amt { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.of-inv-form { margin-top: 6px; }
+.of-inv-form select.of-input { flex: 0 1 230px; }
+.of-inv-notdue { display: flex; flex-direction: column; border-top: 1px solid var(--border); }
+.of-inv-nd { display: flex; justify-content: space-between; gap: 10px; padding: 8px 14px; font-size: 12.5px; border-bottom: 1px solid var(--border); }
+.of-inv-nd:last-child { border-bottom: none; }
+.of-inv-ndamt { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 620px) { .of-inv { grid-template-columns: minmax(0, 1fr); } .of-inv-side { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; text-align: left; } .of-inv-side .of-btn { min-width: 0; } }
+
 /* jobs */
 .of-jobs { display: flex; flex-direction: column; background: var(--surface-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); }
 .of-job { display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--border); align-items: start; }
@@ -9227,6 +9251,8 @@ function officeTodayModel(d) {
   const mgrTasks = (d.tasks || []).filter(t => !d.taskAssignee || t.assigneeId === d.taskAssignee.id);   // other people's tasks don't count here
   const tDue = mgrTasks.filter(t => t.status === 'due_today' || t.status === 'overdue');
   const tDoneToday = mgrTasks.filter(t => t.done && t.done.on === d.today && t.dueOn && t.dueOn <= d.today);
+  const invDue = (d.invoices || []).filter(v => v.pastDue && (v.updateState === 'due' || v.updateState === 'overdue' || v.updatedToday));
+  const invN = invDue.length, invG = invDue.filter(v => v.updatedToday).length;
   const rows = [
     { key: 'calls', icon: OF_ICON.phone, label: 'Lead calls', done: callG, total: callN, target: 'ofLeads' },
     { key: 'emails', icon: OF_ICON.mail, label: 'Lead emails', done: emG, total: emN, target: 'ofLeads' },
@@ -9235,6 +9261,7 @@ function officeTodayModel(d) {
     { key: 'jobs', icon: OF_ICON.truck, label: 'Confirm jobs', done: jobG, total: jobN, target: 'ofJobs' },
     { key: 'checklist', icon: OF_ICON.list, label: 'Daily checklist', done: ckG, total: ckN, target: 'ofChecklist' },
     { key: 'tasks', icon: OF_ICON.check, label: 'Assigned tasks', done: tDoneToday.length, total: tDue.length + tDoneToday.length, target: 'ofTasks' },
+    ...(invN ? [{ key: 'invoices', icon: OF_ICON.list, label: 'Invoice updates', done: invG, total: invN, target: 'ofInvoices' }] : []),
   ];
   const done = rows.reduce((s, r) => s + r.done, 0), total = rows.reduce((s, r) => s + r.total, 0);
   return { rows, done, total };
@@ -9724,6 +9751,103 @@ function officeHistoryHtml(l) {
   </div>`;
 }
 
+/* ---- Front Office: Past-due invoices (2026-12-18, per Pranav) ----
+   Open ServiceMinder invoices come from the koala-office function (Invoices download, refreshed every 15 minutes).
+   Homeowners pay the same day; B2B / Commercial services, General Contractor contacts and builder-billed jobs get 30 days.
+   Once an invoice is past due, Alejandra or Jacob logs a status update (office_invoice_updates) right away and then at
+   least every 3 business days until it's paid; "Promised to pay" waits until the promised date. Updates logged on the
+   day they're due are part of the Front Office Health score (from Mon 12/21), and every past-due invoice with its
+   latest update goes in the 4:45pm email. Paid invoices drop off on the next ServiceMinder refresh. */
+const OF_INV_ORDER = ['called_left_msg', 'talked', 'reminder_sent', 'promised', 'payment_plan', 'waiting_builder', 'disputed', 'paid_pending', 'other'];
+function officeMoney(n) { return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function officeInv(id) { return ((office.data && office.data.invoices) || []).find(v => String(v.id) === String(id)); }
+function officeInvChip(v) {
+  const d = office.data, first = !v.updates.length;
+  if (v.updateState === 'overdue') return `<span class="of-chip bad">${first ? 'Needs a first update' : `Update overdue · was due ${officeDay(v.nextUpdate)}`}</span>`;
+  if (v.updateState === 'due') return `<span class="of-chip warn">${first ? 'Needs a first update' : 'Update due today'}</span>`;
+  if (v.updateState === 'done' || v.updatedToday) return `<span class="of-chip good">${OF_ICON.check}Updated today</span>`;
+  const last = v.updates[v.updates.length - 1];
+  if (last && last.status === 'promised' && last.promise && last.promise >= d.today) return `<span class="of-chip teal">Promised ${officeDay(last.promise)}</span>`;
+  return v.nextUpdate ? `<span class="of-chip muted">Next update ${officeDay(v.nextUpdate)}</span>` : '';
+}
+function officeInvUpdHtml(u, v, canUndo) {
+  const d = office.data;
+  return `<div class="of-inv-upd"><b>${officeEsc(u.label)}</b>${u.status === 'promised' && u.promise ? ` ${officeDay(u.promise)}` : ''}${u.note ? ` — <span class="of-quote">“${officeEsc(u.note)}”</span>` : ''}
+    <span class="of-meta">· ${officeEsc((u.by || '').split(' ')[0])} ${u.date === d.today ? 'today' : officeDay(u.date)} ${officeTime(u.at)}${canUndo ? ` · <a href="#" onclick="officeInvUndo('${officeJsArg(u.id)}');return false;">undo</a>` : ''}</span></div>`;
+}
+function officeInvFormHtml(v) {
+  const f = office.invForm, d = office.data, labels = d.invStatus || {};
+  const st = f.status || '';
+  return `<div class="of-inline of-inv-form" role="group" aria-label="Status update for invoice ${officeEsc(v.number)}">
+    <select id="ofInvStatus" class="of-input" onchange="office.invForm.status=this.value;office.invForm.err=null;renderOffice()" aria-label="What happened">
+      <option value="">What happened?</option>${OF_INV_ORDER.map(k => `<option value="${k}" ${st === k ? 'selected' : ''}>${officeEsc(labels[k] || k)}${k === 'promised' ? ' on…' : ''}</option>`).join('')}</select>
+    ${st === 'promised' ? `<label class="of-meta">on <input type="date" id="ofInvDate" class="of-input of-wait-date" min="${d.today}" value="${officeEsc(f.date || '')}" onchange="office.invForm.date=this.value"></label>` : ''}
+    <input id="ofInvNote" class="of-input" maxlength="500" placeholder="${st === 'other' ? 'What happened? (required)' : 'Note (optional) — who you talked to, what they said'}" value="${officeEsc(f.note || '')}" oninput="office.invForm.note=this.value" onkeydown="if(event.key==='Enter')officeInvSave();if(event.key==='Escape')officeInvCancel();">
+    <button class="of-btn primary" ${office.pending['inv:' + v.id] ? 'disabled' : ''} onclick="officeInvSave()">Save update</button><button class="of-btn ghost" onclick="officeInvCancel()">Cancel</button>
+    ${f.err ? `<div class="of-wait-err" role="alert">${officeEsc(f.err)}</div>` : ''}
+  </div>`;
+}
+function officeInvRowHtml(v) {
+  const d = office.data, id = officeJsArg(v.id), me = currentUser ? currentUser.id : null, admin = officeIsAdmin();
+  const last = v.updates.length ? v.updates[v.updates.length - 1] : null;
+  const histOpen = !!(office.invHist && office.invHist[v.id]);
+  const formOpen = office.invForm && String(office.invForm.id) === String(v.id);
+  const sub = v.company && v.name && v.company !== v.name ? v.name : '';
+  const canUndo = (u) => admin || (u.userId === me && u.date === d.today);
+  return `<div class="of-inv s-${v.updateState || 'none'}">
+    <div class="of-inv-main">
+      <div class="of-inv-name"><b>${officeEsc(v.company || v.name)}</b>${sub ? `<span class="of-meta"> · ${officeEsc(sub)}</span>` : ''}
+        <span class="of-chip sm ${v.b2b ? 'teal' : ''}">${v.b2b ? '30-day terms' : 'Due on receipt'}</span></div>
+      <div class="of-meta">Invoice ${officeEsc(v.number)} · ${officeEsc(v.service || '')} · invoiced ${officeDay(v.invoiceDate)}${v.b2b ? ` · due ${officeDay(v.dueDate)}` : ''} · <b class="of-inv-late">${v.daysPast} day${v.daysPast === 1 ? '' : 's'} past due</b>${v.owner ? ` · ${officeEsc(v.owner)}` : ''}${v.lastSent ? ` · last sent ${officeDay(v.lastSent)}` : ''}</div>
+      ${v.phone || v.email ? `<div class="of-contact">${v.phone ? `<a class="of-link sm" href="tel:${officeEsc(v.phone.replace(/[^0-9+]/g, ''))}">${OF_ICON.phone}${officeEsc(v.phone)}</a>` : ''}${v.email ? `<a class="of-link sm" href="mailto:${officeEsc(v.email)}">${OF_ICON.mail}${officeEsc(v.email)}</a>` : ''}</div>` : ''}
+      <div class="of-inv-last">${last ? officeInvUpdHtml(last, v, !histOpen && canUndo(last)) : `<span class="of-meta">No status updates yet.</span>`}</div>
+      ${histOpen && v.updates.length > 1 ? `<div class="of-inv-hist">${v.updates.slice(0, -1).reverse().map(u => officeInvUpdHtml(u, v, canUndo(u))).join('')}</div>` : ''}
+      ${formOpen ? officeInvFormHtml(v) : ''}
+    </div>
+    <div class="of-inv-side">
+      <div class="of-inv-amt">${officeMoney(v.balance)}</div>${v.total && Math.abs(v.total - v.balance) > 0.005 ? `<div class="of-meta">of ${officeMoney(v.total)}</div>` : ''}
+      ${officeInvChip(v)}
+      ${formOpen ? '' : `<button class="of-btn ${v.updateState === 'due' || v.updateState === 'overdue' ? 'primary' : ''}" onclick="officeInvStart('${id}')">+ Add update</button>`}
+      ${v.updates.length > 1 ? `<button class="of-btn ghost" onclick="officeInvToggleHist('${id}')">${histOpen ? 'Hide history' : `History (${v.updates.length})`}</button>` : ''}
+    </div>
+  </div>`;
+}
+function officeInvoicesHtml(d) {
+  const all = d.invoices || [], pd = all.filter(v => v.pastDue), notDue = all.filter(v => !v.pastDue);
+  if (!all.length) return `<div class="of-empty">${d.invoicesStale ? `Couldn't reach ServiceMinder for invoices (${officeEsc(d.invoicesStale)}).` : `${OF_ICON.check} No open invoices.`}</div>`;
+  const nd = office.invShowNotDue;
+  return `<div class="of-invs">${pd.length ? pd.map(officeInvRowHtml).join('') : `<div class="of-empty">${OF_ICON.check} Nothing past due.</div>`}
+    ${notDue.length ? `<button type="button" class="of-more-done" onclick="office.invShowNotDue=!office.invShowNotDue;renderOffice()">${nd ? 'Hide' : 'Show'} ${notDue.length} open invoice${notDue.length === 1 ? '' : 's'} not due yet (${officeMoney(notDue.reduce((s, v) => s + v.balance, 0))})</button>
+      ${nd ? `<div class="of-inv-notdue">${notDue.map(v => `<div class="of-inv-nd"><span><b>${officeEsc(v.company || v.name)}</b> <span class="of-meta">· ${officeEsc(v.number)} · invoiced ${officeDay(v.invoiceDate)} · ${v.b2b ? `due ${officeDay(v.dueDate)}` : 'due on receipt'}</span></span><span class="of-inv-ndamt">${officeMoney(v.balance)}</span></div>`).join('')}</div>` : ''}` : ''}
+  </div>`;
+}
+function officeInvSectionHtml(d) {
+  const pd = (d.invoices || []).filter(v => v.pastDue);
+  const need = pd.filter(v => v.updateState === 'due' || v.updateState === 'overdue').length;
+  const total = pd.reduce((s, v) => s + v.balance, 0);
+  return `<section id="ofInvoices" class="of-inv-sec">
+    <div class="of-sec-h"><h3>Past-due invoices</h3>${pd.length ? `<span class="of-count ${need ? '' : 'good'}">${need ? `${need} need${need === 1 ? 's' : ''} an update` : 'all up to date'}</span><span class="of-meta">${pd.length} past due · ${officeMoney(total)}</span>` : ''}
+      ${officeHowHtml(`Open invoices from ServiceMinder (refreshed every 15 minutes; paid ones drop off on their own). <b>Homeowners</b> pay the same day; <b>B2B / Commercial</b> jobs, general contractors and builder-billed jobs get <b>30 days</b>. Once an invoice is past due, log what happened with <b>+ Add update</b> right away, then at least every ${d.invUpdateEvery || 3} business days until it's paid. <b>Promised to pay</b> waits until the promised date. Updates logged on the day they're due count toward Front Office Health (from ${officeDay(d.invScoreStart || '2026-12-21')}), and every past-due invoice with its latest update goes in the 4:45pm email.`)}</div>
+    ${officeInvoicesHtml(d)}
+  </section>`;
+}
+function officeInvStart(id) { office.invForm = { id, status: '', note: '', date: '', err: null }; renderOffice(); const el = document.getElementById('ofInvStatus'); if (el) el.focus(); }
+function officeInvCancel() { office.invForm = null; renderOffice(); }
+function officeInvToggleHist(id) { office.invHist = office.invHist || {}; office.invHist[id] = !office.invHist[id]; renderOffice(); }
+function officeInvSave() {
+  const f = office.invForm; if (!f) return;
+  const v = officeInv(f.id); if (!v) { office.invForm = null; renderOffice(); return; }
+  const g = (id) => (document.getElementById(id) || {}).value;
+  f.status = g('ofInvStatus') || f.status; f.note = (g('ofInvNote') != null ? g('ofInvNote') : f.note || '').trim(); if (f.status === 'promised') f.date = g('ofInvDate') || f.date;
+  const today = office.data.today;
+  if (!f.status) { f.err = 'Pick what happened.'; renderOffice(); return; }
+  if (f.status === 'promised' && (!f.date || f.date < today)) { f.err = 'Pick the date they promised to pay (today or later).'; renderOffice(); return; }
+  if (f.status === 'other' && !f.note) { f.err = 'Type what happened.'; renderOffice(); const el = document.getElementById('ofInvNote'); if (el) el.focus(); return; }
+  const row = { invoice_id: String(v.id), invoice_number: v.number, customer: v.company || v.name, status: f.status, note: f.note || null, promise_date: f.status === 'promised' ? f.date : null };
+  office.invForm = null;
+  officeDo('inv:' + v.id, () => officeRest('office_invoice_updates', 'POST', row));
+}
+function officeInvUndo(updId) { officeDo('invundo:' + updId, () => officeRest(`office_invoice_updates?id=eq.${encodeURIComponent(updId)}`, 'DELETE')); }
 function officeHowHtml(text) { return `<details class="of-how"><summary>${OF_ICON.info}How it works</summary><div>${text}${typeof trHowLink === 'function' ? trHowLink() : ''}</div></details>`; }
 function renderOffice() {
   const root = document.getElementById('officeRoot'); if (!root) return;
@@ -9756,7 +9880,7 @@ function renderOffice() {
   const jobsDone = d.jobs.filter(j => j.confirm).length;
   root.innerHTML = `
     <div class="of-page-h">
-      <div><h2 class="of-title">Front Office</h2><div class="of-sub">New ServiceMinder leads, jobs to confirm, and the daily checklist — ${officeDay(d.today)}</div><div class="of-signed">${OF_ICON.user}Signed in as <b>${officeEsc(currentUser ? currentUser.name : '')}</b> — anything you log here is saved under your name.</div></div>
+      <div><h2 class="of-title">Front Office</h2><div class="of-sub">New ServiceMinder leads, jobs to confirm, the daily checklist and past-due invoices — ${officeDay(d.today)}</div><div class="of-signed">${OF_ICON.user}Signed in as <b>${officeEsc(currentUser ? currentUser.name : '')}</b> — anything you log here is saved under your name.</div></div>
       <div class="of-head-btns"><button class="of-btn ghost" id="ofTourBtn" onclick="officeStartTour()">${OF_ICON.info}Take the tour</button>
       <button class="of-btn ghost" ${office.loading ? 'disabled' : ''} onclick="officeLoad({force:true,refresh:true})">${OF_ICON.refresh}${office.loading ? 'Refreshing…' : 'Refresh'}</button></div>
     </div>
@@ -9784,6 +9908,7 @@ function renderOffice() {
         </section>
       </aside>
     </div>
+    ${officeInvSectionHtml(d)}
     <div class="of-meta of-foot">ServiceMinder data as of ${d.smFetchedAt ? new Date(d.smFetchedAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—'}${d.smStale ? ' (ServiceMinder didn’t answer — showing the last saved copy)' : ''} · updates every minute while this tab is open.</div>`;
   if (focus) { const el = document.getElementById(focus.id); if (el) { if (typeof focus.val === 'string' && el.value !== focus.val) el.value = focus.val; el.focus(); try { el.setSelectionRange(focus.s, focus.s); } catch (e) {} } }
   officeFillPics(root);

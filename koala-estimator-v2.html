@@ -1613,7 +1613,7 @@ function renderEstimate() {
         <datalist id="supList">${SUPPLIES.map(s => `<option value="${esc(s.name)}">`).join('')}</datalist>
         <table class="list" style="font-size:.86rem"><thead><tr><th>Item</th><th style="width:80px">Qty</th><th style="width:100px">Unit $</th><th style="width:100px;text-align:right">Total</th><th style="width:30px"></th></tr></thead>
           <tbody>${curOpt().misc.map((m, i) => `<tr>
-            <td><input list="supList" data-b="misc.${i}.name" data-t="str" data-r="misc" value="${esc(m.name)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px"></td>
+            <td><input list="supList" data-b="misc.${i}.name" data-t="str" data-r="misc" value="${esc(m.name)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px;${miscGeneric(m) ? MISC_DESC_STYLE : ''}" ${miscGeneric(m) ? `title="${esc(MISC_DESC_MSG)}"` : ''}>${miscGeneric(m) ? `<div class="small" style="color:var(--red)">${esc(MISC_DESC_MSG)}</div>` : ''}</td>
             <td><input type="number" data-b="misc.${i}.qty" data-t="num" value="${esc(m.qty)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px"></td>
             <td><input type="number" step="0.01" data-b="misc.${i}.price" data-t="num" value="${esc(m.price)}" style="width:100%;padding:5px;border:1px solid var(--border);border-radius:5px"></td>
             <td style="text-align:right" id="misc-cost-${i}">${money(num(m.qty) * num(m.price))}</td>
@@ -1748,7 +1748,7 @@ function scopeCard(s, i) {
 function scopeMiscHtml(s) {
   const P = 'scope.' + s.id + '.misc.';
   const rows = (s.misc || []).map((m, i) => `<tr>
-      <td><input list="supList" data-b="${P}${i}.name" data-t="str" data-r="smisc" value="${esc(m.name || '')}" placeholder="Item (e.g. Baffles, FSK tape)"></td>
+      <td><input list="supList" data-b="${P}${i}.name" data-t="str" data-r="smisc" value="${esc(m.name || '')}" placeholder="Item (e.g. Baffles, FSK tape)" ${miscGeneric(m) ? `style="${MISC_DESC_STYLE}" title="${esc(MISC_DESC_MSG)}"` : ''}>${miscGeneric(m) ? `<div class="small" style="color:var(--red)">${esc(MISC_DESC_MSG)}</div>` : ''}</td>
       <td style="width:70px"><input type="number" step="any" data-b="${P}${i}.qty" data-t="num" value="${esc(m.qty ?? '')}"></td>
       <td style="width:84px"><input type="number" step="0.01" data-b="${P}${i}.price" data-t="num" value="${esc(m.price ?? '')}" placeholder="$ each"></td>
       <td style="width:80px;text-align:right;font-weight:700" id="smc-${s.id}-${i}">${money(num(m.qty) * num(m.price))}</td>
@@ -2086,6 +2086,13 @@ function addScissorLift() {
   const i = curOpt().misc.length - 1;
   setTimeout(() => { const el = document.querySelector(`[data-b="misc.${i}.price"]`); if (el) { el.placeholder = 'Enter $'; el.focus(); } }, 0);
 }
+// A supply line called just "misc" (or "other", "supplies"…) must say what it is for (Dec 18 2026, Jacob) — flagged here and the
+// job email can't be generated until it's described. Typing e.g. "Misc — ladder rental" clears it.
+const MISC_GENERIC_RE = /^\s*(misc\.?|miscellaneous|misc(\.|ellaneous)?\s+(items?|supplies|materials?|costs?|expenses?|charges?)|other|extras?|supplies|materials?|items?|charges?)\s*$/i;
+const miscGeneric = m => !!m && MISC_GENERIC_RE.test(String(m.name || '')) && num(m.qty) * num(m.price) > 0;
+function estGenericMisc(e) { const out = []; (e && e.options || []).forEach(o => { (o.misc || []).forEach(m => { if (miscGeneric(m)) out.push(o.name); }); (o.scopes || []).forEach(sc => (sc.misc || []).forEach(m => { if (miscGeneric(m)) out.push(o.name); })); }); return out; }
+const MISC_DESC_STYLE = 'border:2px solid var(--red) !important;background:#fff5f5';
+const MISC_DESC_MSG = 'Say what this “misc” is for — type it in the item box, e.g. “Misc — ladder rental”. Needed before the job email.';
 function addMisc() { if (lockedGuard()) return; curOpt().misc.push({ name: '', qty: 1, price: '' }); markDirty(); renderEstimate(); }
 function removeMisc(i) { if (lockedGuard()) return; curOpt().misc.splice(i, 1); markDirty(); renderEstimate(); }
 
@@ -4277,7 +4284,7 @@ function jobEmailText() {
   return t;
 }
 // Job Scope and Ceiling Height must be filled (or N/A) — Dec 10 2026, Jacob
-function emMissing(d) { return [['scope', 'Job Scope'], ['height', 'Ceiling Height']].filter(([k]) => !String(d[k] || '').trim()).map(x => x[1]); }
+function emMissing(d) { return [['scope', 'Job Scope'], ['height', 'Ceiling Height']].filter(([k]) => !String(d[k] || '').trim()).map(x => x[1]).concat(typeof estGenericMisc === 'function' && S.est && estGenericMisc(S.est).length ? ['a description for the “misc” supply line (what it is for)'] : []); }
 function copyJobEmail() {
   if (!_email) return;
   { const miss = emMissing(_email.draft); if (miss.length) { toast(miss.join(' and ') + (miss.length > 1 ? ' are required — enter them' : ' is required — enter it') + ', or N/A.', 'error'); return; } }
@@ -4538,7 +4545,7 @@ function jcV2Snapshot(row, want) {
     address: e.address || row.customer_address || '', estimator: e.estimator || row.estimator_name || '', projectType: jcTypeV2(e),
     rbf: jr2(q.rbfNet ?? q.revBeforeFees), quotedMargin: Math.round(num(q.effMargin ?? q.margin) * 10000) / 10000, price: jr2(q.price),
     estLabor: jr2(q.laborTotal), estMaterial: jr2(num(q.matCost) + num(q.miscCost)), estHours: jr2(num(q.C) * num(q.H)), crewSize: num(q.C),
-    crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each' })),
+    crewBonus: jr2(q.bonuses), materials: emLines(q).map(m => ({ name: m.name, qty: num(m.qty), unit: m.unit || 'each', ...(m.price != null && m.price !== '' ? { price: num(m.price) } : {}) })),
     spf: (q.scopes || []).filter(x => x.scope && /spf/.test(x.scope.method) && x.r && num(x.r.bdft)).map(x => { const ml = ((x.r.materials || []).find(m => m.kind === 'spf') || {}); return { type: x.scope.method === 'crawl_found_spf' ? 'cc' : (x.scope.spfType || 'oc'), bdft: num(x.r.bdft), price: num(ml.price) }; }),
     dcSf: jr2((q.scopes || []).filter(x => x.scope && x.scope.method === 'coating').reduce((a, x) => a + num(x.scope.sqft), 0)),
     addEstimator: e.addEstimator || '', addl: jcAddlV2(q),
@@ -4850,7 +4857,8 @@ function jcRenderJob() {
     <datalist id="jcCostList">${costNames}</datalist>
     <div style="overflow-x:auto"><table class="list" style="margin-top:8px"><thead><tr><th>Item</th><th style="width:90px">Used</th><th style="width:70px">Unit</th><th style="text-align:right;width:110px">True cost</th><th style="text-align:right;width:110px">Cost</th><th></th></tr></thead><tbody>
       ${c.mats.map((m, i) => `<tr><td><input list="jcCostList" data-jc="mats.${i}.name" data-jcr="1" value="${esc(m.name)}" ${dis} style="width:100%"></td><td><input type="number" step="any" data-jc="mats.${i}.qty" value="${esc(d.mats[i].qty)}" ${dis} style="width:80px">${m.used !== num(d.mats[i].qty) ? `<div class="small muted">→ ${m.used}</div>` : ''}</td>
-        <td class="small">${esc(m.unit || '')}</td><td style="text-align:right">${money(m.unit_cost)}</td><td style="text-align:right">${money(m.cost)}</td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('mats',${i})">✕</button>`}</td></tr>`).join('')}
+        <td class="small">${esc(m.unit || '')}</td><td style="text-align:right">${(() => { const L = jcCost(m.name), ed = m.costEdited && (!L || Math.abs(num(m.unit_cost) - num(L.cost)) > 1e-9);   // editable per job (Dec 18 2026, Jacob) — never changes the price list
+          return `<input type="number" step="any" min="0" data-jc="mats.${i}.unit_cost" value="${esc(d.mats[i].unit_cost ?? '')}" ${dis} style="width:96px;text-align:right${ed ? ';border:2px solid var(--amber);background:#fff8e6' : m.fromEst ? ';border:2px dashed var(--amber)' : ''}" title="${ed ? 'Edited for this job' + (L ? ' — price list ' + money(L.cost) : '') : m.fromEst ? 'Not on the true-cost list — the estimate price was used; change it to what was paid' : 'True cost for this job (changing it here does not change the price list)'}">${ed ? `<div class="small" style="color:var(--amber);font-weight:700">edited${L ? ' · list ' + money(L.cost) : ''}</div>` : m.fromEst ? '<div class="small" style="color:var(--amber)">estimate price</div>' : ''}`; })()}</td><td style="text-align:right">${money(m.cost)}</td><td>${lock ? '' : `<button class="btn ghost sm" onclick="jcDel('mats',${i})">✕</button>`}</td></tr>`).join('')}
       ${lock ? '' : `<tr><td colspan="6"><button class="btn sm" onclick="jcAdd('mats')">+ Add material</button></td></tr>`}
     </tbody></table></div>
     <div class="grid" style="margin-top:10px">
@@ -4941,7 +4949,8 @@ document.addEventListener('change', ev => {
   const p = el.dataset.jc;
   jcSet(p, el.type === 'checkbox' ? el.checked : el.value);
   if (/^spf\.dc\.\d+\.buckets$/.test(p)) jcSet(p.replace(/buckets$/, 'color'), el.dataset.color);
-  if (/^mats\.\d+\.name$/.test(p)) { const i = +p.split('.')[1], it = jcCost(el.value) || jcMatchCost(el.value); const m = JC.open.data.mats[i]; if (it) Object.assign(m, { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost }); else Object.assign(m, { cat: 'Misc', unit: 'each', unit_cost: num(m.unit_cost) }); }
+  if (/^mats\.\d+\.unit_cost$/.test(p)) { const m = JC.open.data.mats[+p.split('.')[1]], L = jcCost(m.name); m.unit_cost = el.value === '' ? 0 : num(el.value); m.costEdited = !L || Math.abs(m.unit_cost - num(L.cost)) > 1e-9; if (!L) m.fromEst = false; }
+  if (/^mats\.\d+\.name$/.test(p)) { const i = +p.split('.')[1], it = jcCost(el.value) || jcMatchCost(el.value); const m = JC.open.data.mats[i]; if (it) Object.assign(m, { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost, costEdited: false, fromEst: false }); else Object.assign(m, { cat: 'Misc', unit: 'each', unit_cost: num(m.unit_cost) }); }
   if (p === 'header.crewLeads.0' || p === 'header.crewLeads.1') JC.open.data.header.crewLeads = (JC.open.data.header.crewLeads || []).map(x => x || '');
   jcTouch();
   const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
@@ -5071,15 +5080,22 @@ function jcQuickLabor() {
   names.forEach(n => JC.open.data.labor.push({ name: n, date, hours: hrs })); jcTouch();
   const y = window.scrollY; jcRenderJob(); window.scrollTo(0, y);
 }
-function jcFillMats() {
-  const d = JC.open.data, est = d.est || {}, add = [];
+async function jcFillMats() {
+  const r = JC.open, d = r.data, est = d.est || {}, add = [];
+  // Lines not on the true-cost list (e.g. "misc" 2 × $250) use the estimate's own price (Dec 18 2026, Jacob). Jobs pulled
+  // before estimate prices were kept: read them now from the estimate (numbers on the job are not changed).
+  let priceOf = m => m.price;
+  if ((est.materials || []).some(m => m.price == null && !jcMatchCost(m.name) && !/per[\s-]*diem|lodging|hotel|trip|fuel|N95/i.test(m.name))) {
+    try { toast('Reading the estimate prices…'); const fresh = await jcPullEstimate(r.source, r.estimate_id, est.optionKey); const P = {}; (fresh.materials || []).forEach(x => { if (x.price != null && P[x.name] == null) P[x.name] = x.price; }); priceOf = m => m.price ?? P[m.name]; } catch (e) { }
+  }
   (est.materials || []).forEach(m => {
     if (/per[\s-]*diem|lodging|hotel|trip|fuel/i.test(m.name)) return;
     const it = jcMatchCost(m.name);
     if (/N95/i.test(m.name)) return;                                   // N95 masks are counted automatically from hours
     const ex = add.find(x => it && x.name === it.name);
     if (ex) { ex.qty = num(ex.qty) + num(m.qty); return; }
-    add.push(it ? { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost, qty: num(m.qty), from: m.name } : { name: m.name, cat: 'Misc', unit: m.unit || 'each', unit_cost: 0, qty: num(m.qty), from: m.name, nomatch: true });
+    const ep = priceOf(m);
+    add.push(it ? { name: it.name, cat: it.category, unit: it.unit, unit_cost: it.cost, qty: num(m.qty), from: m.name } : { name: m.name, cat: 'Misc', unit: m.unit || 'each', unit_cost: ep != null ? num(ep) : 0, fromEst: ep != null, qty: num(m.qty), from: m.name, nomatch: ep == null });
   });
   const spfCC = (est.spf || []).filter(x => x.type === 'cc').reduce((a, x) => a + num(x.bdft), 0), spfOC = (est.spf || []).filter(x => x.type === 'oc').reduce((a, x) => a + num(x.bdft), 0);
   if (spfCC && !num(d.spf.ccGal)) d.spf.ccGal = Math.round(spfCC / 48 * 100) / 100;
@@ -5087,7 +5103,8 @@ function jcFillMats() {
   d.mats = d.mats.filter(x => x.name).concat(add.filter(a => !d.mats.some(x => x.name === a.name)));
   const nm = add.filter(a => a.nomatch).map(a => a.name);
   jcTouch(); jcRenderJob();
-  toast(nm.length ? `Added. No true cost found for: ${nm.join(', ')} — pick the matching item` : 'Estimate quantities added — change them to what was used', nm.length ? 'error' : 'ok');
+  const ep = add.filter(a => a.fromEst).map(a => a.name);
+  toast(nm.length ? `Added. No true cost or estimate price for: ${nm.join(', ')} — pick the matching item or enter the cost` : ep.length ? `Estimate quantities added. Not on the true-cost list, so the estimate price was used: ${ep.join(', ')} — change it to what was paid` : 'Estimate quantities added — change them to what was used', nm.length ? 'error' : 'ok');
 }
 
 // ── Save / complete / reopen

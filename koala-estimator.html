@@ -696,6 +696,7 @@ body.customer-mode .kg { display: none; }
 body.quote-locked .app .main input, body.quote-locked .app .main select, body.quote-locked .app .main textarea { background: #f4f5f7; }
 body.customer-mode .quote-banner { display: none !important; }
 body.quote-locked #optionTabBar .tab-close, body.quote-locked #optionTabBar .tab-add-wrap { display: none !important; }
+  input.ms-generic { border: 2px solid #c62828 !important; background: #fff5f5 !important; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 </head>
@@ -1968,6 +1969,15 @@ function createOption(name) {
   return opt;
 }
 
+// A Misc Supplies line called just "misc" (or "other", "supplies"…) must say what it's for (Dec 18 2026, Jacob): the box is
+// outlined red and the email can't be generated until it's described (e.g. "Misc — ladder rental").
+const MISC_GENERIC_RE = /^\s*(misc\.?|miscellaneous|misc(\.|ellaneous)?\s+(items?|supplies|materials?|costs?|expenses?|charges?)|other|extras?|supplies|materials?|items?|charges?)\s*$/i;
+function genericMiscRows() {
+  const out = [];
+  options.forEach(o => { const q = optPrefixFor(o); o.rows.misc.forEach(m => { const nm = document.querySelector(`.${CSS.escape(q)}ms-name[data-id="${m.id}"]`), qt = parseFloat(document.querySelector(`.${CSS.escape(q)}ms-qty[data-id="${m.id}"]`)?.value) || 0, pr = parseFloat(document.querySelector(`.${CSS.escape(q)}ms-price[data-id="${m.id}"]`)?.value) || 0;
+    if (nm && MISC_GENERIC_RE.test(nm.value) && qt * pr > 0) out.push({ opt: o, el: nm }); }); });
+  return out;
+}
 function stayManual(p) { const o = options.find(x => optPrefixFor(x) === p); if (o && o.guide) o.guide.stayOff = true; }
 // Lodging & per diem in the Trip Charge card (Dec 17 2026): read / write with the trip; a Final / Combined adds up its options' costs
 function stayRead(p) { const v = k => $(p + k)?.value; return { lodgingQty: v('lodgingQty') || '0', lodgingRate: v('lodgingRate') || '0', perDiemQty: v('perDiemQty') || '0', perDiemRate: v('perDiemRate') || '0', stayAuto: $(p + 'lodgingQty')?.dataset.auto === '1' && !$(p + 'lodgingQty')?.dataset.userEdited ? '1' : '' }; }
@@ -2441,6 +2451,7 @@ function buildOptionContainer(opt) {
         <thead><tr><th style="width:40%">Item</th><th>Qty</th><th class="cost-col">$/Item</th><th class="num cost-col">Cost</th><th></th></tr></thead>
         <tbody id="${p}miscBody"></tbody>
       </table>
+      <div id="${p}miscDescWarn" style="display:none;margin:6px 0;font-size:.8rem;color:#c62828;font-weight:600">&#9888; Say what the &ldquo;misc&rdquo; line is for &mdash; type it in the item box, e.g. &ldquo;Misc &mdash; ladder rental&rdquo;. Needed before the email.</div>
       <button class="btn-add" onclick="addMisc()">+ Add Supply</button>
       <button class="btn-add" onclick="addScissorLift()" title="Scissor lift rental — enter the quantity and $ per unit">+ Scissor Lift</button>
     </div>
@@ -3415,13 +3426,16 @@ function calcOption(opt) {
       if (costEl) costEl.textContent = fmt(cost);
       const nm = nameInput.value.trim();
       { const tr = nameInput.closest('tr'); if (tr) tr.classList.toggle('internal-only', /per[\s-]*diem|lodging|hotel/i.test(nm)); }   // crew costs: not shown in customer view
+      { const gen = MISC_GENERIC_RE.test(nm) && cost > 0; nameInput.classList.toggle('ms-generic', gen); nameInput.title = gen ? 'Say what this misc is for, e.g. "Misc — ladder rental". Needed before the email.' : ''; }
       if (v2 && /per[\s-]*diem/i.test(nm)) perDiem += cost;
       else if (v2 && /lodging|hotel/i.test(nm)) lodging += cost;
       else totalMisc += cost;
     } else {
       if (costEl) costEl.textContent = '$0.00';
+      if (nameInput) nameInput.classList.remove('ms-generic');
     }
   });
+  { const w = $(p + 'miscDescWarn'); if (w) w.style.display = opt.rows.misc.some(m => document.querySelector(`.${CSS.escape(p)}ms-name[data-id="${m.id}"]`)?.classList.contains('ms-generic')) ? '' : 'none'; }
 
   // Trip — use the override field (auto-populated from tier, or manually entered)
   const tierEl = $(p + 'tripTier');
@@ -4390,7 +4404,7 @@ let emailChecks = EMAIL_CHECKLIST.map(() => false);
 function emailMissingFields() {
   const miss = [['epJobScope', 'Job Scope'], ['epCeilingHeight', 'Ceiling Height']].filter(([id]) => !($(id).value || '').trim());
   ['epJobScope', 'epCeilingHeight'].forEach(id => $(id).classList.toggle('ep-missing', miss.some(m => m[0] === id)));
-  return miss.map(m => m[1]);
+  return miss.map(m => m[1]).concat(genericMiscRows().length ? ['a description for the “misc” supply line (what it is for)'] : []);
 }
 function updateEmailGate() {
   const miss = emailMissingFields(), left = emailChecks.filter(c => !c).length, block = left > 0 || miss.length > 0;
@@ -5076,6 +5090,10 @@ window.v1CostingSnapshot = function (want) {
   let hours = 0, bonus = 0, crew = 0;
   opt.rows.labor.forEach(id => { const g = k => parseFloat(document.querySelector(`.${CSS.escape(p)}lb-${k}[data-id="${id}"]`)?.value) || 0; const h = g('hrs') + g('ot'); hours += h; bonus += g('bonus'); if (h > 0) crew++; });
   const qty = emailMaterialsRaw(opt).split('\n').filter(t => t && t !== 'None listed').map(t => { const m = t.match(/^(\d+(?:\.\d+)?) (bags |bd ft )?(.+)$/); return m ? { qty: parseFloat(m[1]), unit: m[2] ? m[2].trim().replace(/s$/, '') : 'each', name: m[3].trim() } : { qty: 0, unit: '', name: t }; });
+  // Misc Supplies unit prices, so a line that isn't on the true-cost list (e.g. "misc" 2 × $250) carries its estimate price into actuals (Dec 18 2026)
+  { const P = {}; (isFinalOpt(opt) && Array.isArray(opt.sources) ? [opt, ...options.filter(o => opt.sources.includes(o.name))] : [opt]).forEach(o => { const q = optPrefixFor(o);
+      o.rows.misc.forEach(m => { const nm = (document.querySelector(`.${CSS.escape(q)}ms-name[data-id="${m.id}"]`)?.value || '').trim(), pr = parseFloat(document.querySelector(`.${CSS.escape(q)}ms-price[data-id="${m.id}"]`)?.value); if (nm && isFinite(pr) && P[nm] == null) P[nm] = pr; }); });
+    qty.forEach(x => { if (P[x.name] != null) x.price = P[x.name]; }); }
   return { source: 'v1', option: opt.name, customer: $('custName').value || '', address: $('address').value || '', estimator: $('estimator').value || '',
     rbf: Math.round(pr.revBeforeFees * 100) / 100, quotedMargin: pr.margin, price: pr.total,
     estLabor: Math.round(c.totalLaborWithTax * 100) / 100, estMaterial: Math.round((c.totalMaterials + c.totalMisc) * 100) / 100,

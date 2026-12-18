@@ -2531,12 +2531,17 @@ async function loadPricing() {
     items.filter(i => ['Material', 'SPF Supplies', 'Tools/PPE'].includes(i.category) && i.product_type !== 'Intumescent Coating' && !mapped.has(i.product_type)).forEach(ci => {   // DC-315 colors + built-in items handled above
       const cov = num(ci.coverage_sqft);
       const name = ci.product_type + (items.filter(x => x.product_type === ci.product_type).length > 1 ? ' — ' + ci.product_name : '');
-      if (have.has(name.toLowerCase())) return; have.add(name.toLowerCase());
       const u = (ci.unit_of_measure || 'each').replace(/\.$/, ''), pp = num(ci.price_per_sqft);
+      if (have.has(name.toLowerCase())) {   // reloaded after a price list update (Dec 18 2026): refresh items this loop added before
+        const ex = SUPPLIES.find(s => s.fromList && s.name.toLowerCase() === name.toLowerCase());
+        if (ex) ex.price = cov > 1 && pp > 0 ? (u === 'ft' ? Math.round(pp * 100) / 100 : pp) : num(ci.unit_price);
+        return;
+      }
+      have.add(name.toLowerCase());
       // Rolls listed per sq ft / ft (WMP-10, Reflectix, Rolflex…) and boxes listed "each" with a count are priced per unit of measure
-      if (cov > 1 && pp > 0) SUPPLIES.push({ name, price: u === 'ft' ? Math.round(pp * 100) / 100 : pp, unit: u, perSf: u === 'sq ft' });   // Rolflex $44.75 / 24 ft = $1.86 per ft
-      else if (cov > 1 && u !== 'each') SUPPLIES.push({ name, price: num(ci.unit_price), unit: 'roll' });
-      else SUPPLIES.push({ name, price: num(ci.unit_price), unit: u });
+      if (cov > 1 && pp > 0) SUPPLIES.push({ name, price: u === 'ft' ? Math.round(pp * 100) / 100 : pp, unit: u, perSf: u === 'sq ft', fromList: true });   // Rolflex $44.75 / 24 ft = $1.86 per ft
+      else if (cov > 1 && u !== 'each') SUPPLIES.push({ name, price: num(ci.unit_price), unit: 'roll', fromList: true });
+      else SUPPLIES.push({ name, price: num(ci.unit_price), unit: u, fromList: true });
     });
     SUPPLIES.sort((a, b) => a.name.localeCompare(b.name));
   } catch (e) { console.warn('[pricing] using built-in prices', e.message); }
@@ -2636,7 +2641,8 @@ function renderSettings() {
   const tableEdit = (key, label, unit) => `<div class="settings-sec"><h4>${label}</h4><table class="tbl-edit"><tr class="small muted"><td>Up to sq ft</td><td>${unit}</td></tr>
     ${R[key].map((row, i) => `<tr><td>${n(key + '.' + i + '.0', row[0])}</td><td>${n(key + '.' + i + '.1', row[1], '0.5')}</td></tr>`).join('')}</table><div class="small muted">Above the last row the app extrapolates and warns.</div></div>`;
   const pair = (key, label) => `<tr><td>${label}</td><td>${n(key + '.low.0', R[key].low[0])} – ${n(key + '.low.1', R[key].low[1])}</td><td>${n(key + '.high.0', R[key].high[0])} – ${n(key + '.high.1', R[key].high[1])}</td><td>${n(key + '.heightBreak', R[key].heightBreak)} ft</td></tr>`;
-  $('app').innerHTML = `<div class="card">
+  setTimeout(() => typeof puLoadHist === 'function' && puLoadHist(), 0);
+  $('app').innerHTML = `${typeof puCardHtml === 'function' ? puCardHtml() : ''}<div class="card">
     <h2>Labor guidelines &amp; company settings <span class="sub">Every franchise can set its own production rates — changes apply to new calculations immediately after saving.</span></h2>
     <div class="row" style="margin-bottom:16px"><button class="btn primary" onclick="saveSettings()">💾 Save settings</button><button class="btn danger" onclick="resetSettings()">Reset to guideline defaults</button></div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px">
@@ -5803,6 +5809,124 @@ async function jcEstNotes(r) {
     }
   } catch { }
   return out;
+}
+
+// ─── PRICE LIST UPDATE (Dec 18 2026, per Pranav / Jacob) ──────────────────────────────────────────────────────
+// Settings › "Price list update": drop the master price list (Excel, CSV, PDF or a photo) and type instructions for Claude.
+// The file is kept (private bucket koala-price-lists); edge function koala-price-read sends it with the current estimator
+// price list (common_items) and the actuals true-cost list (koala_true_costs) to Claude, which proposes item-by-item changes.
+// Nothing changes until someone reviews them here (old → new, tick / untick, edit a value) and applies them with the
+// commissions password — rpc koala_price_apply checks it in the database and logs before / after in koala_price_updates.
+// Saved quotes keep the prices they were priced with; new estimates and actuals use the new prices.
+const PU = { file: null, busy: false, last: null, hist: null };
+
+function puCardHtml() {
+  return `<div class="card" id="puCard">
+    <h2>📄 Price list update <span class="sub">Drop the new master price list and tell Claude what to do with it — you review every change before anything is saved.</span></h2>
+    <div class="jcs-drop" id="puDrop" ondragover="event.preventDefault();this.classList.add('on')" ondragleave="this.classList.remove('on')" ondrop="event.preventDefault();this.classList.remove('on');puPick(event.dataTransfer.files)">
+      <b>Price list file</b> — drop it here, or <label class="btn sm" style="margin:0 4px">Choose file<input type="file" accept=".xlsx,.xls,.csv,.pdf,image/*" style="display:none" onchange="puPick(this.files);this.value=''"></label>
+      <span id="puFile" class="small">${PU.file ? '📄 ' + esc(PU.file.name) : '<span class="muted">Excel, CSV, PDF or a photo</span>'}</span>
+    </div>
+    <div class="field" style="margin-top:8px"><label>Instructions for Claude</label>
+      <textarea id="puInstr" rows="3" placeholder="e.g. Update the estimator prices and the true costs from this list. Tie wire is priced per case of 20 — true cost per each. Don't change spray foam." style="width:100%"></textarea></div>
+    <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px">
+      <button class="btn primary" id="puGo" onclick="puRead()" ${PU.file && !PU.busy ? '' : 'disabled'}>Read price list</button>
+      ${PU.last ? '<button class="btn" onclick="puReview()">Review the last read again</button>' : ''}
+      <span id="puStatus" class="small">${PU.busy ? '⏳ ' + esc(PU.busy) : ''}</span>
+    </div>
+    <div class="small muted" style="margin-top:6px">Changes are applied with the commissions password. Saved quotes keep their prices; new estimates and job actuals use the new ones.</div>
+    <div id="puHist" class="small" style="margin-top:10px"></div>
+  </div>`;
+}
+function puStatus(m) { PU.busy = m || false; const el = $('puStatus'); if (el) el.textContent = m ? '⏳ ' + m : ''; const b = $('puGo'); if (b) b.disabled = !PU.file || !!m; }
+function puPick(files) {
+  const f = files && files[0]; if (!f) return;
+  if (!/\.(xlsx|xls|csv|pdf|png|jpe?g|webp|gif)$/i.test(f.name)) return toast('Use an Excel, CSV, PDF or photo file', 'error');
+  PU.file = f; const el = $('puFile'); if (el) el.innerHTML = '📄 ' + esc(f.name); const b = $('puGo'); if (b) b.disabled = false;
+}
+async function puFileText(f) {   // spreadsheets are turned into text here (Claude reads text, PDFs and photos)
+  if (/\.csv$/i.test(f.name)) return await f.text();
+  if (/\.xlsx?$/i.test(f.name)) {
+    await commLoadXlsxLib();
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    return wb.SheetNames.map(n => `### Sheet: ${n}\n` + XLSX.utils.sheet_to_csv(wb.Sheets[n], { blankrows: false })).join('\n\n');
+  }
+  return null;
+}
+async function puRead() {
+  const f = PU.file; if (!f || PU.busy) return;
+  const instructions = ($('puInstr') || {}).value || '';
+  try {
+    puStatus('Uploading ' + f.name + '…');
+    const safe = f.name.replace(/[^A-Za-z0-9._ -]+/g, '').replace(/\s+/g, '_').slice(-80) || 'price-list';
+    const path = `${new Date().toISOString().slice(0, 10)}/${Date.now()}-${safe}`;
+    await jcStorage('POST', 'object/koala-price-lists/' + path, f, f.type || 'application/octet-stream');
+    const text = await puFileText(f);
+    puStatus('Claude is reading the price list… (1–2 minutes for a long list)');
+    const j = await jcFn('koala-price-read', { path, file_name: f.name, instructions, text });
+    PU.last = { ...j, file: f.name, instructions };
+    puStatus('');
+    puReview();
+  } catch (e) { puStatus(''); toast('Could not read the price list: ' + e.message, 'error'); }
+}
+const PU_LABEL = { unit_price: 'Price', coverage_sqft: 'Per pack / roll', price_per_sqft: 'Per unit', commercial_unit_price: 'Commercial price', unit_of_measure: 'Unit', product_name: 'Product name', product_info: 'Info', category: 'Category', product_type: 'Product', cost: 'True cost', unit: 'Unit', name: 'Name' };
+const PU_NUM = new Set(['unit_price', 'coverage_sqft', 'price_per_sqft', 'commercial_unit_price', 'cost']);
+function puReview() {
+  const L = PU.last; if (!L) return;
+  const ch = L.changes || [];
+  const fmtV = (k, v) => v == null || v === '' ? '—' : PU_NUM.has(k) && /price|cost/.test(k) ? '$' + (Math.abs(+v * 100 - Math.round(+v * 100)) < 1e-9 ? (+v).toFixed(2) : String(+v)) : esc(v);   // exact — never rounded
+  const pct = (a, b) => (num(a) && isFinite(+b)) ? (b - a) / a * 100 : null;
+  const row = (c, i) => {
+    const fields = Object.keys(c.set);
+    const big = fields.some(k => PU_NUM.has(k) && Math.abs(pct(c.before[k], +c.set[k]) || 0) > 25);
+    return `<tr style="${c.check ? 'background:#fff7e6' : ''}">
+      <td><input type="checkbox" data-pu="${i}" ${c.check ? '' : 'checked'}></td>
+      <td><b>${esc(c.name)}</b>${c.op === 'add' ? ' <span class="pill Sent">new item</span>' : ''}${c.check ? ' <b style="color:var(--amber)">check</b>' : ''}<div class="muted">${esc(c.unit || '')}${c.pack ? ' · ' + fmtN(c.pack, 2) + ' per pack / roll' : ''}</div></td>
+      <td>${fields.map(k => `<div style="white-space:nowrap">${esc(PU_LABEL[k] || k)}: <span class="muted">${c.op === 'add' ? '' : fmtV(k, c.before[k]) + ' → '}</span>
+        <input data-pu-v="${i}" data-k="${k}" value="${esc(c.set[k])}" ${PU_NUM.has(k) ? 'type="number" step="any"' : ''} style="width:${PU_NUM.has(k) ? 100 : 180}px">
+        ${PU_NUM.has(k) && c.op !== 'add' && pct(c.before[k], +c.set[k]) != null ? `<span style="color:${Math.abs(pct(c.before[k], +c.set[k])) > 25 ? 'var(--red)' : 'var(--muted)'}">${pct(c.before[k], +c.set[k]) >= 0 ? '+' : ''}${fmtN(pct(c.before[k], +c.set[k]), 1)}%</span>` : ''}</div>`).join('')}${big ? '<div style="color:var(--red)" class="small">Big change — double-check</div>' : ''}</td>
+      <td class="small">${esc(c.reason || '')}${c.source ? `<div class="muted">File: ${esc(c.source)}</div>` : ''}</td></tr>`;
+  };
+  const sec = (list, title, sub) => { const idx = ch.map((c, i) => [c, i]).filter(([c]) => c.list === list); return idx.length ? `<h4 style="margin:14px 0 4px">${title} <span class="small muted">${sub} · ${idx.length} change${idx.length === 1 ? '' : 's'}</span></h4>
+    <div style="overflow-x:auto"><table class="list small"><thead><tr><th><input type="checkbox" checked onchange="document.querySelectorAll('[data-pu-list=${list}] [data-pu]').forEach(x=>x.checked=this.checked)"></th><th>Item</th><th>Change</th><th>Why</th></tr></thead><tbody data-pu-list="${list}">${idx.map(([c, i]) => row(c, i)).join('')}</tbody></table></div>` : ''; };
+  modal(`<div class="modal-hd"><h3>Price list changes — ${esc(L.file || '')}</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
+    <div class="modal-bd">
+      ${L.summary ? `<div class="w"><span class="ic">ℹ</span><span>${esc(L.summary)}</span></div>` : ''}
+      ${!ch.length ? '<div class="small muted" style="margin:10px 0">No price changes found.</div>' : ''}
+      ${sec('estimator', 'Estimator price list', 'what jobs are priced with')}
+      ${sec('true_cost', 'True-cost list', 'what Koala pays — job actuals')}
+      ${(L.not_matched || []).length ? `<details class="small" style="margin-top:12px"><summary>${L.not_matched.length} row${L.not_matched.length === 1 ? '' : 's'} in the file not used</summary><ul>${L.not_matched.map(n => `<li>${esc(n.source)} — <span class="muted">${esc(n.reason)}</span></li>`).join('')}</ul></details>` : ''}
+    </div>
+    <div class="modal-ft"><span class="small muted" style="margin-right:auto">Read by ${esc(L.model || 'Claude')}. Unticked lines are skipped.</span>
+      ${ch.length ? `<input type="password" id="puPw" placeholder="Commissions password" value="${esc((typeof C !== 'undefined' && C.pw) || '')}" style="width:190px" onkeydown="if(event.key==='Enter')puApply()"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="puApply()">Apply ticked changes</button>` : '<button class="btn" onclick="closeModal()">Close</button>'}</div>`, true);
+}
+async function puApply() {
+  const L = PU.last; if (!L) return;
+  const pw = ($('puPw') || {}).value || ''; if (!pw) return toast('Enter the commissions password', 'error');
+  const changes = [];
+  (L.changes || []).forEach((c, i) => {
+    const cb = document.querySelector(`[data-pu="${i}"]`); if (!cb || !cb.checked) return;
+    const set = {}; document.querySelectorAll(`[data-pu-v="${i}"]`).forEach(el => { const k = el.dataset.k, v = el.value.trim(); if (v !== '') set[k] = PU_NUM.has(k) ? +v : v; });
+    if (Object.keys(set).length) changes.push({ list: c.list, op: c.op, id: c.id, set });
+  });
+  if (!changes.length) return toast('Nothing ticked', 'error');
+  try {
+    const r = await jcReq('POST', 'rpc/koala_price_apply', { p_fr: FRANCHISE_ID, p_pw: pw, p_update: L.update_id || null, p_changes: changes });
+    closeModal(); PU.last = null;
+    try { await loadPricing(); } catch { }
+    if (typeof JC !== 'undefined') JC.loaded = false;             // Job Costing reloads the true-cost list
+    toast(`${(r && r.n) || changes.length} price${changes.length === 1 ? '' : 's'} updated — new estimates and actuals use them now`, 'ok');
+    if (S.view === 'settings') render();
+  } catch (e) { toast(/password/i.test(e.message) ? 'Wrong commissions password' : 'Could not apply: ' + e.message, 'error'); }
+}
+async function puLoadHist() {
+  const el = $('puHist'); if (!el) return;
+  try {
+    const s = await refreshSession(); if (!s) { el.innerHTML = '<span class="muted">Sign in to the Koala Dashboard to read and apply price lists.</span>'; return; }
+    const rows = await jcReq('GET', 'koala_price_updates?select=created_at,who,file_name,n_applied,applied_at,applied_by,error&order=created_at.desc&limit=5');
+    if (!rows || !rows.length) { el.innerHTML = ''; return; }
+    el.innerHTML = '<b>Recent updates</b>' + rows.map(r => `<div class="muted">${new Date(r.created_at).toLocaleString()} · ${esc(r.file_name || '')} · ${r.error ? 'error: ' + esc(r.error) : r.applied_at ? `${r.n_applied} change${r.n_applied === 1 ? '' : 's'} applied by ${esc(r.applied_by || '')}` : 'read, not applied'}</div>`).join('');
+  } catch { el.innerHTML = ''; }
 }
 
 </script>

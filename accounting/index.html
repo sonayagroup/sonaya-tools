@@ -222,7 +222,19 @@ const ago = d => { if (!d) return 'never'; const m = Math.round((Date.now() - ne
 function toast(t, ms = 2600) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast._t); toast._t = setTimeout(() => e.style.display = 'none', ms); }
 function openModal(html) { $('modalBox').innerHTML = html; $('modal').style.display = 'flex'; }
 function closeModal() { $('modal').style.display = 'none'; }
-$('modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+// Dialog safety (Pranav 2026-12-18: popups vanished when clicking away while filling a field).
+// A click on the dark background only closes the dialog if the press STARTED on the background (so selecting text
+// in a field and letting go outside doesn't count) and nothing has been typed in it yet. Once anything is typed,
+// only Close/Cancel/Save (or Esc + confirm) closes it.
+const MODAL_DIRTY = new WeakSet(); let modalDownOnBg = false;
+const modalDirty = () => { const f = $('modalBox').firstElementChild; return !!f && MODAL_DIRTY.has(f); };
+$('modalBox').addEventListener('input', e => { if (e.isTrusted && $('modalBox').firstElementChild) MODAL_DIRTY.add($('modalBox').firstElementChild); }, true);
+$('modal').addEventListener('mousedown', e => { modalDownOnBg = e.target.id === 'modal'; }, true);
+$('modal').addEventListener('click', e => {
+  if (e.target.id !== 'modal') return;
+  if (!modalDownOnBg || modalDirty()) { e.stopImmediatePropagation(); const b = $('modalBox'); b.animate && b.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 220 }); return; }
+  closeModal();
+}, true);
 
 
 // Company list in business order (Great Clips 1–15, Del Taco, Koala, Sonaya, real estate). Log/To Do names vary
@@ -959,7 +971,7 @@ async function renderUsers() {
 function confirmInline(b) { if (b.dataset.armed) return true; b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Switch off'; } }, 4000); return false; }
 
 // Escape closes any open dialog
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('modal').style.display === 'flex') { e.preventDefault(); closeModal(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('modal').style.display === 'flex') { e.preventDefault(); if (modalDirty() && !confirm('Close this window? What you typed will be lost.')) return; closeModal(); } });
 // header height for the sticky focus bar + back-to-top button
 const setHH = () => { const h = document.querySelector('header'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); };
 setHH(); addEventListener('resize', setHH);

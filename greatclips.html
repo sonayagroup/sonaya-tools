@@ -7476,8 +7476,11 @@ function invSIPanel(){const r=INV.row;const txt=r&&invSIText(r);if(!txt)return "
 function invCounted(r){return Object.values((r&&r.items)||{}).filter(v=>v&&(v.oh!=null||v.need!=null)).length;}
 function invCardHtml(big){const r=INV.row;if(!r)return "";const sub=r.status==="submitted",n=invCounted(r),tot=Object.keys(INV_ITEM).length;
   const due=invDueDate(r.month);const late=!sub&&gmToday()>due;
-  const st=sub?'Submitted '+(r.submitted_at?new Date(r.submitted_at).toLocaleDateString([], {month:"numeric",day:"numeric"}):"")+(r.completed_by?' by '+esc(r.completed_by):''):n?n+' of '+tot+' counted · due '+gmShort(due):'Not started · due '+gmShort(due);
+  const st=invTooEarly(r)?'Opens '+gmShort(invOpenDate(r.month))+(n?' · '+n+' of '+tot+' counted':''):sub?'Submitted '+(r.submitted_at?new Date(r.submitted_at).toLocaleDateString([], {month:"numeric",day:"numeric"}):"")+(r.completed_by?' by '+esc(r.completed_by):''):n?n+' of '+tot+' counted · due '+gmShort(due):'Not started · due '+gmShort(due);
   return '<button type="button" class="inv-launch'+(sub?' done':late?' late':'')+(big?' big':'')+'" data-invopen="1"><span class="inv-l-ic">'+(sub?'✓':'📦')+'</span><span class="inv-l-tx"><b>'+esc(invMonthLbl(r.month))+' inventory'+(late?' — overdue':'')+'</b><span>'+st+'</span></span><span class="inv-l-go">'+(sub?'View':n?'Continue':'Start')+' ›</span></button>';}
+// Managers can submit a month's inventory only from the 20th of the month before (Pranav 12/19): Jan 1 inventory opens Dec 20.
+function invOpenDate(m){return gmAdd(invPrevMonth(m),19);}
+function invTooEarly(r){return !!r&&r.status!=="submitted"&&gmToday()<invOpenDate(r.month);}
 function invDueDate(m){return gmAdd(m,-6);} // 5 days before the previous month ends (Dec 1 inventory -> due Nov 25)
 // Card at the top of the Manager tab (above the checklist rings) so it is one tap away
 function invTopCard(){const man=$("#manager");if(!man||!current)return;let c=$("#invTop");
@@ -7543,7 +7546,8 @@ function invRender(){const o=$("#invFull");if(!o)return;
     h+='</section>';});
   h+='<label class="inv-by">Completed by<input id="invBy" value="'+esc(r.completed_by||gmWho().n||"")+'" placeholder="Your name" autocomplete="name"></label>';
   h+='<label class="inv-by">Notes for the office<textarea id="invNotes" rows="3" placeholder="Anything else we should know">'+esc(ex.notes||"")+'</textarea></label><div style="height:90px"></div></div>';
-  h+='<div class="inv-f-bar"><span class="inv-save" id="invSave">'+invCounted(r)+' counted</span><button type="button" class="inv-submit" id="invSubmit">'+(sub?"Resubmit":"Submit")+'</button></div>';
+  const early=invTooEarly(r);
+  h+='<div class="inv-f-bar"><span class="inv-save" id="invSave">'+(early?'You can submit on or after '+esc(invFull(invOpenDate(r.month)))+'.':invCounted(r)+' counted')+'</span><button type="button" class="inv-submit" id="invSubmit"'+(early?' disabled':'')+'>'+(early?'Opens '+esc(gmShort(invOpenDate(r.month))):sub?"Resubmit":"Submit")+'</button></div>';
   o.innerHTML=h;invWire(o);}
 // Manager-requested snacks: paste a Sam's Club product link -> item # is the number at the end of the address
 function invSamsParse(v){v=String(v||"").trim();if(!v)return null;if(/^\d{6,14}$/.test(v))return {id:v,url:INV_SAMS+v,name:""};
@@ -7610,6 +7614,7 @@ async function invSave(extra){const r=INV.row;const body=Object.assign({salon_id
   INV.row=Object.assign(INV.row,(res&&res[0])||body);const s=$("#invSave");if(s){s.style.color="";s.textContent="Saved "+new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"});}
   if(INV.all)INV.all=null;return INV.row;}
 async function invSubmit(){const r=INV.row,btn=$("#invSubmit"),msg=$("#invSave");clearTimeout(INV.timer);
+  if(invTooEarly(r)){msg.textContent="Inventory can't be submitted until "+invFull(invOpenDate(r.month))+".";msg.style.color=RED;return;}
   const by=($("#invBy")&&$("#invBy").value.trim())||"";if(!by){msg.textContent="Enter your name in “Completed by”.";msg.style.color=RED;$("#invBy").focus();return;}
   const counted=Object.keys(r.items||{}).length;if(counted<5){msg.textContent="Count at least a few items before submitting.";msg.style.color=RED;return;}
   const gl=r.items&&r.items.gloves;if(gl&&gl.need>0&&!r.extras.glove_size){msg.textContent="Pick a glove size (S, M or L).";msg.style.color=RED;return;}

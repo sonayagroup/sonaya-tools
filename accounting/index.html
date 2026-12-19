@@ -112,7 +112,11 @@ details.notes ul{margin:8px 0 0;padding:10px 14px 10px 32px;background:#fff;bord
 .uplist{margin:10px 0 0;padding:0;list-style:none;font-size:13px}.uplist li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #eef1f4}
 .subsw{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0 0 12px}.subsw .lbl{font-size:12.5px;color:var(--ink2);font-weight:600;margin-right:4px}.subsw button{border:1px solid #d6dbe2;background:#fff;border-radius:999px;padding:5px 14px;font-size:13px;cursor:pointer;color:var(--navy);font-weight:600}.subsw button.on{background:var(--navy);color:#fff;border-color:var(--navy)}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:flex-start;justify-content:center;z-index:60;padding:40px 16px;overflow:auto}
-.modal .box{background:#fff;border-radius:12px;padding:22px 24px;width:min(720px,100%);box-shadow:0 8px 32px rgba(0,0,0,.18)}
+.modal .boxwrap{position:relative;width:min(720px,100%)}
+.modal .box{background:#fff;border-radius:12px;padding:22px 24px;width:100%;box-sizing:border-box;box-shadow:0 8px 32px rgba(0,0,0,.18)}
+.modal .mclose{position:sticky;top:8px;float:right;margin:8px 8px -44px 0;z-index:2;width:34px;height:34px;border-radius:50%;border:1px solid #d0d5dd;background:#fff;font-size:22px;line-height:30px;color:#344054;cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.modal .mclose:hover{background:#f2f4f7}
+.modal .seg{flex-wrap:wrap}
 .modal h2{color:var(--navy);font-size:17px}
 .hidden{display:none!important}
 .foot{text-align:center;color:#a0a7b1;font-size:12px;padding:10px 0 30px}
@@ -183,7 +187,6 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
   <a class="brand" href="../"><img src="../cam/sonaya-logo.png" alt="Sonaya Group"><span class="t"><b>Accounting</b><small id="whoami"></small></span></a>
   <label class="pick">Company<select id="selCompany"><option value="">All companies</option></select></label>
   <button class="btn sm primary" id="btnUpload" title="Invoices from a vendor portal, or DoorDash / Uber Eats / Grubhub / ezCater / Olo payout reports">⬆ Upload</button>
-  <button class="btn sm" id="btnFileOnly" title="Drop invoices that only need to be saved in Google Drive – no QuickBooks entry and no credit card journal row">📁 File only</button>
   <button class="btn sm" id="btnRefresh">Refresh</button>
   <button class="btn sm" id="btnSignOut">Sign out</button>
 </div>
@@ -206,7 +209,7 @@ kbd{background:#eef1f4;border:1px solid #d5dbe2;border-bottom-width:2px;border-r
   <section id="tab-cam" class="hidden"></section>
   <div class="foot" id="syncFoot">© 2026 Sonaya Group LLC · Internal use only</div>
 </main>
-<div class="modal" id="modal"><div class="box" id="modalBox"></div></div>
+<div class="modal" id="modal"><div class="boxwrap"><button type="button" class="mclose" id="modalX" title="Close (Esc)" aria-label="Close">×</button><div class="box" id="modalBox"></div></div></div>
 <div class="toast" id="toast"></div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <script>
@@ -404,7 +407,7 @@ async function openUpload(preFiles, startKind) {
   opts += '</optgroup>';
   const payAlerts = (S.items || []).filter(x => x.status === 'open' && x.kind === 'missing_in_qbo' && /doordash|uber|grubhub|ez ?cater|payoneer|olo/i.test(x.description || ''));
   openModal(`<h2 style="margin-top:0">Upload</h2>
-    <div class="seg" style="display:flex;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button><button class="btn sm" id="upKindAmex">AMEX statement</button><button class="btn sm" id="upKindBank">Bank statement</button><button class="btn sm" id="upKindCard">Paid by card</button><button class="btn sm" id="upKindFile">File only (no entry)</button></div>
+    <div class="seg" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button><button class="btn sm" id="upKindAmex">AMEX statement</button><button class="btn sm" id="upKindBank">Bank statement</button><button class="btn sm" id="upKindCard">Paid by card</button><button class="btn sm" id="upKindFile">File only (no entry)</button></div>
     <p class="hint" id="upHint">For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.</p>
     ${payAlerts.length ? `<div class="note warn" id="upPayAlerts" style="margin-bottom:8px"><b>Payout reports Claude is waiting for:</b><ul style="margin:4px 0 0 18px">${payAlerts.map(a => `<li>${esc(a.description || '')} · ${fmtD(a.txn_date)} · ${money(a.amount)}</li>`).join('')}</ul></div>` : ''}
     <div class="form"><label class="wide" id="upPlatWrap" style="display:none">Which platform?<select id="upPlat"><option value="">Pick one…</option><option>DoorDash</option><option>Uber Eats</option><option>Grubhub</option><option>ezCater</option><option>Olo</option></select></label>
@@ -483,7 +486,6 @@ async function deleteUpload(id) {
   toast(status === 'deleted' ? 'Deleted — it will not be picked up' : 'Marked for deletion — Claude will remove it from Invoice Staging', 4000);
   loadRecentUploads(); }
 $('btnUpload').onclick = () => openUpload();
-$('btnFileOnly').onclick = () => openUpload(null, 'file');
 // Dropping a file anywhere on the page (while signed in) opens the upload box with it.
 document.addEventListener('dragover', e => { if (S.me && e.dataTransfer && [...e.dataTransfer.types].includes('Files')) e.preventDefault(); });
 document.addEventListener('drop', e => { if (!S.me || !e.dataTransfer || !e.dataTransfer.files.length) return; if (e.target.closest && e.target.closest('#upDrop')) return; e.preventDefault(); if ($('upDrop')) return; openUpload(e.dataTransfer.files); });
@@ -978,6 +980,7 @@ async function renderUsers() {
 function confirmInline(b) { if (b.dataset.armed) return true; b.dataset.armed = '1'; b.textContent = 'Click again to confirm'; setTimeout(() => { if (b.isConnected) { delete b.dataset.armed; b.textContent = 'Switch off'; } }, 4000); return false; }
 
 // Escape closes any open dialog
+$('modalX').onclick = () => { if (modalDirty() && !confirm('Close this window? What you typed will be lost.')) return; closeModal(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('modal').style.display === 'flex') { e.preventDefault(); if (modalDirty() && !confirm('Close this window? What you typed will be lost.')) return; closeModal(); } });
 // header height for the sticky focus bar + back-to-top button
 const setHH = () => { const h = document.querySelector('header'); if (h) document.documentElement.style.setProperty('--hh', h.offsetHeight + 'px'); };

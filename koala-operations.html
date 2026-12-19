@@ -722,6 +722,11 @@ svg text { fill: var(--text-secondary); font-family: system-ui, -apple-system, s
 .admin-role-admin { color: var(--brand-teal); background: rgba(52,168,83,.12); }
 .admin-role-viewer { color: var(--text-secondary); background: var(--surface-page); }
 .admin-status-active { color: var(--status-good); font-weight: 600; }
+.tab-btn.area-off { display: none !important; }
+.ar-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; margin: 10px 0 4px; text-align: left; }
+.ar-grid label { display: flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+.ar-quick { display: flex; gap: 12px; font-size: 12px; margin-top: 6px; }
+.ar-quick a { color: var(--brand-teal); cursor: pointer; }
 .admin-status-inactive { color: var(--status-critical); font-weight: 600; }
 /* ---- Front Office tab (2026-11-14, redesigned) ---- */
 #officeRoot { --of-gap: 14px; }
@@ -1511,7 +1516,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
 
 <nav class="tab-bar">
   <button class="tab-btn active" data-tab="sales">Sales Performance</button>
-  <button class="tab-btn" data-tab="financial" id="finTabBtn" style="display:none;">Financial Snapshot</button>
+  <button class="tab-btn" data-tab="financial" id="finTabBtn">Financial Snapshot</button>
   <button class="tab-btn" data-tab="crm">CRM Pipeline</button>
   <button class="tab-btn" data-tab="standup">Stand-up</button>
   <button class="tab-btn" data-tab="l10" id="l10TabBtn" style="display:none;">L10</button>
@@ -1783,8 +1788,8 @@ button.su-chip:hover { border-color: var(--brand-teal); }
     </div>
     <div class="store-table-wrap">
       <table class="store-table" id="adminUsersTable">
-        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Follow-up emails</th><th>Added</th><th></th></tr></thead>
-        <tbody id="adminUsersTbody"><tr><td colspan="7" class="modal-status">Loading users…</td></tr></tbody>
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Follow-up emails</th><th>Areas</th><th>Added</th><th></th></tr></thead>
+        <tbody id="adminUsersTbody"><tr><td colspan="8" class="modal-status">Loading users…</td></tr></tbody>
       </table>
     </div>
   </div>
@@ -2006,12 +2011,11 @@ async function handleAuthedSession(session) {
       : "This account isn't set up for this dashboard yet. Contact Pranav for access.");
     return false;
   }
-  currentUser = { id: row.id, email: row.email, name: row.name || row.email, role: row.role };
+  currentUser = { id: row.id, email: row.email, name: row.name || row.email, role: row.role, areas: Array.isArray(row.areas) ? row.areas : null };
   updateCrmAuthHeaders(session.access_token);
   document.getElementById('currentUserBadge').textContent = currentUser.name + (currentUser.role === 'admin' ? ' · Admin' : '');
   document.getElementById('manageUsersTabBtn').style.display = currentUser.role === 'admin' ? '' : 'none';
-  document.getElementById('finTabBtn').style.display = finAllowed() ? '' : 'none';
-  if (!finAllowed() && document.getElementById('tab-financial').classList.contains('active')) document.querySelector('.tab-btn[data-tab="sales"]').click();
+  applyAreaAccess();
   showApp();
   return true;
 }
@@ -2082,12 +2086,49 @@ function adminRoleBadge(role) {
   return `<span class="admin-role-badge admin-role-${role}">${role}</span>`;
 }
 
+/* ---- Per-user area access (Pranav 12/19): Manage Users → Areas → Edit picks which tabs each login sees.
+   koala_dashboard_users.areas = null means every area. Manage Users itself stays admin-only by role. ---- */
+const KOALA_AREAS = [['sales', 'Sales Performance'], ['financial', 'Financial Snapshot'], ['crm', 'CRM Pipeline'], ['standup', 'Stand-up'], ['l10', 'L10'], ['office', 'Front Office'], ['training', 'Training'], ['fieldops', 'Field Ops'], ['contacts', 'Contacts'], ['timeoff', 'Time Off & Pay']];
+function userCanArea(a) { return !!currentUser && (!Array.isArray(currentUser.areas) || currentUser.areas.includes(a)); }
+function applyAreaAccess() {
+  KOALA_AREAS.forEach(([k]) => { const b = document.querySelector(`.tab-btn[data-tab="${k}"]`); if (b) b.classList.toggle('area-off', !userCanArea(k)); });
+  const act = document.querySelector('.tab-btn.active');
+  if (act && act.classList.contains('area-off')) {
+    const first = [...document.querySelectorAll('.tab-btn[data-tab]')].find(b => !b.classList.contains('area-off') && getComputedStyle(b).display !== 'none');
+    if (first) first.click(); else { act.classList.remove('active'); document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active')); }
+  }
+}
+function adminAreasLabel(u) {
+  if (!Array.isArray(u.areas)) return 'All';
+  const n = u.areas.filter(a => KOALA_AREAS.some(([k]) => k === a)).length;
+  return n === KOALA_AREAS.length ? 'All' : n + ' of ' + KOALA_AREAS.length;
+}
+let ADMIN_USERS = [];
+async function handleAdminEditAreas(userId) {
+  const u = ADMIN_USERS.find(x => x.id === userId); if (!u) return;
+  const cur = Array.isArray(u.areas) ? u.areas : KOALA_AREAS.map(([k]) => k);
+  const box = document.createElement('div');
+  box.innerHTML = `<div style="font-size:13px;color:var(--text-secondary)">Tabs <b>${crmEsc(u.name || u.email)}</b> can open. L10 and Training also still need them on those lists.</div>
+    <div class="ar-grid">${KOALA_AREAS.map(([k, l]) => `<label><input type="checkbox" value="${k}" ${cur.includes(k) ? 'checked' : ''}> ${crmEsc(l)}</label>`).join('')}</div>
+    <div class="ar-quick"><a data-q="all">Select all</a><a data-q="none">Clear all</a></div>`;
+  box.querySelectorAll('.ar-quick a').forEach(a => a.onclick = () => box.querySelectorAll('input').forEach(i => i.checked = a.dataset.q === 'all'));
+  if (!(await uiDialog({ title: 'Areas', body: box, ok: 'Save', cancel: 'Cancel' }))) return;
+  const picked = [...box.querySelectorAll('input:checked')].map(i => i.value);
+  const areas = picked.length === KOALA_AREAS.length ? null : picked;
+  try {
+    await callAdminUsersEdge('update', { body: { user_id: userId, areas } });
+    if (userId === currentUser.id) { currentUser.areas = areas; applyAreaAccess(); }
+    await renderAdminUsersTab();
+  } catch (err) { uiAlert('Could not update areas: ' + err.message); }
+}
+
 async function renderAdminUsersTab() {
   const tbody = document.getElementById('adminUsersTbody');
-  tbody.innerHTML = `<tr><td colspan="7" class="modal-status">Loading users…</td></tr>`;
+  tbody.innerHTML = `<tr><td colspan="8" class="modal-status">Loading users…</td></tr>`;
   try {
     const { users } = await callAdminUsersEdge('list');
-    if (!users.length) { tbody.innerHTML = `<tr><td colspan="7" class="modal-status">No users yet.</td></tr>`; return; }
+    ADMIN_USERS = users || [];
+    if (!users.length) { tbody.innerHTML = `<tr><td colspan="8" class="modal-status">No users yet.</td></tr>`; return; }
     tbody.innerHTML = users.map(u => {
       const isSelf = u.id === currentUser.id;
       const created = u.created_at ? new Date(u.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '—';
@@ -2107,12 +2148,13 @@ async function renderAdminUsersTab() {
         <td>${adminRoleBadge(u.role)}</td>
         <td>${statusHtml}</td>
         <td style="white-space:nowrap;">${notifyHtml}</td>
+        <td style="white-space:nowrap;">${adminAreasLabel(u)} <button class="crm-btn crm-btn-secondary" style="padding:3px 8px;font-size:11.5px;margin-left:6px;" onclick="handleAdminEditAreas('${u.id}')">Edit</button></td>
         <td>${created}</td>
         <td style="white-space:nowrap;">${actions}</td>
       </tr>`;
     }).join('');
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="7" class="modal-status">Could not load users: ${crmEsc(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" class="modal-status">Could not load users: ${crmEsc(err.message)}</td></tr>`;
   }
 }
 
@@ -4128,9 +4170,7 @@ async function loadLiveCurrentMonthProxy() {
   renderFinancialTab();
 }
 
-// Financial Snapshot is limited to these logins (Pranav 12/19): Jacob, Pranav, Mark, Alejandra.
-const FIN_ALLOWED = new Set(['jmartin@koalainsulation.com','maragon@koalainsulation.com','aguerrero@koalainsulation.com','pranav@sonayagroup.com','pranav12@gmail.com']);
-function finAllowed() { return !!(currentUser && FIN_ALLOWED.has(String(currentUser.email || '').toLowerCase())); }
+function finAllowed() { return userCanArea('financial'); }
 function renderFinancialTab() {
   if (!finAllowed()) return;
   renderFinYearToggle();

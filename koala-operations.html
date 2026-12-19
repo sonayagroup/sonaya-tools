@@ -248,6 +248,13 @@ body {
 }
 .connection-banner.connected { background: var(--status-good-bg); color: var(--status-good); border-color: rgba(12,163,12,0.18); }
 .banner-icon { font-size: 14px; }
+/* Pull from ServiceMinder (admins, 2026-12-19) */
+.sm-pull { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: -8px 0 20px; }
+.sm-pull[hidden] { display: none; }
+.sm-pull .of-btn[disabled] { opacity: .7; cursor: default; }
+.sm-pull-msg { font-size: 12.5px; color: var(--text-muted); line-height: 1.4; }
+.sm-pull-msg.bad { color: var(--delta-down-bad); }
+.sm-pull-msg.good { color: var(--delta-up-good); }
 .kpi-summary {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 24px;
 }
@@ -1542,6 +1549,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
       <span class="banner-icon">&#10003;</span>
       <span>Loading live ServiceMinder data…</span>
     </div>
+    <div class="sm-pull" id="smPullBar" hidden></div>
 
     <div class="section-title">Revenue Pacing <span class="section-title-sub" id="pacingSectionSub">— MTD = ServiceMinder invoiced so far this month + this month's scheduled installs not yet invoiced; QTD/YTD = invoiced. Plus on-the-books (accepted proposals since May 2026, not yet completed) vs the 2026 budget. Click MTD, QTD or "On the Books" to see which jobs are included.</span></div>
     <div class="callout-row" id="pacingRow"></div>
@@ -3362,7 +3370,68 @@ function repDrillHtml(rows, rangeLabel) {
     </div></div>`;
 }
 
+/* ---- Pull from ServiceMinder (admins only, 2026-12-19, per Pranav) ----
+   ServiceMinder data refreshes on its own every few minutes, but only Mon–Fri 7am–5pm Mountain. This button
+   lets an admin pull right now (e.g. jobs booked on a Saturday): proposals + install calendar, then this
+   month's / quarter's / year's invoices, all with &force=1 and the admin's own login (serviceminder-revenue
+   ignores force=1 from anyone who isn't an active admin). Then the Sales tab reloads from the fresh copies,
+   and the Sales TV picks them up on its next refresh. */
+let smPull = { status: 'idle' };
+function renderSmPull() {
+  const el = document.getElementById('smPullBar'); if (!el) return;
+  const admin = !!(currentUser && currentUser.role === 'admin');
+  el.hidden = !admin; if (!admin) return;
+  const p = smPull;
+  const t = (d) => d ? new Date(d).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '—';
+  let msg, cls = '';
+  if (p.status === 'running') msg = `Pulling ${crmEsc(p.step || '')} from ServiceMinder… ${Math.floor((Date.now() - p.startedAt) / 1000)}s. Usually 1–2 minutes — you can keep using the dashboard.`;
+  else if (p.status === 'done') { cls = 'good'; msg = `&#10003; Pulled at ${t(p.doneAt)} — proposals as of ${t(p.proposalsAt)}, install calendar as of ${t(p.appointmentsAt)}, invoices as of ${t(p.doneAt)}.${p.note ? ' ' + crmEsc(p.note) : ''}`; }
+  else if (p.status === 'error') { cls = 'bad'; msg = `The pull didn’t finish: ${crmEsc(p.error)}. The dashboard is showing the last saved copy — try again in a minute.`; }
+  else msg = 'ServiceMinder updates here on its own every few minutes, weekdays 7am–5pm. Booked or invoiced something after hours? Pull it now.';
+  el.innerHTML = `<button type="button" class="of-btn primary" ${p.status === 'running' ? 'disabled' : ''} onclick="runSmPull()">${p.status === 'running' ? 'Pulling…' : '&#8635; Pull from ServiceMinder'}</button><span class="sm-pull-msg ${cls}">${msg}</span>`;
+}
+async function runSmPull() {
+  if (smPull.status === 'running') return;
+  const { data: { session } } = await sbClient.auth.getSession();
+  if (!session) { smPull = { status: 'error', error: 'please sign in again' }; renderSmPull(); return; }
+  const call = async (params) => {
+    const r = await fetch(`${SM_EDGE_BASE}?${new URLSearchParams({ ...params, force: '1' })}`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+    let b; try { b = await r.json(); } catch (e) { throw new Error('unexpected response from ServiceMinder'); }
+    if (!r.ok || b.error) throw new Error(b.error || `HTTP ${r.status}`);
+    return b;
+  };
+  smPull = { status: 'running', startedAt: Date.now(), step: 'proposals and the install calendar' };
+  renderSmPull();
+  const tick = setInterval(renderSmPull, 1000);
+  const notes = [];
+  try {
+    // Proposals take 1–2 minutes inside ServiceMinder; a call that runs out of time hands the download to the next one.
+    const props = (async () => {
+      for (let i = 0; i < 4; i++) { const r = await call({ report: 'onthebooks', refresh: '1' }); if (!r.pending) return r; }
+      throw new Error('ServiceMinder is still preparing the proposals');
+    })();
+    const appts = call({ report: 'appointments', refresh: '1' })
+      .then((r) => { if (r.pending) notes.push('The install calendar was still loading in ServiceMinder, so it may be a few minutes behind.'); return r; })
+      .catch((e) => { notes.push(`The install calendar didn’t update (${e.message}).`); return null; });
+    await Promise.all([props, appts]);
+    smPull.step = 'invoices';
+    const q = computePresetRange('quarter'), y = computePresetRange('year');
+    const [mtd] = await Promise.all([
+      call({ report: 'mtdrevenue' }),
+      call({ report: 'pacing', from: q.from, through: q.through }),
+      call({ report: 'pacing', from: y.from, through: y.through }),
+    ]);
+    smPull = { status: 'done', doneAt: Date.now(), proposalsAt: mtd.proposalsAsOf, appointmentsAt: mtd.appointmentsAsOf, note: notes.join(' ') };
+  } catch (e) {
+    smPull = { status: 'error', error: e.message };
+  }
+  clearInterval(tick);
+  renderSmPull();
+  loadLiveProposalsSummary(); loadLiveRevenueTiles(); loadNextMonthOnBooks(); refreshSalesRangeDefault();
+}
+
 function renderSalesTab() {
+  renderSmPull();
   const r = dataStore.revenue;
   const liveRev = liveRevenue.status === 'ready' ? liveRevenue : null;
   const liveProp = liveProposals.status === 'ready' ? liveProposals : null;

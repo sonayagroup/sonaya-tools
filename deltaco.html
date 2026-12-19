@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.19d -->
+<!-- v2026.12.19e -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -19715,7 +19715,7 @@ const WR_KPIS = [
   { k: 'dsp', l: 'DSP Errors' },
   { k: 'voids', l: 'Overrings / Voids' },
 ];
-const WR = { wk: null, row: null, comments: {}, intro: null, model: null, recips: null, unchecked: new Set(), saveT: null, saving: false, sendArm: 0, loadedWk: null };
+const WR = { wk: null, row: null, comments: {}, intro: null, model: null, recips: null, unchecked: new Set(), saveT: null, saving: null, sendArm: 0, loadedWk: null, dirty: new Set(), resetStores: new Set(), resetAll: false, introDirty: false };
 
 function wrEsc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function wrCanEdit() { return !!(currentPerms && currentPerms.is_active && ['owner', 'area_manager'].includes(currentPerms.role)); }
@@ -19883,9 +19883,11 @@ async function wrOpen() {
   if (!sel.options.length) {
     const weeks = getWedTueWeeks();
     sel.innerHTML = weeks.map(w => '<option value="' + w.weekEnd + '">' + wrFiscal(w.weekEnd) + ' · ' + wrMD(w.weekStart) + ' – ' + wrMD(w.weekEnd) + '</option>').join('');
-    sel.onchange = () => wrLoadWeek(sel.value);
+    sel.onchange = async () => { const v = sel.value; await wrFlush(); wrLoadWeek(v); };
   }
-  if (typeof cateringLoad === 'function') { try { cateringLoad(); } catch (e) {} }
+  if (typeof cateringLoad === 'function' && !(typeof CATER !== 'undefined' && CATER.loaded)) {
+    try { Promise.resolve(cateringLoad()).then(() => { if (WR.model) { WR.model = wrBuildModel(WR.model.weekEnd); wrSyncInputs(); } }).catch(() => {}); } catch (e) {}
+  }
   document.getElementById('wrEditBar').hidden = !wrCanEdit(); document.getElementById('wrSendCard').hidden = !wrCanEdit();
   document.getElementById('wrReadOnly').hidden = wrCanEdit();
   if (sel.value && WR.loadedWk !== sel.value) await wrLoadWeek(sel.value);
@@ -19893,6 +19895,7 @@ async function wrOpen() {
 }
 async function wrLoadWeek(wk) {
   WR.wk = wk; WR.loadedWk = wk; WR.comments = {}; WR.intro = null; WR.row = null; WR.sendArm = 0;
+  WR.dirty = new Set(); WR.resetStores = new Set(); WR.resetAll = false; WR.introDirty = false;
   WR.model = wrBuildModel(wk);
   wrRender();
   try {
@@ -19912,16 +19915,55 @@ function wrQueueSave() {
   wrSetStatus('Unsaved changes…');
   clearTimeout(WR.saveT); WR.saveT = setTimeout(wrSave, 1200);
 }
+function wrPending() { return !!(WR.saveT || WR.dirty.size || WR.resetStores.size || WR.resetAll || WR.introDirty); }
+async function wrFlush() { if (WR.saving) await WR.saving; if (wrPending()) await wrSave(); }
+function wrClean(c) { Object.keys(c).forEach(sid => { Object.keys(c[sid] || {}).forEach(k => { const e = c[sid][k]; if (!e || (e.c == null && !e.r)) delete c[sid][k]; }); if (!Object.keys(c[sid] || {}).length) delete c[sid]; }); return c; }
+// Saves only what this person changed, merged into the latest saved draft, so two editors don't overwrite each other.
 async function wrSave() {
-  clearTimeout(WR.saveT);
-  const body = { week_ending: WR.wk, intro: WR.intro, comments: WR.comments, updated_by: (currentPerms && (currentPerms.name || currentPerms.email)) || null, updated_at: new Date().toISOString() };
+  clearTimeout(WR.saveT); WR.saveT = null;
+  if (WR.saving) { await WR.saving; if (!wrPending()) return; }
+  const wk = WR.wk; if (!wk) return;
+  const dirty = [...WR.dirty], resetStores = [...WR.resetStores], resetAll = WR.resetAll, introDirty = WR.introDirty;
+  const local = JSON.parse(JSON.stringify(WR.comments)), intro = WR.intro;
+  WR.dirty = new Set(); WR.resetStores = new Set(); WR.resetAll = false; WR.introDirty = false;
   wrSetStatus('Saving…');
-  try {
-    const res = await sbFetch('dt_recap_report?on_conflict=week_ending', { method: 'POST', body: JSON.stringify(body), prefer: 'resolution=merge-duplicates,return=representation' });
-    if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (await res.text()).slice(0, 120));
-    const rows = await res.json(); if (rows && rows[0]) WR.row = rows[0];
-    wrSetStatus('Draft saved ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
-  } catch (e) { console.error('[RecapReport] save', e); wrSetStatus('Couldn’t save the draft — ' + e.message, true); }
+  WR.saving = (async () => {
+    try {
+      // the database merges these changes into the latest draft in one locked step (dt_recap_save)
+      const set = {}, del = [];
+      dirty.forEach(key => { const [sid, k] = key.split('|'); const v = local[sid] && local[sid][k];
+        if (v && (v.c != null || v.r)) { set[sid] = set[sid] || {}; set[sid][k] = { ...(v.c != null ? { c: v.c } : {}), ...(v.r ? { r: v.r } : {}) }; del.push(key); } else del.push(key); });
+      const args = { p_week: wk, p_set: set, p_del: del, p_reset_stores: resetStores, p_reset_all: resetAll, p_intro: introDirty ? intro : null, p_intro_set: introDirty, p_by: (currentPerms && (currentPerms.name || currentPerms.email)) || null };
+      const res = await sbFetch('rpc/dt_recap_save', { method: 'POST', body: JSON.stringify(args) });
+      if (!res.ok) throw new Error('HTTP ' + res.status + ' ' + (await res.text()).slice(0, 120));
+      const saved = await res.json(); const merged = (saved && saved.comments) || {}; const body = { intro: saved ? saved.intro : null };
+      if (WR.wk === wk) {
+        if (saved) WR.row = saved;
+        // take in other editors' changes without touching anything edited here since this save started
+        const mine = new Set([...WR.dirty]);
+        const next = JSON.parse(JSON.stringify(merged));
+        mine.forEach(key => { const [sid, k] = key.split('|'); const v = WR.comments[sid] && WR.comments[sid][k]; if (v) { next[sid] = next[sid] || {}; next[sid][k] = v; } else if (next[sid]) delete next[sid][k]; });
+        WR.comments = wrClean(next);
+        if (!WR.introDirty) WR.intro = body.intro;
+        wrSyncInputs();
+        wrSetStatus('Draft saved ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+      }
+    } catch (e) {
+      console.error('[RecapReport] save', e);
+      if (WR.wk === wk) { dirty.forEach(k => WR.dirty.add(k)); resetStores.forEach(k => WR.resetStores.add(k)); WR.resetAll = WR.resetAll || resetAll; WR.introDirty = WR.introDirty || introDirty; }
+      wrSetStatus('Couldn’t save the draft — ' + e.message, true);
+    } finally { WR.saving = null; }
+  })();
+  return WR.saving;
+}
+// refresh fields that aren't being typed in, so other editors' saved comments show up
+function wrSyncInputs() {
+  if (!WR.model) return;
+  const act = document.activeElement;
+  document.querySelectorAll('#wrStores textarea.wr-c').forEach(t => { if (t === act) return; const r = wrRow(t.dataset.s, t.dataset.k); if (t.value !== r.comment) { t.value = r.comment; wrGrow(t); } t.classList.toggle('wr-edited', r.edited); });
+  document.querySelectorAll('#wrStores select.wr-sel').forEach(sl => { if (sl === act) return; const r = wrRow(sl.dataset.s, sl.dataset.k); if (sl.value !== r.rating) { sl.value = r.rating; sl.className = 'wr-sel ' + wrPillCls(r.rating); } });
+  const intro = document.getElementById('wrIntro'); if (intro !== act) { const v = WR.intro != null ? WR.intro : wrAutoIntro(WR.model); if (intro.value !== v) { intro.value = v; wrGrow(intro); } }
+  wrRenderGrid();
 }
 function wrSendMsg(t, err) { const el = document.getElementById('wrSendMsg'); if (el) { el.textContent = t; el.classList.toggle('wr-err', !!err); } }
 function wrSetStatus(t, err) { const el = document.getElementById('wrStatus'); if (el) { el.textContent = t; el.classList.toggle('wr-err', !!err); } }
@@ -19985,9 +20027,9 @@ function wrRender() {
         (edit ? '<textarea class="wr-c' + (r.edited ? ' wr-edited' : '') + '" rows="1" data-s="' + s.id + '" data-k="' + k.k + '">' + wrEsc(r.comment) + '</textarea>' : '<div class="wr-ctext">' + wrEsc(r.comment) + '</div>') + '</td></tr>'; }).join('') +
     '</tbody></table></div></section>').join('');
   const root = document.getElementById('wrStores');
-  root.querySelectorAll('textarea.wr-c').forEach(t => { wrGrow(t); t.oninput = () => { wrGrow(t); const c = (WR.comments[t.dataset.s] = WR.comments[t.dataset.s] || {}); (c[t.dataset.k] = c[t.dataset.k] || {}).c = t.value; t.classList.add('wr-edited'); wrQueueSave(); }; });
-  root.querySelectorAll('select.wr-sel').forEach(sl => sl.onchange = () => { const c = (WR.comments[sl.dataset.s] = WR.comments[sl.dataset.s] || {}); const e = (c[sl.dataset.k] = c[sl.dataset.k] || {}); const auto = WR.model.stores.find(x => x.id === sl.dataset.s).rows[sl.dataset.k].rating; if (sl.value === auto) delete e.r; else e.r = sl.value; sl.className = 'wr-sel ' + wrPillCls(sl.value); wrRefreshGrid(); wrQueueSave(); });
-  root.querySelectorAll('[data-rebuild]').forEach(b => b.onclick = () => { delete WR.comments[b.dataset.rebuild]; wrRender(); wrQueueSave(); });
+  root.querySelectorAll('textarea.wr-c').forEach(t => { wrGrow(t); t.oninput = () => { wrGrow(t); const c = (WR.comments[t.dataset.s] = WR.comments[t.dataset.s] || {}); (c[t.dataset.k] = c[t.dataset.k] || {}).c = t.value; WR.dirty.add(t.dataset.s + '|' + t.dataset.k); t.classList.add('wr-edited'); wrQueueSave(); }; });
+  root.querySelectorAll('select.wr-sel').forEach(sl => sl.onchange = () => { const c = (WR.comments[sl.dataset.s] = WR.comments[sl.dataset.s] || {}); const e = (c[sl.dataset.k] = c[sl.dataset.k] || {}); const auto = WR.model.stores.find(x => x.id === sl.dataset.s).rows[sl.dataset.k].rating; if (sl.value === auto) delete e.r; else e.r = sl.value; WR.dirty.add(sl.dataset.s + '|' + sl.dataset.k); sl.className = 'wr-sel ' + wrPillCls(sl.value); wrRefreshGrid(); wrQueueSave(); });
+  root.querySelectorAll('[data-rebuild]').forEach(b => b.onclick = () => { const sid = b.dataset.rebuild; delete WR.comments[sid]; WR.resetStores.add(sid); WR.dirty.forEach(k => { if (k.startsWith(sid + '|')) WR.dirty.delete(k); }); wrRender(); wrQueueSave(); });
   wrSendLabel();
 }
 function wrRefreshGrid() { wrRenderGrid(); }
@@ -20002,14 +20044,14 @@ function wrGrow(t) { t.style.height = 'auto'; t.style.height = (t.scrollHeight +
 function wrInit() {
   const btn = document.querySelector('.tab-btn[data-tab="wrecap"]'); if (btn) btn.addEventListener('click', () => wrOpen());
   const intro = document.getElementById('wrIntro');
-  intro.addEventListener('input', () => { WR.intro = intro.value; wrGrow(intro); wrQueueSave(); });
-  document.getElementById('wrIntroReset').onclick = () => { WR.intro = null; wrRender(); wrQueueSave(); };
+  intro.addEventListener('input', () => { WR.intro = intro.value; WR.introDirty = true; wrGrow(intro); wrQueueSave(); });
+  document.getElementById('wrIntroReset').onclick = () => { WR.intro = null; WR.introDirty = true; wrRender(); wrQueueSave(); };
   document.getElementById('wrRebuildAll').onclick = (e) => {
     const b = e.currentTarget;
     if (!b.dataset.arm || Date.now() - +b.dataset.arm > 5000) { b.dataset.arm = Date.now(); b.textContent = 'Click again to redraft every comment'; setTimeout(() => { b.textContent = '↻ Rebuild all comments'; }, 5000); return; }
-    b.dataset.arm = ''; b.textContent = '↻ Rebuild all comments'; WR.comments = {}; WR.intro = null; wrRender(); wrQueueSave();
+    b.dataset.arm = ''; b.textContent = '↻ Rebuild all comments'; WR.comments = {}; WR.intro = null; WR.resetAll = true; WR.introDirty = true; WR.dirty = new Set(); WR.resetStores = new Set(); wrRender(); wrQueueSave();
   };
-  document.getElementById('wrSaveNow').onclick = () => wrSave();
+  document.getElementById('wrSaveNow').onclick = () => { WR.introDirty = WR.introDirty || false; wrSave(); };
   document.getElementById('wrRecalc').onclick = () => { if (!WR.wk) return; WR.model = wrBuildModel(WR.wk); wrRender(); wrSetStatus('Numbers refreshed from the dashboard data'); };
   document.getElementById('wrPreview').onclick = async () => {
     const box = document.getElementById('wrPrevBox'), fr = document.getElementById('wrFrame');
@@ -20019,7 +20061,7 @@ function wrInit() {
   };
   document.getElementById('wrTest').onclick = async () => {
     wrSendMsg('Sending a test to you…');
-    try { if (WR.saveT) await wrSave(); const j = await wrCallFn({ action: 'send', test: true, ...wrPayload() }); wrSendMsg(j.sent ? 'Test sent to ' + j.results[0].email : 'Test failed — ' + ((j.results || [])[0] || {}).error, !j.sent); }
+    try { await wrFlush(); const j = await wrCallFn({ action: 'send', test: true, ...wrPayload() }); wrSendMsg(j.sent ? 'Test sent to ' + j.results[0].email : 'Test failed — ' + ((j.results || [])[0] || {}).error, !j.sent); }
     catch (e) { wrSendMsg('Test failed — ' + e.message, true); }
   };
   document.getElementById('wrSend').onclick = async () => {
@@ -20027,7 +20069,7 @@ function wrInit() {
     if (!WR.sendArm || Date.now() - WR.sendArm > 6000) { WR.sendArm = Date.now(); wrSendLabel(); wrSendMsg('Check the comments and recipients, then click again to send.'); setTimeout(wrSendLabel, 6100); return; }
     WR.sendArm = 0; const b = document.getElementById('wrSend'); b.disabled = true; b.textContent = 'Sending…';
     try {
-      if (WR.saveT) await wrSave();
+      await wrFlush();
       const j = await wrCallFn({ action: 'send', emails, ...wrPayload() });
       const bad = (j.results || []).filter(r => !r.ok);
       wrSendMsg('Sent to ' + j.sent + ' of ' + emails.length + (bad.length ? '. Failed: ' + bad.map(r => r.email + ' (' + r.error + ')').join(', ') : '.'), !!bad.length);

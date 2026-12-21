@@ -66,6 +66,7 @@ tbody tr.clickrow{cursor:pointer}
 .footer{text-align:center;color:var(--muted);font-size:11.5px;margin-top:26px;line-height:1.7}
 .recap-grid{display:grid;gap:14px}
 .recap-q{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;box-shadow:var(--shadow)}
+.recap-q[hidden]{display:none!important}
 .recap-q label{display:block;font-weight:700;color:var(--blue-dk);font-size:13.5px;margin-bottom:7px}
 .recap-q textarea{width:100%;min-height:70px;border:1px solid var(--line);border-radius:7px;padding:9px 10px;font:inherit;font-size:13px;resize:vertical;background:#fcfdfe}
 .recap-q textarea:focus{outline:none;border-color:var(--blue);background:#fff}
@@ -1345,6 +1346,9 @@ body.gc-linksonly section.panel,body.gc-linksonly #gcTourBtn,body.gc-linksonly .
     <div class="recap-q"><label>What actionable items did you take this week to work on these metrics?</label><textarea id="q_actions"></textarea></div>
     <div class="recap-q"><label>Are schedules up to date and entered?</label><textarea id="q_schedules"></textarea></div>
     <div class="recap-q"><label>Are all stylists licenses posted and current with a color photo and is the current business license and establishment license posted?</label><select id="q_licenses_posted" style="width:100%;border:1px solid var(--line);border-radius:7px;padding:9px 10px;font:inherit;font-size:13px;background:#fcfdfe"><option value="">— Select —</option><option value="yes">Yes</option><option value="no">No</option></select></div>
+    <div class="recap-q" id="q_google_wrap" hidden><label id="q_google_lbl">Google rating</label>
+      <div style="display:flex;gap:10px;align-items:center;margin-bottom:8px;flex-wrap:wrap"><span style="font-size:13px">New 5-star reviews this week</span><input type="number" min="0" step="1" inputmode="numeric" id="q_google_new5" style="width:90px;border:1px solid var(--line);border-radius:7px;padding:8px 10px;font:inherit;font-size:13px;background:#fcfdfe"></div>
+      <textarea id="q_google_improve" placeholder="What are you doing to improve the rating?"></textarea></div>
   </div>
 </section>
 
@@ -1720,12 +1724,12 @@ function computeWTD(forWeekEnd){
 // --- Supabase recaps (read + upsert) ---
 function supaHeaders(extra){return Object.assign({apikey:SUPA_KEY,Authorization:"Bearer "+SUPA_KEY},extra||{});}
 function mapRecapRow(x){return {salonId:x.salon_id,weekEnding:x.week_ending,areaManager:x.area_manager,
-  actions:x.actions,schedules:x.schedules,licenses_posted:x.licenses_posted,cphdays:x.cphdays,stylistflags:x.stylistflags,
+  actions:x.actions,schedules:x.schedules,licenses_posted:x.licenses_posted,google_new5:x.google_new5,google_improve:x.google_improve,google_rating:x.google_rating,cphdays:x.cphdays,stylistflags:x.stylistflags,
   quality:x.quality,reach:x.reach,updatedBy:x.updated_by,updatedAt:x.updated_at,status:x.status||'final'};}
 function fetchRecaps(){ if(!supaReady())return Promise.resolve([]);
   return fetch(SUPA_URL+"/rest/v1/recaps?select=*",{headers:supaHeaders()}).then(r=>r.ok?r.json():[]).then(rows=>(rows||[]).map(mapRecapRow)).catch(()=>[]);}
 function upsertRecap(p){ if(!supaReady())return Promise.reject(new Error("Supabase not configured yet (add your URL + anon key)"));
-  const body={salon_id:p.salon,week_ending:p.week,area_manager:p.areaManager||"",actions:p.actions||"",schedules:p.schedules||"",licenses_posted:p.licenses_posted||"",cphdays:p.cphdays||"",stylistflags:p.stylistflags||"",quality:p.quality||"",reach:p.reach||"",updated_by:p.updatedBy||"",updated_at:new Date().toISOString(),status:p.status||"final"};
+  const body={salon_id:p.salon,week_ending:p.week,area_manager:p.areaManager||"",actions:p.actions||"",schedules:p.schedules||"",licenses_posted:p.licenses_posted||"",google_new5:p.google_new5==null||p.google_new5===""?null:+p.google_new5,google_improve:p.google_improve||null,google_rating:p.google_rating==null?null:p.google_rating,cphdays:p.cphdays||"",stylistflags:p.stylistflags||"",quality:p.quality||"",reach:p.reach||"",updated_by:p.updatedBy||"",updated_at:new Date().toISOString(),status:p.status||"final"};
   return fetch(SUPA_URL+"/rest/v1/recaps?on_conflict=salon_id,week_ending",{method:"POST",headers:supaHeaders({"Content-Type":"application/json",Prefer:"resolution=merge-duplicates,return=minimal"}),body:JSON.stringify(body)})
     .then(r=>{if(!r.ok)throw new Error("save failed ("+r.status+")");return {ok:true};});}
 
@@ -3225,6 +3229,7 @@ function renderRecap(){
   ["actions","schedules"].forEach(k=>{const el=$("#q_"+k);if(el)el.value=r[k]||"";});
   if(!r.schedules&&typeof gmRecapSchedText==="function"){const el=$("#q_schedules");if(el)el.value=gmRecapSchedText(id,wk);}
   const lpSel=$("#q_licenses_posted");if(lpSel)lpSel.value=r.licenses_posted||(typeof gmRecapLicDefault==="function"?gmRecapLicDefault(id,wk):"");
+  recapGoogleRender(id,r);
   const isDraft=r.status==='draft';
   $("#recapBanner").innerHTML=isDraft?'<div style="background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:8px">📝 <strong>Draft</strong> — this recap has not been finalized yet</div>':(r.status==='final'&&r.updatedAt?'<div style="background:#d1fae5;color:#065f46;padding:8px 12px;border-radius:6px;font-size:13px;margin-bottom:8px">✓ <strong>Finalized</strong> '+new Date(r.updatedAt).toLocaleString()+'</div>':'');
   $("#recapMsg").innerHTML=r.updatedAt?'<span style="color:var(--muted)">last saved '+new Date(r.updatedAt).toLocaleString()+(r.updatedBy?" by "+r.updatedBy:"")+(isDraft?" (draft)":"")+'</span>':"";
@@ -3232,6 +3237,14 @@ function renderRecap(){
 }
 $("#recapWeek").onchange=renderRecap;
 $("#recapSalonSel").onchange=function(){const ss=$("#salonSel");ss.value=this.value;ss.dispatchEvent(new Event("change"));}; // refreshes Detail/REPS/etc. too, not just the recap
+// Google rating question: shown when the salon is under 4.3 stars (or an answer was already saved for that week)
+const RECAP_G_MIN=4.3;
+function recapGoogleRating(id){const g=(typeof GRATE!=="undefined"&&GRATE[id])||null;return g&&isFinite(g[0])?g:null;}
+function recapGoogleNeeded(id,r){const g=recapGoogleRating(id);r=r||{};return (r.google_new5!=null&&r.google_new5!=="")||!!r.google_improve||(g!=null&&g[0]<RECAP_G_MIN);}
+function recapGoogleRender(id,r){const w=$("#q_google_wrap");if(!w)return;const need=recapGoogleNeeded(id,r);w.hidden=!need;
+  const g=recapGoogleRating(id);const rt=r&&r.google_rating!=null?Number(r.google_rating):(g?g[0]:null);
+  $("#q_google_lbl").textContent="Google rating is "+(rt!=null?rt.toFixed(1):"—")+" ⭐"+(g?" ("+g[1]+" reviews)":"")+" — below "+RECAP_G_MIN+". How many new 5-star reviews did the salon get this week, and what are you doing to improve?";
+  $("#q_google_new5").value=r&&r.google_new5!=null?r.google_new5:"";$("#q_google_improve").value=(r&&r.google_improve)||"";}
 function doRecapSave(status){
   const id=current,wk=$("#recapWeek").value;if(!wk){alert("Pick a week-ending date");return;}
   if(!buildOOS._ready){alert("Still loading standards data — please wait a moment and try again.");return;}
@@ -3242,6 +3255,9 @@ function doRecapSave(status){
     const labels={actions:"Actionable items",schedules:"Schedules up to date",licenses_posted:"Licenses posted & current"};
     ["actions","schedules"].forEach(k=>{const el=$("#q_"+k);if(!el.value.trim()){missing.push(labels[k]);el.classList.add('recap-missing');}});
     const lpEl=$("#q_licenses_posted");if(!lpEl.value){missing.push(labels.licenses_posted);lpEl.classList.add('recap-missing');}
+    if(!$("#q_google_wrap").hidden){const g5=$("#q_google_new5"),gi=$("#q_google_improve");
+      if(g5.value===""){missing.push("New 5-star Google reviews");g5.classList.add('recap-missing');}
+      if(!gi.value.trim()){missing.push("Plan to improve Google rating");gi.classList.add('recap-missing');}}
     document.querySelectorAll('#oosSection textarea[data-oos]').forEach(t=>{if(!t.value.trim()){missing.push((t.dataset.cat==="kpi"?"KPI explanation":"Stylist flag")+": "+t.dataset.key);t.classList.add('recap-missing');}});
     document.querySelectorAll('#oosSection select[data-yn]').forEach(s=>{if(!s.value){const lbl=(s.dataset.cat==="qc"?"Quality Connection":"REACH")+": "+s.dataset.key;missing.push(lbl);s.classList.add('recap-missing');}});
     if(missing.length){const first=document.querySelector('.recap-missing');if(first)first.scrollIntoView({behavior:'smooth',block:'center'});alert("Please fill out all fields before submitting.\n\nMissing:\n• "+missing.join("\n• "));return;}
@@ -3250,6 +3266,7 @@ function doRecapSave(status){
   const p={salon:id,week:wk,areaManager:"",updatedBy:"",status:status};
   ["actions","schedules"].forEach(k=>p[k]=$("#q_"+k).value);
   p.licenses_posted=$("#q_licenses_posted").value;
+  if(!$("#q_google_wrap").hidden){const v=$("#q_google_new5").value;p.google_new5=v===""?null:Math.max(0,Math.round(+v));p.google_improve=$("#q_google_improve").value.trim();const g=recapGoogleRating(id);p.google_rating=g?g[0]:null;}
   const oos=collectOOS();p.cphdays=oos.cphdays;p.stylistflags=oos.stylistflags;p.quality=oos.quality;p.reach=oos.reach;
   const m=$("#recapMsg");m.textContent="Saving…";m.style.color="var(--muted)";
   upsertRecap(p).then(j=>{if(j.ok){m.textContent=status==='draft'?"✓ Draft saved":"✓ Finalized";m.style.color=GREEN;loadRecaps().then(()=>renderRecap());}else{m.textContent="Error: "+(j.error||"save failed");m.style.color=RED;}}).catch(e=>{m.textContent="Error: "+e.message;m.style.color=RED;});
@@ -7321,7 +7338,7 @@ const INV_HOW={
   laundry:["jugs","jugs","200 oz jug"],toilet:["bottles","6-packs","6 bottles"],trash:["rolls of bags","cases","case of 320 bags"],
   spray_extra:["bottles","bottles",""],microfiber:["towels","packs",""],broom:["sets","sets",""],
   sanitizer:["refill jugs","jugs","67.6 oz jug"],finger:["boxes","boxes",""],gloves:["boxes","boxes","box of 200"],
-  pt_rest:["packs of towels","cases","case of 16 packs"],pt_break:["rolls","packs","15 rolls"],tp:["rolls","cases","case of 45 rolls"],
+  pt_rest:["packs of towels","cases","case of 16 packs"],pt_roll:["rolls","cases",""],pt_break:["rolls","packs","15 rolls"],tp:["rolls","cases","case of 45 rolls"],
   tissue:["boxes","cases","case of 30 boxes"],soap_rest:["refill bottles","2-packs","2 refills"],soap_break:["bottles","packs",""],
   bandaids:["boxes","boxes",""],mannequin:["heads","heads",""],candy:["bags","bags","500 pops"],
   sn_fruit:["single snacks","boxes","100 pk"],sn_velveeta:["cups","boxes",""],sn_kraft:["cups","boxes","12 pk"],sn_goldfish:["single bags","boxes",""],
@@ -7354,7 +7371,7 @@ const INV_SECS=[
   {k:"misc",t:"Misc Supplies",items:[
     {k:"sanitizer",n:"Hand sanitizer",v:"sams",id:"13953261756"},
     {k:"gloves",n:"Latex gloves",v:"sams",id:"13576172185",size:true},
-    {k:"pt_rest",n:"Paper towels for restroom (multifold)",v:"sams",id:"13763953249"},{k:"pt_break",n:"Paper towels for breakroom",v:"sams",id:"15390012477"},
+    {k:"pt_rest",n:"Paper towels for restroom (multifold)",v:"sams",id:"13763953249",hint:"Only if your restroom uses folded towels"},{k:"pt_roll",n:"Paper towels for restroom (hardwound rolls)",v:"amazon",url:"https://www.amazon.com/dp/B0040ZOMK0",hint:"Only if your restroom uses a roll towel dispenser"},{k:"pt_break",n:"Paper towels for breakroom",v:"sams",id:"15390012477"},
     {k:"tp",n:"Bath tissue",v:"sams",id:"13888920661"},{k:"tissue",n:"Facial tissue",v:"sams",id:"13900062156"},
     {k:"soap_rest",n:"Hand soap for restroom",v:"sams",id:"13869024218"},{k:"soap_break",n:"Hand soap refill for breakroom",v:"sams",id:"13952103236"},
     {k:"bandaids",n:"Bandaids",v:"sams",id:"13896170766"},{k:"candy",n:"Hard candy (Dum Dums)",v:"sams",id:"3080010049"},
@@ -7384,7 +7401,7 @@ const INV_SECS=[
   ].map(([l,n,id])=>({k:"bb_"+id,n:l+" · "+n,num:id,v:"mgr"}))}];
 // How long an order usually lasts, in days. Built from the salons' Sam's Club invoices (May 26 – Nov 6, 2026):
 // snacks / Dum Dums / laundry detergent are ordered about every month; paper goods every 2½–4 months; cleaners 3–6 months.
-const INV_CYCLE={candy:30,laundry:30,tp:75,pt_rest:75,gloves:90,soap_rest:90,pt_break:100,floor:100,soap_break:120,receipt:120,toilet:120,
+const INV_CYCLE={candy:30,laundry:30,tp:75,pt_rest:75,pt_roll:75,gloves:90,soap_rest:90,pt_break:100,floor:100,soap_break:120,receipt:120,toilet:120,
   tissue:135,sanitizer:90,glass:150,trash:150,paper:150,env_clasp:150,env_std:150,markers:150,disinfect:180,microfiber:180,broom:180,spray_extra:180,
   finger:180,bandaids:180,mannequin:180,stapler:365,deposit:548,whiteout:180}; // deposit slips: a pack of 600 lasts about 1.5 years (Pranav)
 function invCycle(k){if(INV_CYCLE[k])return INV_CYCLE[k];if(/^sn_/.test(k))return 30;return null;}
@@ -7426,7 +7443,7 @@ function invOOSList(row,title){const L=invOOSLines(row),K=invSkipLines(row).filt
 function invNeeded(row){const out=[];const it=(row&&row.items)||{};const ex=(row&&row.extras)||{};
   Object.keys(it).forEach(k=>{const d=INV_ITEM[k];const n=it[k]&&it[k].need;if(!d||!(n>0))return;
     let label=d.n;if(d.model)label+=" — "+(ex[d.model+"_model"]||"model ?");if(d.free&&it[k].txt)label+=" — "+it[k].txt;if(d.size)label+=" — size "+(ex.glove_size||"?");
-    out.push({k,ok:k,v:d.v,label,qty:n,oh:it[k].oh,add:!!it[k].added,id:d.id||"",num:d.num||"",sec:d.sec});});
+    out.push({k,ok:k,v:d.v,label,qty:n,oh:it[k].oh,add:!!it[k].added,id:d.id||"",num:d.num||"",url:d.url||"",sec:d.sec});});
   (ex.other||[]).forEach((o,i)=>{if(o&&(o.txt||o.num)&&o.need>0)out.push({k:"other",ok:"o"+i,v:o.v||((o.sec==="si"||o.sec==="backbar")?"mgr":"amazon"),label:o.txt||("Item #"+o.num),qty:o.need,oh:o.oh,req:o.sec==="snacks"&&!o.added_by,add:!!o.added_by,url:o.url||"",id:o.id||"",num:o.num||"",sec:o.sec||"other"});});
   return out;}
 
@@ -7671,7 +7688,7 @@ function invOrders(host){if(!INV.omonth)INV.omonth=gmToday()<=gmAdd(gmMonthStart
         +'<td class="io2-q"><b>'+esc(l.qty)+'</b>'+(w?'<i>'+esc(w[1])+'</i>':'')+'</td>'
         +'<td class="io2-it">'+esc(l.label)+(l.req?'<span class="io2-req">Manager request</span>':'')+(l.add?'<span class="io2-add">Added by you</span>'+(!ro&&!r.ordered_at?'<button class="io2-unadd" data-unadd="'+r.id+'|'+l.ok+'">undo</button>':''):'')+(w&&w[2]?'<span class="io2-pk">'+esc(w[2])+'</span>':'')+(rc&&rc.recent?'<span class="io2-warn">⚠ already ordered '+esc(invFull(rc.last))+(rc.hard?' · every 6 months only, next '+esc(invFull(rc.next)):'')+'</span>':'')+'</td>'
         +'<td>'+oh(l)+'</td>'
-        +'<td class="io2-id">'+(l.v==="sams"&&l.id?'<a href="'+esc(l.url||(INV_SAMS+l.id))+'" target="_blank" rel="noopener">'+esc(l.id)+' ↗</a>':l.num?'#'+esc(l.num):(l.req?'<span class="io2-nolink">no link</span>':''))+'</td>'
+        +'<td class="io2-id">'+(l.v==="sams"&&l.id?'<a href="'+esc(l.url||(INV_SAMS+l.id))+'" target="_blank" rel="noopener">'+esc(l.id)+' ↗</a>':l.url&&l.v!=="sams"&&l.k!=="other"?'<a href="'+esc(l.url)+'" target="_blank" rel="noopener">Amazon ↗</a>':l.num?'#'+esc(l.num):(l.req?'<span class="io2-nolink">no link</span>':''))+'</td>'
         +'<td class="io2-x">'+(ro?'':'<button class="io-x" data-oos="'+r.id+'|'+l.ok+'" title="Couldn’t get it — move to Out of stock">Out of stock</button><button class="io-x io-skip" data-skip="'+r.id+'|'+l.ok+'" title="Don’t order it this month — they have enough">Not needed</button>')+'</td></tr>';};
     const thead='<thead><tr><th></th><th>Order</th><th>Item</th><th>On hand</th><th>Item #</th><th></th></tr></thead>';
     if(r.extras&&r.extras.notes)h+='<div class="io-note"><b>Note from manager:</b> '+esc(r.extras.notes)+'</div>';

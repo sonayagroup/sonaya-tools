@@ -2106,25 +2106,39 @@ function applyAreaAccess() {
     if (first) first.click(); else { act.classList.remove('active'); document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active')); }
   }
 }
+// Koala Estimator App areas (Pranav 12/21): koala_dashboard_users.est_areas, null = role default (admins all six,
+// viewers Estimates / Builders & Clients / Job Costing). The Estimator and Pricing pages read them through
+// rpc koala_est_my_access, and Commissions + price-list apply are checked again in the database.
+const EST_AREAS = [['estimates', 'Estimates'], ['builders', 'Builders & Clients'], ['jobcost', 'Job Costing'], ['settings', 'Labor & Settings'], ['commissions', 'Commissions'], ['pricing', 'Pricing']];
+function estAreasOf(u) { return Array.isArray(u.est_areas) ? u.est_areas : (u.role === 'admin' ? EST_AREAS.map(([k]) => k) : ['estimates', 'builders', 'jobcost']); }
 function adminAreasLabel(u) {
-  if (!Array.isArray(u.areas)) return 'All';
-  const n = u.areas.filter(a => KOALA_AREAS.some(([k]) => k === a)).length;
-  return n === KOALA_AREAS.length ? 'All' : n + ' of ' + KOALA_AREAS.length;
+  let d;
+  if (!Array.isArray(u.areas)) d = 'All';
+  else { const n = u.areas.filter(a => KOALA_AREAS.some(([k]) => k === a)).length; d = n === KOALA_AREAS.length ? 'All' : n + ' of ' + KOALA_AREAS.length; }
+  const e = estAreasOf(u).filter(a => EST_AREAS.some(([k]) => k === a)).length;
+  return `${d} <span style="color:var(--text-muted);font-size:11.5px;">· Estimator ${e === EST_AREAS.length ? 'all' : e + '/' + EST_AREAS.length}</span>`;
 }
 let ADMIN_USERS = [];
 async function handleAdminEditAreas(userId) {
   const u = ADMIN_USERS.find(x => x.id === userId); if (!u) return;
   const cur = Array.isArray(u.areas) ? u.areas : KOALA_AREAS.map(([k]) => k);
+  const curEst = estAreasOf(u);
   const box = document.createElement('div');
   box.innerHTML = `<div style="font-size:13px;color:var(--text-secondary)">Tabs <b>${crmEsc(u.name || u.email)}</b> can open. L10 and Training also still need them on those lists.</div>
-    <div class="ar-grid">${KOALA_AREAS.map(([k, l]) => `<label><input type="checkbox" value="${k}" ${cur.includes(k) ? 'checked' : ''}> ${crmEsc(l)}</label>`).join('')}</div>
-    <div class="ar-quick"><a data-q="all">Select all</a><a data-q="none">Clear all</a></div>`;
-  box.querySelectorAll('.ar-quick a').forEach(a => a.onclick = () => box.querySelectorAll('input').forEach(i => i.checked = a.dataset.q === 'all'));
+    <div style="font-size:12px;font-weight:700;margin-top:12px;color:var(--text-primary)">Koala Dashboard</div>
+    <div class="ar-grid" data-grp="dash">${KOALA_AREAS.map(([k, l]) => `<label><input type="checkbox" value="${k}" ${cur.includes(k) ? 'checked' : ''}> ${crmEsc(l)}</label>`).join('')}</div>
+    <div class="ar-quick" data-grp="dash"><a data-q="all">Select all</a><a data-q="none">Clear all</a></div>
+    <div style="font-size:12px;font-weight:700;margin-top:14px;color:var(--text-primary)">Koala Estimator App</div>
+    <div class="ar-grid" data-grp="est">${EST_AREAS.map(([k, l]) => `<label><input type="checkbox" value="${k}" ${curEst.includes(k) ? 'checked' : ''}> ${crmEsc(l)}</label>`).join('')}</div>
+    <div class="ar-quick" data-grp="est"><a data-q="all">Select all</a><a data-q="none">Clear all</a></div>
+    <div style="font-size:11.5px;color:var(--text-muted);margin-top:6px;">Commissions and Pricing replace the old passwords — only people ticked here can open them.</div>`;
+  box.querySelectorAll('.ar-quick a').forEach(a => a.onclick = () => box.querySelectorAll(`.ar-grid[data-grp="${a.parentElement.dataset.grp}"] input`).forEach(i => i.checked = a.dataset.q === 'all'));
   if (!(await uiDialog({ title: 'Areas', body: box, ok: 'Save', cancel: 'Cancel' }))) return;
-  const picked = [...box.querySelectorAll('input:checked')].map(i => i.value);
+  const picked = [...box.querySelectorAll('.ar-grid[data-grp="dash"] input:checked')].map(i => i.value);
   const areas = picked.length === KOALA_AREAS.length ? null : picked;
+  const est_areas = [...box.querySelectorAll('.ar-grid[data-grp="est"] input:checked')].map(i => i.value);
   try {
-    await callAdminUsersEdge('update', { body: { user_id: userId, areas } });
+    await callAdminUsersEdge('update', { body: { user_id: userId, areas, est_areas } });
     if (userId === currentUser.id) { currentUser.areas = areas; applyAreaAccess(); }
     await renderAdminUsersTab();
   } catch (err) { uiAlert('Could not update areas: ' + err.message); }

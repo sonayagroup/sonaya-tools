@@ -10801,8 +10801,12 @@ let n=0;const iv=setInterval(()=>{n++;if(n>360){clearInterval(iv);return;}
 const PO={month:null,data:null};
 const poTag=m=>"[payout "+m+"]";
 const poMonthLbl=m=>{const [y,mo]=m.split("-");return new Date(+y,+mo-1,1).toLocaleString("en-US",{month:"long",year:"numeric"});};
-function poMatchName(n){const c=LV.contacts||[],nm=lvNorm(n);if(!nm)return n;const ex=c.find(x=>lvNorm(x.name)===nm);if(ex)return ex.name;
-  const pre=c.filter(x=>lvNorm(x.name).startsWith(nm+" "));return pre.length===1?pre[0].name:n;}
+// Same matching as the Estimator's "Finalize & push" (12/21): exact → first + last (middle initial / hyphenated last ok) →
+// first name only (unique, else the one plain "First Last"), so both screens land on the same Contacts name.
+function poMatchName(n){const c=(LV.contacts||[]).map(x=>x.name).filter(Boolean);const norm=x=>String(x||"").toLowerCase().replace(/[^a-z\s-]/g,"").replace(/\s+/g," ").trim();
+  const nn=norm(n);if(!nn)return n;const ex=c.find(x=>norm(x)===nn);if(ex)return ex;const t=nn.split(" "),f=t[0],l=t.length>1?t[t.length-1]:"";
+  if(l){const m=c.filter(x=>{const ct=norm(x).split(" "),cl=ct[ct.length-1];return ct[0]===f&&ct.length>1&&(cl===l||cl.startsWith(l+"-"));});return m.length===1?m[0]:n;}
+  const m=c.filter(x=>norm(x).split(" ")[0]===f);if(m.length===1)return m[0];const two=m.filter(x=>norm(x).split(" ").length===2);return two.length===1?two[0]:n;}
 function poDone(name,type,m){const nm=lvNorm(name);return LV.rows.find(r=>r.leave_type===type&&r.status!=="cancelled"&&r.status!=="denied"&&lvNorm(r.employee_name)===nm&&String(r.pay_reason||"").includes(poTag(m)));}
 async function lvPayouts(month){
   if(!window.KoalaCommMath){gmToast("Payout math didn’t load — refresh the page.");return;}
@@ -10823,12 +10827,17 @@ async function lvPayouts(month){
     (rep.leads[who]?rep.leads[who].lines:[]).forEach(l=>L.push('Crew lead bonus '+esc(l.customer)+': '+lvMoney(l.amount)+(l.amount!==l.jobBonus?' (half of '+lvMoney(l.jobBonus)+')':'')));
     (rep.crew[who]?rep.crew[who].lines:[]).forEach(l=>L.push('Crew bonus '+esc(l.customer)+': '+lvMoney(l.amount)+' (share of '+lvMoney(l.jobBonus)+')'));
     return L.join('<br>');};
+  const ms=res.status||null,locked=!!(ms&&(ms.status==="finalized"||ms.status==="reopened"));   // pushed from the Estimator App → no hand requests
   const reqBtn=(who,type,amt)=>{if(!(amt>0))return'';const nm=poMatchName(who),d=poDone(nm,type,PO.month);
+    if(!d&&locked)return'';
     return d?'<span class="gm-chip gm-g" title="'+esc(lvRef(d))+'">'+(type==="commission"?"Commission":"Bonus")+' requested</span>'
       :'<button class="gm-link po-req" data-who="'+esc(who)+'" data-type="'+type+'" data-amt="'+(Math.round(amt*100)/100)+'">Request '+(type==="commission"?"commission":"bonus")+' '+lvMoney(amt)+'</button>';};
   let h='<div class="lv-form" style="max-width:none"><h3>Monthly payouts <span class="hint" style="font-weight:400">from Job Costing</span></h3>'
     +'<div class="lv-bar" style="margin:6px 0 10px"><select id="poMonth" aria-label="Month">'+months.map(m=>'<option value="'+m+'"'+(m===PO.month?" selected":"")+'>'+esc(poMonthLbl(m))+'</option>').join("")+'</select>'
     +'<span class="hint">'+jobs.length+' job'+(jobs.length===1?'':'s')+' finished this month · rates for this month: '+K.TYPES.map(t=>esc(t.replace(" (New Construction/Remodel)"," NC").replace(" (Retrofit)"," Retrofit"))+' '+(mp.tiers[t]||[]).map(x=>x.min+'%→'+x.rate+'%').join(', ')).join(' · ')+'</span></div>';
+  if(locked)h+='<div class="gm-banner '+(ms.status==="finalized"?'green':'amber')+'" style="margin-bottom:8px">'+(ms.status==="finalized"
+      ?'Finalized in the Estimator App by '+esc(ms.finalized_by_name||"—")+(ms.finalized_at?' on '+new Date(ms.finalized_at).toLocaleDateString():'')+' — its pay requests were created automatically, so there’s nothing to request by hand.'
+      :'Reopened in the Estimator App by '+esc(ms.reopened_by_name||"—")+' — its pay requests will be updated when the month is finalized again. Don’t request these by hand.')+'</div>';
   if(rep.warn.length)h+='<div class="gm-banner amber" style="margin-bottom:8px">'+rep.warn.slice(0,8).map(esc).join('<br>')+(rep.warn.length>8?'<br>…and '+(rep.warn.length-8)+' more':'')+'</div>';
   h+=people.length?'<div style="overflow-x:auto"><table class="po-tbl" style="width:100%;font-size:.86rem"><thead><tr><th style="text-align:left">Person</th><th style="text-align:right">Commission</th><th style="text-align:right">Material sale</th><th style="text-align:right">Crew lead bonus</th><th style="text-align:right">Crew bonus</th><th style="text-align:right">Total</th><th style="text-align:left">Pay request</th></tr></thead><tbody>'
       +people.map(([who,v])=>'<tr><td><b>'+esc(who)+'</b><details><summary class="hint" style="cursor:pointer">how</summary><div class="hint" style="margin:4px 0">'+detail(who)+'</div></details></td>'

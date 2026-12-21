@@ -3455,8 +3455,108 @@ async function commUnlock() {
   } catch (e) { C.plan = null; if (S.view === 'commissions') renderCommissions(e.message); return false; }
 }
 async function commLoad() {
-  C.jobs = await rpc('koala_comm_list', { p_from: null, p_to: null }) || [];
+  const [jobs, months] = await Promise.all([rpc('koala_comm_list', { p_from: null, p_to: null }), rpc('koala_comm_months', {}).catch(() => [])]);
+  C.jobs = jobs || []; C.months = months || [];
   if (S.view === 'commissions') renderCommissions();
+}
+// ─── FINALIZE & PUSH TO TIME & PAY (Dec 21 2026, per Pranav) ─────────────────
+// Finalizing a pay month creates the pay requests in the Koala Dashboard's Time Off & Pay (one Commission and one
+// Bonus request per person — same "[payout YYYY-MM]" tag as its Monthly Payouts, so nothing is created twice), locks
+// the month's jobs (database trigger) and sends HR one summary email. Reopen unlocks and flags those requests.
+const commMonthRow = m => (C.months || []).find(x => x.pay_month === m) || null;
+const commFinal = m => { const r = commMonthRow(m); return r && r.status === 'finalized' ? r : null; };
+const PP_ANCHOR = Date.UTC(2026, 10, 7);   // payroll Saturday (biweekly Sat–Fri), same anchor as Time Off & Pay
+function commPayPeriods() {
+  const t = new Date(); const today = Date.UTC(t.getFullYear(), t.getMonth(), t.getDate());
+  const cur = PP_ANCHOR + Math.floor((today - PP_ANCHOR) / (14 * 864e5)) * 14 * 864e5;
+  return [-1, 0, 1, 2].map(k => { const s0 = new Date(cur + k * 14 * 864e5), e0 = new Date(cur + (k * 14 + 13) * 864e5);
+    const f = d => `${d.getUTCMonth() + 1}/${d.getUTCDate()}`; return { iso: s0.toISOString().slice(0, 10), label: `${f(s0)} – ${f(e0)}${k === 0 ? ' (current)' : k === 1 ? ' (next)' : ''}`, cur: k === 0 }; });
+}
+// Match a tracker name ("Gabriel", "Miguel Calderon", "Mark Jr. Aragon") to the person in Koala Contacts.
+function commMatchName(n, names) {
+  const norm = x => String(x || '').toLowerCase().replace(/[^a-z\s-]/g, '').replace(/\s+/g, ' ').trim();
+  const nn = norm(n); if (!nn) return { name: n, how: 'none' };
+  const ex = names.find(c => norm(c) === nn); if (ex) return { name: ex, how: 'exact' };
+  const t = nn.split(' '), f = t[0], l = t.length > 1 ? t[t.length - 1] : '';
+  if (l) {
+    const c = names.filter(c => { const ct = norm(c).split(' '), cl = ct[ct.length - 1]; return ct[0] === f && ct.length > 1 && (cl === l || cl.startsWith(l + '-')); });
+    if (c.length === 1) return { name: c[0], how: 'close' };
+  } else {
+    const c = names.filter(c => norm(c).split(' ')[0] === f);
+    if (c.length === 1) return { name: c[0], how: 'first' };
+    const two = c.filter(c => norm(c).split(' ').length === 2);
+    if (two.length === 1) return { name: two[0], how: 'guess' };
+  }
+  return { name: n, how: 'none' };
+}
+function commPayLines(rep) {
+  const c2 = x => Math.round((+x || 0) * 100) / 100;
+  const mp = rep.plan || {};
+  return Object.entries(rep.people).map(([who, v]) => {
+    const com = c2(c2(v.commission) + c2(v.materialSale)), bon = c2(c2(v.crewLead) + c2(v.crewBonus));
+    const dc = [], db = [];
+    ((rep.payouts[who] || {}).lines || []).forEach(l => dc.push(`${l.g.type}: avg actual ${(+l.g.avgActual || 0).toFixed(2)}% → ${l.s.rate}% of ${money(l.g.rbf)}${l.g.people.length > 1 ? ' ÷ ' + l.g.people.length : ''} = ${money(l.s.amount)}`));
+    ((rep.sales[who] || {}).lines || []).forEach(l => dc.push(`Material sale ${l.customer}: ${money(l.amount)}`));
+    ((rep.leads[who] || {}).lines || []).forEach(l => db.push(`Crew lead bonus ${l.customer}: ${money(l.amount)}`));
+    ((rep.crew[who] || {}).lines || []).forEach(l => db.push(`Crew bonus ${l.customer}: ${money(l.amount)}`));
+    return { who, com, bon, dc: dc.join('\n'), db: db.join('\n') };
+  }).filter(x => x.com > 0 || x.bon > 0).sort((a, b) => (b.com + b.bon) - (a.com + a.bon));
+}
+async function commFinalizeModal() {
+  if (!canArea('commissions')) return toast('Needs Commissions access', 'error');
+  const jobs = C.jobs.filter(j => j.pay_month === C.month), rep = commReport(jobs, C.plan, C.month);
+  const lines = commPayLines(rep);
+  if (!lines.length) return toast(`Nothing is owed for ${ymLabel(C.month)} yet`, 'error');
+  let names = [];
+  try { names = ((await jcReq('GET', 'koala_contacts_staff?select=name&order=name')) || []).map(r => r.name).filter(Boolean); } catch (e) { toast('Couldn’t load Contacts: ' + e.message, 'error'); }
+  CF.lines = lines.map(l => Object.assign(l, commMatchName(l.who, names), { pick: null })); CF.names = names;
+  const pps = commPayPeriods(), missing = jobs.map(j => commJobCalc(j, C.plan)).filter(c => !c.complete).length;
+  const reopened = commMonthRow(C.month);
+  const tot = lines.reduce((a, l) => a + l.com + l.bon, 0), nReq = lines.reduce((a, l) => a + (l.com > 0) + (l.bon > 0), 0);
+  const chip = h => h === 'guess' ? '<span class="pill" style="background:#fff3cd;color:#8a5a00">first name only — check</span>' : h === 'none' ? '<span class="pill" style="background:#fde8e8;color:#b42318">not in Contacts</span>' : '';
+  modal(`<div class="modal-hd"><h3>Finalize ${esc(ymLabel(C.month))} &amp; push to Time &amp; Pay</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
+    <div class="modal-bd">
+      <p class="small muted" style="margin:0 0 10px">Creates ${nReq} pay request${nReq === 1 ? '' : 's'} in the Koala Dashboard → Time Off &amp; Pay (a Commission and a Bonus request per person), locks this month's jobs, and sends HR one summary email. You can Reopen the month later if something changes.</p>
+      ${reopened && reopened.status === 'reopened' ? `<div class="w info" style="margin:0 0 10px"><span class="ic">ℹ</span><span>This month was finalized before. Requests HR hasn’t paid yet are updated to the new amounts; new people get new requests.</span></div>` : ''}
+      ${missing ? `<div class="w warn" style="margin:0 0 10px"><span class="ic">⚠</span><span>${missing} job${missing === 1 ? ' is' : 's are'} still missing actuals and won’t pay anything until costed.</span></div>` : ''}
+      <div class="field" style="max-width:260px;margin-bottom:12px"><label>Pay it in the paycheck for</label><select id="cfPP">${pps.map(p => `<option value="${p.iso}" ${p.cur ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></div>
+      <div style="overflow-x:auto"><table class="list" style="font-size:.85rem"><thead><tr><th>On the tracker</th><th>Person in Time &amp; Pay</th><th style="text-align:right">Commission</th><th style="text-align:right">Bonus</th></tr></thead><tbody>
+      ${CF.lines.map((l, i) => `<tr><td><b>${esc(l.who)}</b></td><td><select data-cf="${i}" style="max-width:220px">${(names.includes(l.name) ? [] : [l.name]).concat(names).map(n => `<option ${n === l.name ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select> ${chip(l.how)}</td>
+        <td style="text-align:right">${l.com ? money(l.com) : '—'}</td><td style="text-align:right">${l.bon ? money(l.bon) : '—'}</td></tr>`).join('')}
+      <tr style="font-weight:800"><td>Total</td><td></td><td style="text-align:right">${money(lines.reduce((a, l) => a + l.com, 0))}</td><td style="text-align:right">${money(lines.reduce((a, l) => a + l.bon, 0))}</td></tr></tbody></table></div>
+      <div class="small muted" style="margin-top:8px">Check the names marked above — Time &amp; Pay uses the names in Koala Contacts.</div>
+    </div>
+    <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="cfGo" onclick="commFinalize()">Finalize &amp; push ${nReq} request${nReq === 1 ? '' : 's'} (${money(tot)})</button></div>`, true);
+}
+const CF = { lines: [], names: [], busy: false };
+async function commFinalize() {
+  if (CF.busy) return;
+  const pp = $('cfPP').value;
+  const by = {};   // merge when two tracker names are the same person (e.g. "Joel" the estimator + "Joel Alvarado" on a crew)
+  CF.lines.forEach((l, i) => { const sel = document.querySelector(`[data-cf="${i}"]`); const nm = (sel ? sel.value : l.name).trim();
+    [['commission', l.com, l.dc], ['crew_bonus', l.bon, l.db]].forEach(([type, amt, det]) => { if (!(amt > 0)) return; const k = nm.toLowerCase() + '|' + type;
+      if (!by[k]) by[k] = { name: nm, type, amount: 0, detail: [] }; by[k].amount = Math.round((by[k].amount + amt) * 100) / 100; if (det) by[k].detail.push(det); }); });
+  const payload = Object.values(by).map(x => ({ name: x.name, type: x.type, amount: x.amount, detail: x.detail.join('\n') }));
+  const b = $('cfGo'); CF.busy = true; b.disabled = true; b.textContent = 'Pushing…';
+  try {
+    const r = await rpc('koala_comm_finalize', { p_month: C.month, p_pay_period: pp, p_lines: payload });
+    closeModal(); await commLoad();
+    const pm = (r && r.paid_mismatch) || [];
+    toast(`${ymLabel(C.month)} finalized — ${r.created} new${r.updated ? `, ${r.updated} updated` : ''} pay request${r.created + r.updated === 1 ? '' : 's'} in Time & Pay`, 'ok');
+    if (pm.length) modal(`<div class="modal-hd"><h3>Already paid at a different amount</h3><button class="btn ghost" onclick="closeModal()">✕</button></div><div class="modal-bd"><p class="small">These requests were already paid, so they weren’t changed. Settle the difference with HR:</p><ul>${pm.map(x => `<li>${esc(x.name)} (PAY-${x.ref}): paid ${money(x.paid)}, now ${money(x.now)}</li>`).join('')}</ul></div><div class="modal-ft"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+  } catch (e) { b.disabled = false; b.textContent = 'Try again'; toast('Couldn’t finalize: ' + e.message, 'error'); }
+  CF.busy = false;
+}
+async function commReopen() {
+  const f = commFinal(C.month); if (!f) return;
+  modal(`<div class="modal-hd"><h3>Reopen ${esc(ymLabel(C.month))}?</h3><button class="btn ghost" onclick="closeModal()">✕</button></div>
+    <div class="modal-bd"><p class="small">This unlocks the month's jobs so they can be changed. The ${((f.summary || {}).requests || []).length} pay requests already in Time &amp; Pay stay there; each gets a note that the amount may change, and HR gets an email to hold off. Finalize again when you're done to update them.</p></div>
+    <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" id="crGo" onclick="commReopenGo()">Reopen month</button></div>`);
+}
+async function commReopenGo() {
+  const b = $('crGo'); b.disabled = true; b.textContent = 'Reopening…';
+  try { await rpc('koala_comm_reopen', { p_month: C.month }); closeModal(); await commLoad(); toast(ymLabel(C.month) + ' reopened', 'ok'); }
+  catch (e) { b.disabled = false; b.textContent = 'Reopen month'; toast('Couldn’t reopen: ' + e.message, 'error'); }
 }
 
 // ─── VIEW ────────────────────────────────────────────────────────────────────
@@ -3477,16 +3577,21 @@ async function renderCommissions(msg) {
   const avg = k => done.length ? done.reduce((a, c) => a + (c[k] || 0), 0) / done.length : null;
   $('app').innerHTML = `
   <div class="card">
-    <h2>🔒 Sales commissions <span class="sub">post-job actual Gross Margin · GM only</span>
+    <h2>Sales commissions <span class="sub">post-job actual Gross Margin</span>
       <span style="margin-left:auto" class="row">
         <select id="commMonth" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-weight:700">${months.map(m => `<option value="${m}" ${m === C.month ? 'selected' : ''}>${ymLabel(m)}</option>`).join('')}<option value="__other">Other month…</option></select>
       </span></h2>
+    ${(() => { const f = commFinal(C.month), r = commMonthRow(C.month); if (f) { const sm = f.summary || {}, n = (sm.requests || []).length;
+      const pp = f.pay_period_start ? (() => { const a = new Date(f.pay_period_start + 'T12:00:00'), b = new Date(a.getTime() + 13 * 864e5); return `${a.getMonth() + 1}/${a.getDate()} – ${b.getMonth() + 1}/${b.getDate()}`; })() : '';
+      return `<div class="w info" style="margin:0 0 10px;align-items:center"><span class="ic">✓</span><span><b>Finalized</b> by ${esc(f.finalized_by_name || '—')} ${f.finalized_at ? 'on ' + new Date(f.finalized_at).toLocaleDateString() : ''} · ${n} pay request${n === 1 ? '' : 's'} (${money(sm.total || 0)}) in Time &amp; Pay${pp ? ' for the ' + pp + ' paycheck' : ''}. Jobs are locked.</span><button class="btn sm" style="margin-left:auto" onclick="commReopen()">Reopen</button></div>`; }
+      return r && r.status === 'reopened' ? `<div class="w warn" style="margin:0 0 10px"><span class="ic">⚠</span><span>Reopened by ${esc(r.reopened_by_name || '—')} ${r.reopened_at ? 'on ' + new Date(r.reopened_at).toLocaleDateString() : ''}. Its pay requests in Time &amp; Pay are on hold — finalize again to update them.</span></div>` : ''; })()}
     <div class="row" style="gap:8px">
-      <button class="btn primary sm" onclick="commEdit()">+ Add job</button>
+      ${commFinal(C.month) ? '' : `<button class="btn primary sm" onclick="commEdit()">+ Add job</button>
       <button class="btn sm" onclick="commV2Import()">⤓ Import finished V2 jobs</button>
-      <button class="btn sm" onclick="commXlsxImport()">⤓ Import tracker (.xlsx)</button>
+      <button class="btn sm" onclick="commXlsxImport()">⤓ Import tracker (.xlsx)</button>`}
       <button class="btn sm" onclick="commExport()">⤒ Export CSV</button>
       <button class="btn sm ghost" onclick="commPlanModal()">⚙ Commission plan</button>
+      ${commFinal(C.month) ? '' : `<button class="btn sm" style="margin-left:auto;background:var(--green);border-color:var(--green);color:var(--navy);font-weight:800" onclick="commFinalizeModal()">✓ Finalize &amp; push to Time &amp; Pay</button>`}
     </div>
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));margin:14px 0 0">
       <div class="stat"><div class="k">Jobs</div><div class="v">${jobs.length}</div><div class="s">${calc.filter(c => !c.complete).length ? calc.filter(c => !c.complete).length + ' missing actuals' : 'all costed'}</div></div>
@@ -3545,6 +3650,7 @@ async function renderCommissions(msg) {
 let _cj = null;
 function commKnownPeople() { return [...new Set([...(C.plan.people || []), ...C.jobs.flatMap(j => j.estimators || []), ...RULES.estimators])].filter(Boolean).sort(); }
 function commEdit(id) {
+  if (commFinal(C.month)) return toast(`${ymLabel(C.month)} is finalized — Reopen it to change jobs`, 'error');
   const j = id ? clone(C.jobs.find(x => x.id === id)) : { finished_date: '', pay_month: C.month, customer: '', job_description: '', project_type: 'Residential (Retrofit)', quoted_margin: '', rbf: '', est_labor: '', est_material: '', est_hours: '', actual_labor: '', actual_material: '', actual_hours: '', callback: false, crew_lead: '', estimators: [], source: 'manual', detail: {} };
   j.detail = j.detail || {}; j.detail.labor = j.detail.labor || []; j.detail.materials = j.detail.materials || [];
   if (!('itemized' in j.detail)) j.detail.itemized = !id || !!(j.detail.labor.length || j.detail.materials.length);

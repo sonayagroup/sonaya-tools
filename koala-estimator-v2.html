@@ -3463,6 +3463,9 @@ async function commLoad() {
 // Finalizing a pay month creates the pay requests in the Koala Dashboard's Time Off & Pay (one Commission and one
 // Bonus request per person — same "[payout YYYY-MM]" tag as its Monthly Payouts, so nothing is created twice), locks
 // the month's jobs (database trigger) and sends HR one summary email. Reopen unlocks and flags those requests.
+// Imports skip jobs whose pay month is finalized (the database would reject the whole batch otherwise).
+function commSplitLocked(jobs) { const ok = [], skipped = []; jobs.forEach(j => (j.pay_month && commFinal(j.pay_month) ? skipped : ok).push(j)); return { ok, skipped }; }
+function commSkipMsg(sk) { const ms = [...new Set(sk.map(j => j.pay_month))].sort().map(ymLabel); return `${sk.length} job${sk.length === 1 ? '' : 's'} skipped — ${ms.join(', ')} ${ms.length === 1 ? 'is' : 'are'} finalized (Reopen to add ${sk.length === 1 ? 'it' : 'them'})`; }
 const commMonthRow = m => (C.months || []).find(x => x.pay_month === m) || null;
 const commFinal = m => { const r = commMonthRow(m); return r && r.status === 'finalized' ? r : null; };
 const PP_ANCHOR = Date.UTC(2026, 10, 7);   // payroll Saturday (biweekly Sat–Fri), same anchor as Time Off & Pay
@@ -3518,6 +3521,7 @@ async function commFinalizeModal() {
     <div class="modal-bd">
       <p class="small muted" style="margin:0 0 10px">Creates ${nReq} pay request${nReq === 1 ? '' : 's'} in the Koala Dashboard → Time Off &amp; Pay (a Commission and a Bonus request per person), locks this month's jobs, and sends HR one summary email. You can Reopen the month later if something changes.</p>
       ${reopened && reopened.status === 'reopened' ? `<div class="w info" style="margin:0 0 10px"><span class="ic">ℹ</span><span>This month was finalized before. Requests HR hasn’t paid yet are updated to the new amounts; new people get new requests.</span></div>` : ''}
+      ${C.month >= ymNow() ? `<div class="w warn" style="margin:0 0 10px"><span class="ic">⚠</span><span>${esc(ymLabel(C.month))} isn’t over yet — jobs finished later this month can’t be added once it’s finalized (until you Reopen it).</span></div>` : ''}
       ${missing ? `<div class="w warn" style="margin:0 0 10px"><span class="ic">⚠</span><span>${missing} job${missing === 1 ? ' is' : 's are'} still missing actuals and won’t pay anything until costed.</span></div>` : ''}
       <div class="field" style="max-width:260px;margin-bottom:12px"><label>Pay it in the paycheck for</label><select id="cfPP">${pps.map(p => `<option value="${p.iso}" ${p.cur ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></div>
       <div style="overflow-x:auto"><table class="list" style="font-size:.85rem"><thead><tr><th>On the tracker</th><th>Person in Time &amp; Pay</th><th style="text-align:right">Commission</th><th style="text-align:right">Bonus</th></tr></thead><tbody>
@@ -3827,7 +3831,10 @@ async function commV2Import() {
     try {
       const jobs = []; for (const id of ids) { const ex = C.jobs.find(j => j.source === 'v2' && j.source_id === id); jobs.push(await commFromV2(id, ex ? clone(ex) : null)); }
       jobs.forEach(j => { commApplyItemized(j); ['created_at', 'updated_at', 'franchise_id'].forEach(k => delete j[k]); });
-      await rpc('koala_comm_upsert_many', { p_jobs: jobs }); const pm = jobs.map(j => j.pay_month).filter(Boolean).sort().pop(); if (pm) C.month = pm; await commLoad(); closeModal(); toast(`Imported ${jobs.length} job${jobs.length > 1 ? 's' : ''}`, 'ok');
+      const { ok, skipped } = commSplitLocked(jobs);
+      if (!ok.length) { go.disabled = false; go.textContent = 'Import selected'; return toast(commSkipMsg(skipped), 'error'); }
+      await rpc('koala_comm_upsert_many', { p_jobs: ok }); const pm = ok.map(j => j.pay_month).filter(Boolean).sort().pop(); if (pm) C.month = pm; await commLoad(); closeModal();
+      toast(`Imported ${ok.length} job${ok.length > 1 ? 's' : ''}${skipped.length ? ' · ' + commSkipMsg(skipped) : ''}`, skipped.length ? 'error' : 'ok');
     } catch (e) { toast('Import failed: ' + e.message, 'error'); go.disabled = false; go.textContent = 'Import selected'; }
   };
 }
@@ -3885,8 +3892,11 @@ function commXlsxImport() {
   };
   $('xlsxGo').onclick = async () => {
     const b = $('xlsxGo'); b.disabled = true; b.textContent = 'Importing…';
-    try { for (let i = 0; i < parsed.length; i += 200) await rpc('koala_comm_upsert_many', { p_jobs: parsed.slice(i, i + 200) });
-      await commLoad(); const ms = [...new Set(parsed.map(j => j.pay_month))].sort(); C.month = ms[ms.length - 1] || C.month; closeModal(); renderCommissions(); toast(`Imported ${parsed.length} jobs`, 'ok'); }
+    try { const { ok, skipped } = commSplitLocked(parsed);
+      if (!ok.length) { b.disabled = false; b.textContent = 'Import'; return toast(commSkipMsg(skipped), 'error'); }
+      for (let i = 0; i < ok.length; i += 200) await rpc('koala_comm_upsert_many', { p_jobs: ok.slice(i, i + 200) });
+      await commLoad(); const ms = [...new Set(ok.map(j => j.pay_month))].sort(); C.month = ms[ms.length - 1] || C.month; closeModal(); renderCommissions();
+      toast(`Imported ${ok.length} jobs${skipped.length ? ' · ' + commSkipMsg(skipped) : ''}`, skipped.length ? 'error' : 'ok'); }
     catch (e) { toast('Import failed: ' + e.message, 'error'); b.disabled = false; b.textContent = 'Import'; }
   };
 }

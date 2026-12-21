@@ -353,6 +353,12 @@ tbody tr:hover { background: var(--green-light); }
   align-items: center; justify-content: center;
 }
 .pw-overlay.open { display: flex; }
+.pw-overlay.gate { background: var(--bg, #f3f5f8); }
+.pw-modal-body .gate-in { text-align: left; letter-spacing: normal; margin-bottom: 8px; font-size: .95rem; }
+.gate-btn { width: 100%; margin-top: 6px; padding: 10px 18px; border: none; border-radius: 6px; background: var(--navy); color: #fff; font-family: inherit; font-size: .9rem; font-weight: 700; cursor: pointer; }
+.gate-btn:disabled { opacity: .7; cursor: default; }
+.gate-msg { font-size: .88rem; color: var(--text-secondary); line-height: 1.45; }
+.gate-msg a { color: var(--navy); font-weight: 600; }
 .pw-modal {
   background: var(--surface); border-radius: var(--radius);
   box-shadow: var(--shadow-lg); width: 340px; max-width: 90vw;
@@ -456,6 +462,7 @@ tbody tr:hover { background: var(--green-light); }
   .howto-banner { flex-direction: column; gap: 8px; }
 }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 </head>
 <body>
 
@@ -629,21 +636,10 @@ tbody tr:hover { background: var(--green-light); }
   </div>
 </div>
 
-<!-- Password Gate -->
-<div class="pw-overlay" id="pwOverlay" onclick="if(event.target===this)closePwModal()">
-  <div class="pw-modal">
-    <div class="pw-modal-header">
-      &#128274; Editing Locked
-      <span class="pw-subtitle">Enter the admin password to make changes</span>
-    </div>
-    <div class="pw-modal-body">
-      <input type="password" id="pwInput" placeholder="Password" autocomplete="off">
-      <div class="pw-error" id="pwError"></div>
-    </div>
-    <div class="pw-modal-footer">
-      <button class="btn-pw-cancel" onclick="closePwModal()">Cancel</button>
-      <button class="btn-pw-unlock" onclick="checkPassword()">Unlock</button>
-    </div>
+<!-- Access gate (Dec 21 2026): Koala Dashboard login + "Pricing" area -->
+<div class="pw-overlay gate open" id="pwOverlay">
+  <div class="pw-modal" id="gateBox">
+    <div class="pw-modal-header">&#128176; Pricing<span class="pw-subtitle">Checking access…</span></div>
   </div>
 </div>
 
@@ -656,68 +652,58 @@ const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 const SUPPLIERS = ['IDI', 'RIS', 'Cameron Ashley', 'Lowes', 'Material & Product'];
 const SUPPLIER_LABELS = { 'IDI': 'IDI', 'RIS': 'RIS', 'Cameron Ashley': 'Cam. Ashley', 'Lowes': "Lowe's", 'Material & Product': 'Misc' };
 
-// ── Password gate ──
-const EDIT_PW_HASH = '8e6d129fea140bc3fb58de8564693b1be8bd9d1ebf2a05aeaea3407c72c3a0fd';
+// ── Access (Dec 21 2026, per Pranav) ──
+// Replaces the old shared admin password: sign in with a Koala Dashboard login, and the page opens only for people with
+// the "Pricing" area (Koala Dashboard → Manage Users → Areas → Koala Estimator App). Read with rpc koala_est_my_access.
+const sbAuth = window.supabase ? window.supabase.createClient(SB_URL, SB_KEY) : null;
 let editUnlocked = false;
-let pendingEditAction = null;  // callback to run after unlock
-
-async function sha256(str) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(str));
-  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
-}
-
-function requireEditAccess(callback) {
-  if (editUnlocked) { callback(); return; }
-  pendingEditAction = callback;
-  document.getElementById('pwInput').value = '';
-  document.getElementById('pwError').textContent = '';
-  document.getElementById('pwOverlay').classList.add('open');
-  document.getElementById('pwInput').focus();
-}
-
-async function checkPassword() {
-  const pw = document.getElementById('pwInput').value;
-  if (!pw) { document.getElementById('pwError').textContent = 'Please enter a password.'; return; }
-  const hash = await sha256(pw);
-  if (hash === EDIT_PW_HASH) {
-    editUnlocked = true;
-    try { sessionStorage.setItem('koala_pricing_unlocked', '1'); } catch(e) {}
-    closePwModal();
-    showToast('Editing unlocked ✓');
-    updateLockUI();
-    if (pendingEditAction) { pendingEditAction(); pendingEditAction = null; }
-  } else {
-    document.getElementById('pwError').textContent = 'Incorrect password. Try again.';
-    document.getElementById('pwInput').value = '';
-    document.getElementById('pwInput').focus();
-  }
-}
-
-function closePwModal() {
-  document.getElementById('pwOverlay').classList.remove('open');
-  pendingEditAction = null;
-}
-
+function requireEditAccess(callback) { if (editUnlocked) { callback(); return; } gateCheck(); }
+function closePwModal() { }
 function updateLockUI() {
-  // Show/hide lock badge on bulk bar
   const lockBadge = document.getElementById('lockBadge');
   if (lockBadge) lockBadge.style.display = editUnlocked ? 'none' : '';
 }
-
-// Check sessionStorage on load
-(function() {
-  try { if (sessionStorage.getItem('koala_pricing_unlocked') === '1') editUnlocked = true; } catch(e) {}
-})();
-
-// Handle Enter key in password modal
-document.addEventListener('keydown', function(e) {
-  if (e.key === 'Enter' && document.getElementById('pwOverlay').classList.contains('open')) {
-    checkPassword();
+const gateEsc = (x) => String(x == null ? '' : x).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function gateShow(sub, body) {
+  document.getElementById('gateBox').innerHTML = `<div class="pw-modal-header">&#128176; Pricing<span class="pw-subtitle">${sub}</span></div><div class="pw-modal-body">${body}</div>`;
+  document.getElementById('pwOverlay').classList.add('open');
+}
+async function gateCheck() {
+  let s = null;
+  try { if (sbAuth) { const { data } = await sbAuth.auth.getSession(); s = data.session; } } catch (e) { }
+  if (!s) {
+    gateShow('Sign in with your Koala Dashboard login', `<form onsubmit="gateSignIn(event)">
+      <input class="gate-in" id="gateEmail" type="email" placeholder="Email" autocomplete="username">
+      <input class="gate-in" id="gatePw" type="password" placeholder="Password" autocomplete="current-password">
+      <div class="pw-error" id="pwError"></div>
+      <button class="gate-btn" type="submit">Sign in</button></form>`);
+    setTimeout(() => { const e = document.getElementById('gateEmail'); if (e) e.focus(); }, 30);
+    return;
   }
-  if (e.key === 'Escape' && document.getElementById('pwOverlay').classList.contains('open')) {
-    closePwModal();
+  try {
+    const r = await fetch(`${SB_URL}/rest/v1/rpc/koala_est_my_access`, { method: 'POST', headers: { apikey: SB_KEY, Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json' }, body: '{}' });
+    const t = await r.text(); const b = t ? JSON.parse(t) : null;
+    if (!r.ok) throw new Error((b && b.message) || 'HTTP ' + r.status);
+    if (b && Array.isArray(b.areas) && b.areas.includes('pricing')) {
+      editUnlocked = true;
+      document.getElementById('pwOverlay').classList.remove('open', 'gate');
+      updateLockUI();
+      return;
+    }
+    gateShow('No access', `<div class="gate-msg">${gateEsc((b && b.name) || s.user.email)}, your login doesn’t have Pricing access. Ask an admin to add it in the Koala Dashboard → Manage Users → Areas.<br><br>
+      <a href="koala-estimator-v2.html">← Back to the Estimator</a> · <a href="#" onclick="gateSignOut();return false">Sign out</a></div>`);
+  } catch (e) {
+    gateShow('Couldn’t check access', `<div class="gate-msg">${gateEsc(e.message)}<br><br><a href="#" onclick="gateCheck();return false">Try again</a></div>`);
   }
-});
+}
+async function gateSignIn(ev) {
+  ev.preventDefault();
+  const btn = ev.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Signing in…';
+  const { error } = await sbAuth.auth.signInWithPassword({ email: document.getElementById('gateEmail').value.trim(), password: document.getElementById('gatePw').value });
+  if (error) { btn.disabled = false; btn.textContent = 'Sign in'; document.getElementById('pwError').textContent = 'Sign-in failed: ' + error.message; return; }
+  gateCheck();
+}
+async function gateSignOut() { try { await sbAuth.auth.signOut(); } catch (e) { } try { sessionStorage.removeItem('koala_pricing_unlocked'); } catch (e) { } gateCheck(); }
 
 let commonItems = [];
 let supplierProducts = [];
@@ -1508,6 +1494,7 @@ updateLockUI = function() {
 
 // Init
 loadData();
+gateCheck();
 </script>
 </body>
 </html>

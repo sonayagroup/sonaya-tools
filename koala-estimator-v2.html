@@ -29,6 +29,7 @@ nav button { background: transparent; border: 1px solid transparent; color: #dce
 nav .nav-link { color: #dce6f0; padding: 6px 12px; border-radius: 6px; font-size: .9rem; font-weight: 600; text-decoration: none; }
 nav .nav-link:hover { background: rgba(255,255,255,.1); color: #fff; }
 nav button.active, nav button:hover { background: rgba(255,255,255,.1); color: #fff; }
+nav [hidden] { display: none !important; }
 .hdr-right { margin-left: auto; display: flex; align-items: center; gap: 12px; font-size: .82rem; color: #c9d6e4; }
 .save-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #8aa0b8; margin-right: 5px; }
 .save-dot.saved { background: var(--green); } .save-dot.saving { background: #f5b942; } .save-dot.error { background: #ff6b6b; } .save-dot.dirty { background: #f5b942; }
@@ -206,8 +207,8 @@ body.est-locked .est-layout input:disabled,body.est-locked .est-layout select:di
     <button data-nav="builders">Builders &amp; Clients</button>
     <button data-nav="jobcost">Job Costing</button>
     <button data-nav="settings">Labor &amp; Settings</button>
-    <button data-nav="commissions">🔒 Commissions</button>
-    <a class="nav-link" href="koala-pricing.html">💰 Pricing</a>
+    <button data-nav="commissions">Commissions</button>
+    <a class="nav-link" id="navPricing" href="koala-pricing.html">💰 Pricing</a>
   </nav>
   <div class="hdr-right">
     <span id="saveStatus"></span>
@@ -1419,6 +1420,13 @@ function go(view) {
 document.querySelectorAll('nav [data-nav]').forEach(b => b.onclick = () => go(b.dataset.nav));
 
 function render() {
+  if (!AUTH.ready) { renderSignIn(); return; }
+  const need = VIEW_AREA[S.view];
+  if (need && !canArea(need)) {
+    const first = ['home', 'builders', 'jobcost', 'settings', 'commissions'].find(v => canArea(VIEW_AREA[v]));
+    if (!first) { renderNoAccess(); return; }
+    S.view = first;
+  }
   document.querySelectorAll('nav [data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === S.view || ((S.view === 'estimate' || S.view === 'duct') && b.dataset.nav === 'home')));
   $('hdrFranchise').textContent = RULES.franchiseName || 'Koala Insulation';
   document.body.classList.toggle('est-view', S.view === 'estimate' && S.estTab !== 'actuals');   // no price bar on Actuals (Dec 2 2026)
@@ -2829,8 +2837,66 @@ async function refreshSession(force) {
     if (s && (force || (s.expires_at && s.expires_at * 1000 < Date.now() + 90000)) && typeof c.auth.refreshSession === 'function') { const r = await c.auth.refreshSession(); if (r && r.data && r.data.session) s = r.data.session; else if (r && r.error) s = null; }
     S.session = s;
   } catch { S.session = null; }
-  const el = $('authStatus'); if (el) el.innerHTML = S.session ? `CRM: <b style="color:#fff">${esc(S.session.user.email)}</b>` : '';
+  const el = $('authStatus'); if (el) el.innerHTML = S.session ? `<b style="color:#fff">${esc((typeof AUTH !== 'undefined' && AUTH.name) || S.session.user.email)}</b> · <a href="#" onclick="estSignOut();return false" style="color:#c9d6e4">Sign out</a>` : '';
   return S.session;
+}
+// ─── SIGN-IN + AREAS (Dec 21 2026, per Pranav) ───────────────────────────────
+// The whole app needs a Koala Dashboard login. What each person can open is set by an admin in the Koala Dashboard →
+// Manage Users → Areas → "Koala Estimator App" (koala_dashboard_users.est_areas; read with rpc koala_est_my_access).
+// Commissions and price-list apply no longer use passwords: the database checks the signed-in user's area too.
+const VIEW_AREA = { home: 'estimates', estimate: 'estimates', duct: 'estimates', builders: 'builders', jobcost: 'jobcost', settings: 'settings', commissions: 'commissions' };
+const AUTH = { ready: false, checked: false, areas: [], name: '', err: '' };
+const canArea = a => AUTH.areas.includes(a);
+async function authLoad() {
+  AUTH.checked = true; AUTH.ready = false; AUTH.err = '';
+  const s = await refreshSession();
+  if (!s) return false;
+  try {
+    const r = await fetch(SUPABASE_URL + '/rest/v1/rpc/koala_est_my_access', { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' }, body: '{}' });
+    const t = await r.text(); const b = t ? JSON.parse(t) : null;
+    if (!r.ok) throw new Error((b && b.message) || 'HTTP ' + r.status);
+    if (!b) { AUTH.err = 'This login isn’t an active Koala Dashboard user.'; return false; }
+    AUTH.areas = Array.isArray(b.areas) ? b.areas : []; AUTH.name = b.name || s.user.email; AUTH.ready = true;
+  } catch (e) { AUTH.err = 'Could not check your access: ' + e.message; return false; }
+  document.querySelectorAll('nav [data-nav]').forEach(b => { b.hidden = !canArea(VIEW_AREA[b.dataset.nav]); });
+  const pl = $('navPricing'); if (pl) pl.hidden = !canArea('pricing');
+  refreshSession();
+  return true;
+}
+function renderSignIn() {
+  document.querySelectorAll('nav [data-nav], #navPricing').forEach(b => { b.hidden = true; });
+  if (!AUTH.checked) { $('app').innerHTML = '<div class="empty">Loading…</div>'; return; }
+  const signedIn = !!S.session;
+  $('app').innerHTML = `<div class="card" style="max-width:420px;margin:40px auto">
+    <h2>Sign in</h2>
+    ${signedIn ? `<div class="w error" style="margin:0 0 12px"><span class="ic">⛔</span><span>${esc(AUTH.err || 'No access.')}</span></div>
+      <button class="btn" onclick="estSignOut()">Sign out and use a different login</button>` : `
+      <p class="small muted" style="margin-bottom:12px">Use your Koala Dashboard login. What you can open here is set in the Koala Dashboard → Manage Users → Areas.</p>
+      <form id="estSignForm">
+        <div class="field"><label>Email</label><input id="estEmail" type="email" autocomplete="username" style="width:100%"></div>
+        <div class="field" style="margin-top:8px"><label>Password</label><input id="estPw" type="password" autocomplete="current-password" style="width:100%"></div>
+        <button class="btn primary" type="submit" style="margin-top:12px;width:100%">Sign in</button>
+        <div id="estSignErr" class="small" style="color:#b42318;margin-top:8px">${esc(AUTH.err || '')}</div>
+      </form>`}</div>`;
+  const f = $('estSignForm'); if (!f) return;
+  f.onsubmit = async ev => {
+    ev.preventDefault(); const btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Signing in…';
+    const { error } = await sbClient().auth.signInWithPassword({ email: $('estEmail').value.trim(), password: $('estPw').value });
+    if (error) { btn.disabled = false; btn.textContent = 'Sign in'; $('estSignErr').textContent = 'Sign-in failed: ' + error.message; return; }
+    location.reload();
+  };
+  setTimeout(() => $('estEmail')?.focus(), 30);
+}
+function renderNoAccess() {
+  document.querySelectorAll('nav [data-nav], #navPricing').forEach(b => { b.hidden = true; });
+  $('app').innerHTML = `<div class="card" style="max-width:460px;margin:40px auto;text-align:center"><h2 style="justify-content:center">No areas yet</h2>
+    <p class="small muted">${esc(AUTH.name)}, your login doesn’t have any Estimator App areas. Ask an admin to add them in the Koala Dashboard → Manage Users → Areas.</p>
+    <button class="btn" style="margin-top:10px" onclick="estSignOut()">Sign out</button></div>`;
+}
+async function estSignOut() {
+  try { await sbClient().auth.signOut(); } catch { }
+  try { sessionStorage.removeItem('koalaCommPw'); } catch { }
+  location.reload();
 }
 let CRM = { deals: [], sel: null, mode: 'new' };
 async function openCrmModal() {
@@ -3037,8 +3103,9 @@ function copyProposalText() {
 // ─── INIT ────────────────────────────────────────────────────────────────────
 window.addEventListener('beforeunload', ev => { if (S.view === 'estimate' && S.dirty) { ev.preventDefault(); ev.returnValue = ''; } });
 (async function init() {
-  await Promise.all([loadSettings(), loadPricing(), loadBuilders(), loadRecent(), loadRecentV1()]);
-  refreshSession();
+  render();   // "Loading…" until sign-in is checked
+  await Promise.all([loadSettings(), loadPricing(), loadBuilders(), loadRecent(), loadRecentV1(), authLoad()]);
+  if (!AUTH.ready) { render(); return; }
   const id = new URLSearchParams(location.search).get('id');
   const newType = new URLSearchParams(location.search).get('new');
   if (id) return openEstimate(id);
@@ -3356,11 +3423,13 @@ function _oldRenderJobCosting() {
 
 const COMM_TYPES = ['Residential (Retrofit)', 'Residential (New Construction/Remodel)', 'Commercial (Retrofit)', 'Commercial (New Construction/Remodel)'];
 const COMM_DEFAULT_PLAN = KoalaCommMath.DEFAULT_PLAN;   // the plan + all payout math live in comm_math.js (shared with the Koala Dashboard)
-const C = { pw: null, plan: null, jobs: [], month: null, busy: false, v2: null };
+const C = { plan: null, jobs: [], month: null, busy: false, v2: null };
+// Dec 21 2026: no password — the database checks the signed-in user's "Commissions" area (koala_est__require).
 const rpc = async (fn, args) => {
-  const res = await fetch(SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_fr: FRANCHISE_ID, p_pw: C.pw, ...args }) });
+  const s = await refreshSession(); if (!s) throw new Error('Your sign-in ended — sign in again');
+  const res = await fetch(SUPABASE_URL + '/rest/v1/rpc/' + fn, { method: 'POST', headers: { apikey: SUPABASE_KEY, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json' }, body: JSON.stringify({ p_fr: FRANCHISE_ID, p_pw: null, ...args }) });
   const t = await res.text();
-  if (!res.ok) { let m = t; try { m = JSON.parse(t).message || t; } catch { } if (/Wrong password/i.test(m)) commLock(true); throw new Error(m); }
+  if (!res.ok) { let m = t; try { m = JSON.parse(t).message || t; } catch { } throw new Error(m); }
   return t ? JSON.parse(t) : null;
 };
 const ymNow = () => new Date().toISOString().slice(0, 7);
@@ -3376,20 +3445,14 @@ const groupName = KoalaCommMath.groupName;
 const commReport = (jobs, plan, month) => KoalaCommMath.report(jobs, plan, month);
 
 // ─── LOCK ────────────────────────────────────────────────────────────────────
-function commLock(wrong) {
-  C.pw = null; C.plan = null; C.jobs = []; ssSet('koalaCommPw', null);
-  if (S.view === 'commissions') renderCommissions(wrong ? 'Password no longer valid — enter it again.' : '');
-}
-async function commUnlock(pw, quiet) {
-  C.pw = pw;
+async function commUnlock() {
   try {
     const plan = await rpc('koala_comm_unlock', {});
     C.plan = deepMerge(clone(COMM_DEFAULT_PLAN), plan || {});
-    ssSet('koalaCommPw', pw);
     C.month = C.month || ymNow();
     await commLoad();
     return true;
-  } catch (e) { C.pw = null; ssSet('koalaCommPw', null); if (!quiet) renderCommissions(e.message); return false; }
+  } catch (e) { C.plan = null; if (S.view === 'commissions') renderCommissions(e.message); return false; }
 }
 async function commLoad() {
   C.jobs = await rpc('koala_comm_list', { p_from: null, p_to: null }) || [];
@@ -3398,16 +3461,12 @@ async function commLoad() {
 
 // ─── VIEW ────────────────────────────────────────────────────────────────────
 async function renderCommissions(msg) {
-  if (!C.pw && ssGet('koalaCommPw') && msg === undefined) { $('app').innerHTML = '<div class="empty">Unlocking…</div>'; if (await commUnlock(ssGet('koalaCommPw'), true)) return; }
-  if (!C.pw) {
-    $('app').innerHTML = `<div class="card" style="max-width:420px;margin:40px auto;text-align:center">
-      <div style="font-size:2.2rem">🔒</div><h2 style="justify-content:center">Sales commissions</h2>
-      <p class="small muted" style="margin-bottom:12px">GM only. Enter the commissions password.</p>
-      <form id="commForm" class="row" style="justify-content:center;flex-wrap:nowrap"><input id="commPw" type="password" autocomplete="current-password" placeholder="Password" style="flex:1;padding:9px 10px;border:1px solid var(--border);border-radius:6px">
-      <button class="btn primary" type="submit">Unlock</button></form>
-      ${msg ? `<div class="w error" style="margin-top:12px;text-align:left"><span class="ic">⛔</span><span>${esc(msg)}</span></div>` : ''}</div>`;
-    $('commForm').onsubmit = async ev => { ev.preventDefault(); const b = ev.target.querySelector('button'); b.disabled = true; b.textContent = 'Checking…'; if (await commUnlock($('commPw').value)) toast('Commissions unlocked', 'ok'); };
-    setTimeout(() => $('commPw')?.focus(), 30);
+  if (!C.plan) {
+    if (msg === undefined) { $('app').innerHTML = '<div class="empty">Loading commissions…</div>'; commUnlock(); return; }
+    $('app').innerHTML = `<div class="card" style="max-width:460px;margin:40px auto;text-align:center">
+      <h2 style="justify-content:center">Sales commissions</h2>
+      <div class="w error" style="margin-top:12px;text-align:left"><span class="ic">⛔</span><span>${esc(msg)}</span></div>
+      <button class="btn" style="margin-top:12px" onclick="renderCommissions()">Try again</button></div>`;
     return;
   }
   const plan = C.plan, months = [...new Set([ymNow(), C.month, ...C.jobs.map(j => j.pay_month).filter(Boolean)])].sort().reverse();
@@ -3421,7 +3480,6 @@ async function renderCommissions(msg) {
     <h2>🔒 Sales commissions <span class="sub">post-job actual Gross Margin · GM only</span>
       <span style="margin-left:auto" class="row">
         <select id="commMonth" style="padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-weight:700">${months.map(m => `<option value="${m}" ${m === C.month ? 'selected' : ''}>${ymLabel(m)}</option>`).join('')}<option value="__other">Other month…</option></select>
-        <button class="btn sm ghost" onclick="commLock()">Lock</button>
       </span></h2>
     <div class="row" style="gap:8px">
       <button class="btn primary sm" onclick="commEdit()">+ Add job</button>
@@ -3756,8 +3814,6 @@ function commPlanModal() {
         <tr><td>Bonus = % of total over/short</td><td><input id="clShare" type="number" value="${esc(p.crewLead.sharePct)}"></td></tr>
         <tr><td>Material sale commission = % of total income</td><td><input id="msPct" type="number" step="0.5" value="${esc((p.materialSale || {}).pct ?? 5)}"></td></tr>
         <tr><td>Paired crew leads (“Jorge &amp; Ricardo”)</td><td><select id="clPair"><option value="full" ${p.crewLead.pairEachFull !== false ? 'selected' : ''}>each get the full bonus (as in tracker)</option><option value="split" ${p.crewLead.pairEachFull === false ? 'selected' : ''}>split the bonus</option></select></td></tr></table>
-      <h4 style="margin:14px 0 4px">Change password</h4>
-      <div class="row"><input id="pwNew" type="password" placeholder="New password (6+ characters)" autocomplete="new-password" style="flex:1;padding:6px 9px;border:1px solid var(--border);border-radius:6px"><button class="btn sm" onclick="commChangePw()">Change</button></div>
     </div>
     <div class="modal-ft"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="commSavePlan()">Save plan</button></div>`);
 }
@@ -3770,10 +3826,6 @@ async function commSavePlan() {
   p.crewLead = { minBeatPts: num($('clBeat').value), sharePct: num($('clShare').value), pairEachFull: $('clPair').value === 'full' };
   p.materialSale = { pct: num($('msPct').value) };
   try { C.plan = deepMerge(clone(COMM_DEFAULT_PLAN), await rpc('koala_comm_save_plan', { p_plan: p })); closeModal(); renderCommissions(); toast('Commission plan saved', 'ok'); } catch (e) { toast('Could not save: ' + e.message, 'error'); }
-}
-async function commChangePw() {
-  const v = $('pwNew').value; if (v.length < 6) return toast('Use at least 6 characters', 'error');
-  try { await rpc('koala_comm_change_password', { p_new: v }); C.pw = v; ssSet('koalaCommPw', v); $('pwNew').value = ''; toast('Password changed', 'ok'); } catch (e) { toast(e.message, 'error'); }
 }
 
 // ─── DUCT INSULATION ESTIMATOR (Oct 29 2026) ────────────────────────────────────────────────────────
@@ -5816,7 +5868,7 @@ async function jcEstNotes(r) {
 // The file is kept (private bucket koala-price-lists); edge function koala-price-read sends it with the current estimator
 // price list (common_items) and the actuals true-cost list (koala_true_costs) to Claude, which proposes item-by-item changes.
 // Nothing changes until someone reviews them here (old → new, tick / untick, edit a value) and applies them with the
-// commissions password — rpc koala_price_apply checks it in the database and logs before / after in koala_price_updates.
+// "Pricing" area (Dec 21 2026; was the commissions password) — rpc koala_price_apply checks it in the database and logs before / after in koala_price_updates.
 // Saved quotes keep the prices they were priced with; new estimates and actuals use the new prices.
 const PU = { file: null, busy: false, last: null, hist: null };
 
@@ -5898,11 +5950,11 @@ function puReview() {
       ${(L.not_matched || []).length ? `<details class="small" style="margin-top:12px"><summary>${L.not_matched.length} row${L.not_matched.length === 1 ? '' : 's'} in the file not used</summary><ul>${L.not_matched.map(n => `<li>${esc(n.source)} — <span class="muted">${esc(n.reason)}</span></li>`).join('')}</ul></details>` : ''}
     </div>
     <div class="modal-ft"><span class="small muted" style="margin-right:auto">Read by ${esc(L.model || 'Claude')}. Unticked lines are skipped.</span>
-      ${ch.length ? `<input type="password" id="puPw" placeholder="Commissions password" value="${esc((typeof C !== 'undefined' && C.pw) || '')}" style="width:190px" onkeydown="if(event.key==='Enter')puApply()"><button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="puApply()">Apply ticked changes</button>` : '<button class="btn" onclick="closeModal()">Close</button>'}</div>`, true);
+      ${ch.length && !canArea('pricing') ? '<span class="small muted">Applying needs Pricing access.</span>' : ''}${ch.length && canArea('pricing') ? `<button class="btn" onclick="closeModal()">Cancel</button><button class="btn primary" onclick="puApply()">Apply ticked changes</button>` : '<button class="btn" onclick="closeModal()">Close</button>'}</div>`, true);
 }
 async function puApply() {
   const L = PU.last; if (!L) return;
-  const pw = ($('puPw') || {}).value || ''; if (!pw) return toast('Enter the commissions password', 'error');
+  if (!canArea('pricing')) return toast('Applying price changes needs Pricing access', 'error');
   const changes = [];
   (L.changes || []).forEach((c, i) => {
     const cb = document.querySelector(`[data-pu="${i}"]`); if (!cb || !cb.checked) return;
@@ -5911,13 +5963,13 @@ async function puApply() {
   });
   if (!changes.length) return toast('Nothing ticked', 'error');
   try {
-    const r = await jcReq('POST', 'rpc/koala_price_apply', { p_fr: FRANCHISE_ID, p_pw: pw, p_update: L.update_id || null, p_changes: changes });
+    const r = await jcReq('POST', 'rpc/koala_price_apply', { p_fr: FRANCHISE_ID, p_pw: null, p_update: L.update_id || null, p_changes: changes });
     closeModal(); PU.last = null;
     try { await loadPricing(); } catch { }
     if (typeof JC !== 'undefined') JC.loaded = false;             // Job Costing reloads the true-cost list
     toast(`${(r && r.n) || changes.length} price${changes.length === 1 ? '' : 's'} updated — new estimates and actuals use them now`, 'ok');
     if (S.view === 'settings') render();
-  } catch (e) { toast(/password/i.test(e.message) ? 'Wrong commissions password' : 'Could not apply: ' + e.message, 'error'); }
+  } catch (e) { toast('Could not apply: ' + e.message, 'error'); }
 }
 async function puLoadHist() {
   const el = $('puHist'); if (!el) return;

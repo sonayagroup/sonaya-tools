@@ -357,6 +357,15 @@ details[open]>.dkn-toggle::before{transform:rotate(90deg)}
 .lv-tile .val{font-size:26px;font-weight:800;color:var(--ink);line-height:1.1}.lv-tile .sub{font-size:11.5px;color:var(--muted)}
 .lv-tile.red{border-color:#f3c9c9;background:#fff6f6}.lv-tile.red .val{color:var(--red)}.lv-tile.amber{border-color:#f5dcae;background:#fffaf0}.lv-tile.amber .val{color:#a3530a}
 .lv-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+.lv-view{margin:12px 0 0}.lv-tile.static{cursor:default}.lv-tile.static:hover{border-color:var(--line)}
+.lv-pp-all{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);white-space:nowrap}.lv-bar .lv-pp-all input{flex:none;width:auto;padding:0}
+.lv-pp-card{padding:6px 10px 12px;max-width:100%}.lv-pp-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.lv-pp{width:100%;min-width:560px;font-size:13.5px;border-collapse:collapse}.lv-pp th,.lv-pp td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.lv-pp th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.3px;color:var(--muted)}.lv-pp th.r,.lv-pp td.r{text-align:right;white-space:nowrap}
+.lv-pp-of{text-transform:none;letter-spacing:0;font-weight:400}.lv-pp-row{cursor:pointer}.lv-pp-row:hover td,.lv-pp-row:focus-visible td{background:#f4f7f5}
+.lv-pp-row:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}.lv-pp-pend{font-size:11.5px;color:#a3530a;font-weight:600}
+.lv-pp-left{font-weight:700}.lv-pp-left.amber{color:#a3530a}.lv-pp-left.red{color:var(--red)}.lv-pp-tot td{border-top:2px solid var(--line);border-bottom:none}
+.lv-pp-sal{font-size:11.5px;color:var(--muted);font-weight:400}
 .lv-bar select,.lv-bar input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13px;background:#fff}
 .lv-bar input{flex:1 1 180px;min-width:0}
 .lv-empty{text-align:center;color:var(--muted);padding:28px}
@@ -5784,7 +5793,7 @@ const LV_TYPES={
 const LV_REASONS=["Own illness or injury","Family member’s illness or injury","Medical appointment (own or family)","Preventive care","School meeting about a child’s health","Domestic abuse, sexual assault or stalking"];
 const LV_STATUS={submitted:["Waiting on HR","gm-a"],needs_info:["Question for manager","gm-r"],completed:["Processed","gm-g"],denied:["Not approved","gm-n"],cancelled:["Cancelled","gm-n"]};
 const LV_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-const LV={rows:[],loaded:false,loading:null,filter:"open",pp:"",salon:"",q:"",names:{},openRef:null};
+const LV={rows:[],loaded:false,loading:null,filter:"open",pp:"",salon:"",q:"",names:{},openRef:null,view:"requests",pYear:"",pq:"",pAll:true};
 
 function lvD(s){return new Date(s+"T12:00:00");}
 function lvAdd(s,n){const d=lvD(s);d.setDate(d.getDate()+n);return gmIso(d);}
@@ -5836,6 +5845,10 @@ function lvRender(){const host=$("#lvBody");if(!host)return;const hr=lvIsHR(),to
     +(hr?'Process each request in Paychex, then mark it complete. Ask the manager if anything is unclear. Everything stays on record.'
         :'Submit PTO and Sick Leave for your stylists with the signed form. HR processes it with payroll for that pay period.')+'</div></div>'
     +'<div class="lv-hbtns"><button class="gm-link" id="lvHow">How it works</button><button class="btn lv-new" id="lvNew">+ New request</button></div></div>';
+  h+='<div class="det-mode lv-view" id="lvView" role="tablist" aria-label="View"><button data-v="requests" role="tab" aria-selected="'+(LV.view!=="people")+'"'+(LV.view!=="people"?' class="active"':'')+'>Requests</button><button data-v="people" role="tab" aria-selected="'+(LV.view==="people")+'"'+(LV.view==="people"?' class="active"':'')+'>People</button></div>';
+  const lvWireHead=()=>{$("#lvNew").onclick=()=>lvForm(null);$("#lvHow").onclick=()=>{if(window.lvDemo)window.lvDemo();};
+    host.querySelectorAll("#lvView button").forEach(b=>b.onclick=()=>{LV.view=b.dataset.v;lvRender();});};
+  if(LV.view==="people"){host.innerHTML=h+lvPeopleHtml();lvWireHead();lvPeopleWire(host);return;}
   h+='<div class="lv-tiles">'
     +lvTile("mine",hr?"To process":"Needs your answer",nMine,nMine?(hr?"amber":"red"):"",hr?"Submitted, waiting on you":"HR asked a question")
     +lvTile("open",hr?"Waiting on managers":"Waiting on HR",nWait,"",hr?"You asked a question":"Submitted, not processed yet")
@@ -5859,7 +5872,7 @@ function lvRender(){const host=$("#lvBody");if(!host)return;const hr=lvIsHR(),to
         +'<span class="lv-gt">'+Object.keys(tot).filter(k=>tot[k]).map(k=>LV_TYPES[k].short+' '+lvH(tot[k])+'h').join(' · ')+'</span></div>';
       g.sort((a,b)=>(lvNeedsMe(b)-lvNeedsMe(a))||(a.created_at<b.created_at?-1:1)).forEach(r=>{h+=lvRow(r);});h+='</div>';});}
   host.innerHTML=h;
-  $("#lvNew").onclick=()=>lvForm(null);$("#lvHow").onclick=()=>{if(window.lvDemo)window.lvDemo();};
+  lvWireHead();
   host.querySelectorAll("#lvSeg button").forEach(b=>b.onclick=()=>{LV.filter=b.dataset.f;lvRender();});
   host.querySelectorAll(".lv-tile").forEach(t=>t.onclick=()=>{const k=t.dataset.k;if(k.startsWith("pp:")){LV.pp=k.slice(3);LV.filter=hr?"open":"all";}else if(k==="noform"){LV.filter="noform";LV.pp="";}else{LV.filter=k;LV.pp="";}lvRender();});
   $("#lvPP").onchange=e=>{LV.pp=e.target.value;lvRender();};if($("#lvSal"))$("#lvSal").onchange=e=>{LV.salon=e.target.value;lvRender();};
@@ -5867,6 +5880,78 @@ function lvRender(){const host=$("#lvBody");if(!host)return;const hr=lvIsHR(),to
   if($("#lvCsv"))$("#lvCsv").onclick=lvCsv;
   host.querySelectorAll(".lv-row").forEach(el=>el.onclick=()=>lvOpen(el.dataset.id));
 }
+// ---- People view (12/22/2026, per Pranav; same as Koala's Time Off & Pay -> People): one row per stylist for a calendar year.
+// Matches the gc_leave_check trigger: sick + sick-as-PTO count toward the 64-hour yearly limit, matched by name across salons
+// (lower(trim(stylist_name))), counted by the date of each day off; cancelled / denied are left out and open requests
+// (waiting on HR / question for manager) count too. Processed = used; open = pending (and already taken off hours left).
+function lvYr(s){return String(s||"").slice(0,4);}
+function lvNorm(n){return String(n||"").trim().toLowerCase().replace(/\s+/g," ");}
+function lvOpenSt(r){return r.status==="submitted"||r.status==="needs_info";}
+function lvFL(n){return lvNorm(lvName(String(n||"").trim()));} // "Evans, Tuoi T" / "Tuoi Evans" -> "tuoi evans"
+function lvPeople(year){const by={},sal=LV.salon,allowed=new Set(lvSalons());
+  const get=(n,sid)=>{const k=lvNorm(n);const p=by[k]=by[k]||{name:String(n||"").trim().replace(/\s+/g," "),k,sick:0,sickP:0,pto:0,ptoP:0,n:0,open:0,salons:new Set()};if(sid)p.salons.add(String(sid));return p;};
+  LV.rows.forEach(r=>{if(r.status==="cancelled"||r.status==="denied")return;let hrs=0;(r.days||[]).forEach(d=>{if(lvYr(d.date)===year)hrs+=+d.hours||0;});if(!hrs)return;
+    const p=get(r.stylist_name,r.salon_id),done=r.status==="completed";
+    if(r.leave_type==="pto"){if(done)p.pto+=hrs;else p.ptoP+=hrs;}else{if(done)p.sick+=hrs;else p.sickP+=hrs;}p.n++;if(lvOpenSt(r))p.open++;});
+  if(LV.pAll){const fl=new Set(Object.values(by).map(p=>lvFL(p.name)));
+    (GM.contacts||[]).forEach(c=>{const n=String(c.name||"").trim().replace(/\s+/g," ");if(!n||!n.includes(" ")&&!n.includes(","))return;const sid=String(c.salon_id||"");if(sid&&allowed.size&&!allowed.has(sid))return;
+      const nm=n.includes(",")?n:n.slice(n.lastIndexOf(" ")+1)+", "+n.slice(0,n.lastIndexOf(" "));if(by[lvNorm(nm)]){by[lvNorm(nm)].salons.add(sid);return;}
+      if(fl.has(lvFL(nm))){const p=Object.values(by).find(x=>lvFL(x.name)===lvFL(nm));if(p&&sid)p.salons.add(sid);return;}
+      fl.add(lvFL(nm));get(nm,sid);});}
+  let list=Object.values(by);if(sal)list=list.filter(p=>p.salons.has(String(sal)));
+  return list.sort((a,b)=>lvName(a.name).localeCompare(lvName(b.name)));}
+function lvPeopleYears(){const y=new Set([localToday().slice(0,4)]);LV.rows.forEach(r=>{(r.days||[]).forEach(d=>y.add(lvYr(d.date)));});return [...y].filter(Boolean).sort().reverse();}
+function lvPend(v){return v?'<div class="lv-pp-pend">+'+lvH(v)+'h pending</div>':'';}
+function lvLeft(p){return Math.max(0,LV_SICK_CAP-p.sick-p.sickP);}
+function lvPeopleHtml(){const yrs=lvPeopleYears(),ty=localToday().slice(0,4);if(!LV.pYear||!yrs.includes(LV.pYear))LV.pYear=ty;const year=LV.pYear,q=(LV.pq||"").trim().toLowerCase();
+  if(LV.pAll&&!(GM.contacts&&GM.contacts.length)&&!lvPeopleHtml._loading){lvPeopleHtml._loading=1;lvContacts().catch(()=>{}).finally(()=>{lvPeopleHtml._loading=0;if(LV.view==="people")lvRender();});}
+  const all=lvPeople(year),list=all.filter(p=>!q||p.name.toLowerCase().includes(q)||lvName(p.name).toLowerCase().includes(q));
+  const T=all.reduce((t,p)=>{["sick","sickP","pto","ptoP","open"].forEach(k=>t[k]+=p[k]);return t;},{sick:0,sickP:0,pto:0,ptoP:0,open:0});
+  const sal=lvSalons();
+  let h='<div class="lv-bar" style="margin-top:12px"><select id="lvPY" aria-label="Year">'+yrs.map(y=>'<option value="'+y+'"'+(y===year?" selected":"")+'>'+y+(y===ty?" (this year)":"")+'</option>').join("")+'</select>'
+    +(sal.length>1?'<select id="lvSal" aria-label="Salon"><option value="">All salons</option>'+sal.map(s=>'<option value="'+s+'"'+(LV.salon===s?" selected":"")+'>'+esc(lvSalonLbl(s))+'</option>').join("")+'</select>':'')
+    +'<input id="lvPQ" type="search" placeholder="Search a name" value="'+esc(LV.pq||"")+'">'
+    +'<label class="lv-pp-all"><input type="checkbox" id="lvPAll"'+(LV.pAll?" checked":"")+'> Everyone in Contacts</label>'
+    +(lvIsHR()?'<button class="gm-btn2" id="lvPCsv" title="Download this table">Export CSV</button>':'')+'</div>';
+  h+='<div class="lv-tiles">'
+    +'<div class="lv-tile static"><span class="lbl">Sick hours used</span><span class="val">'+lvH(T.sick)+'</span><span class="sub">'+year+(T.sickP?' · +'+lvH(T.sickP)+'h pending':'')+' · includes sick used as PTO</span></div>'
+    +'<div class="lv-tile static"><span class="lbl">PTO hours taken</span><span class="val">'+lvH(T.pto)+'</span><span class="sub">'+year+(T.ptoP?' · +'+lvH(T.ptoP)+'h pending':'')+'</span></div></div>';
+  if(!list.length)return h+'<div class="card lv-empty">'+(all.length?'No one matches that search.':'No time off on record for '+year+(LV.salon?' at this salon':'')+' yet.'+(LV.pAll?'':' Tick <b>Everyone in Contacts</b> to list the whole team with 64 sick hours left.'))+'</div>';
+  h+='<div class="card lv-pp-card"><div class="lv-pp-wrap"><table class="lv-pp"><thead><tr><th>Employee</th><th class="r">Sick used</th><th class="r">Sick left <span class="lv-pp-of">of '+LV_SICK_CAP+'</span></th><th class="r">PTO taken</th><th class="r">Open</th></tr></thead><tbody>'
+    +list.map(p=>{const left=lvLeft(p),tone=left<=8?"red":left<=16?"amber":"";const ss=[...p.salons].filter(Boolean).sort();
+      return '<tr class="lv-pp-row" data-k="'+esc(p.k)+'" tabindex="0" role="button" title="See '+esc(lvName(p.name))+'’s history"><td><b>'+esc(lvName(p.name))+'</b>'+(ss.length?' <span class="lv-pp-sal">'+esc(ss.map(x=>"#"+x).join(", "))+'</span>':'')+'</td>'
+        +'<td class="r">'+(p.sick?lvH(p.sick)+'h':'—')+lvPend(p.sickP)+'</td>'
+        +'<td class="r"><span class="lv-pp-left '+tone+'">'+lvH(left)+'h</span></td>'
+        +'<td class="r">'+(p.pto?lvH(p.pto)+'h':'—')+lvPend(p.ptoP)+'</td>'
+        +'<td class="r">'+(p.open?'<span class="gm-chip gm-a">'+p.open+'</span>':'—')+'</td></tr>';}).join("")
+    +'<tr class="lv-pp-tot"><td><b>Total'+(q?' (everyone)':'')+'</b></td><td class="r"><b>'+lvH(T.sick)+'h</b>'+lvPend(T.sickP)+'</td><td class="r"></td><td class="r"><b>'+lvH(T.pto)+'h</b>'+lvPend(T.ptoP)+'</td><td class="r">'+(T.open||'—')+'</td></tr>'
+    +'</tbody></table></div><div class="hint" style="margin:8px 0 0">Hours count by the date of each day off, across all salons (matched by name, the same way the 64-hour limit is checked). Processed requests are used; open requests show as pending and already count against sick hours left. Cancelled and not-approved requests are left out.</div></div>';
+  return h;}
+function lvPeopleWire(host){
+  $("#lvPY").onchange=e=>{LV.pYear=e.target.value;lvRender();};
+  if($("#lvSal"))$("#lvSal").onchange=e=>{LV.salon=e.target.value;lvRender();};
+  $("#lvPAll").onchange=e=>{LV.pAll=e.target.checked;lvRender();};
+  $("#lvPQ").oninput=e=>{LV.pq=e.target.value;clearTimeout(lvRender._p);lvRender._p=setTimeout(()=>{lvRender();const q=$("#lvPQ");if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length);}},250);};
+  if($("#lvPCsv"))$("#lvPCsv").onclick=lvPeopleCsv;
+  host.querySelectorAll(".lv-pp-row").forEach(el=>{el.onclick=()=>lvPerson(el.dataset.k);el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();lvPerson(el.dataset.k);}};});}
+function lvPeopleCsv(){const year=LV.pYear||localToday().slice(0,4),list=lvPeople(year);if(!list.length){gmToast("Nothing to export.");return;}
+  const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const lines=[["Year","Employee","Salons","Sick hours used","Sick hours pending","Sick hours left (of "+LV_SICK_CAP+")","PTO hours taken","PTO hours pending","Open requests"].join(",")]
+    .concat(list.map(p=>[year,lvName(p.name),[...p.salons].filter(Boolean).sort().join(" "),lvH(p.sick),lvH(p.sickP),lvH(lvLeft(p)),lvH(p.pto),lvH(p.ptoP),p.open].map(q).join(",")));
+  const blob=new Blob([lines.join("\n")],{type:"text/csv"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="gc-time-off-people-"+year+(LV.salon?"-"+LV.salon:"")+".csv";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+function lvPerson(k){const rows=LV.rows.filter(r=>lvNorm(r.stylist_name)===k);const p0=lvPeople(LV.pYear||localToday().slice(0,4)).find(x=>x.k===k);
+  const name=rows.length?rows[0].stylist_name:(p0?p0.name:k);const year=LV.pYear||localToday().slice(0,4),p=p0||{sick:0,sickP:0,pto:0,ptoP:0};
+  const when=r=>((r.days||[]).map(d=>d.date).sort()[0]||r.pay_period_start||"");
+  const sorted=rows.slice().sort((a,b)=>when(b).localeCompare(when(a))||String(b.created_at||"").localeCompare(String(a.created_at||"")));
+  const groups={};sorted.forEach(r=>{const y=lvYr(when(r));(groups[y]=groups[y]||[]).push(r);});
+  let h='<div class="lv-pp-head"><h3 style="margin:0">'+esc(lvName(name))+'</h3><div class="hint" style="margin:2px 0 0">'+year+': '+lvH(p.sick)+'h sick used'+(p.sickP?' (+'+lvH(p.sickP)+'h pending)':'')+', '+lvH(lvLeft(p))+'h left of '+LV_SICK_CAP+' · '+lvH(p.pto)+'h PTO'+(p.ptoP?' (+'+lvH(p.ptoP)+'h pending)':'')+'</div></div>';
+  if(!sorted.length)h+='<div class="lv-empty" style="padding:14px 0">No requests on record yet.</div>';
+  Object.keys(groups).sort().reverse().forEach(y=>{h+='<div class="lv-gh" style="margin-top:14px"><b>'+esc(y||"—")+'</b></div>'+groups[y].map(r=>{const t=LV_TYPES[r.leave_type]||{short:r.leave_type,cls:""},st=LV_STATUS[r.status]||[r.status,"gm-n"];
+    return '<div class="lv-row '+t.cls+'" data-id="'+r.id+'" role="button" tabindex="0"><div class="lv-main"><div class="lv-what"><span class="lv-type">'+esc(t.short)+'</span> · <b>'+lvH(r.total_hours)+' hrs</b> · '+esc(lvDaysTxt(r))+'</div>'
+      +'<div class="gm-why">TO-'+esc(r.ref)+' · '+esc(lvSalonLbl(r.salon_id))+' · by '+esc(r.submitted_by_name||"—")+' · '+esc(lvWhen(r.created_at))+'</div></div><div class="lv-side">'+gmChip(st[1],st[0])+'</div></div>';}).join("");});
+  h+='<div class="po-foot" style="margin-top:14px;text-align:right"><button class="gm-cancel" id="lvPClose">Close</button></div>';
+  const bg=gmModal(h);bg.querySelector("#lvPClose").onclick=gmClose;
+  bg.querySelectorAll(".lv-row").forEach(el=>{const go=()=>{gmClose();lvOpen(el.dataset.id);};el.onclick=go;el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go();}};});}
 function lvTile(k,lbl,n,tone,sub){return '<button type="button" class="lv-tile'+(tone?" "+tone:"")+'" data-k="'+k+'"><span class="lbl">'+esc(lbl)+'</span><span class="val">'+n+'</span><span class="sub">'+esc(sub)+'</span></button>';}
 function lvRow(r){const t=LV_TYPES[r.leave_type],st=LV_STATUS[r.status];const need=lvNeedsMe(r);
   return '<div class="lv-row '+t.cls+(need?" need":"")+'" data-id="'+r.id+'" role="button" tabindex="0">'

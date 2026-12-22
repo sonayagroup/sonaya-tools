@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.22a -->
+<!-- v2026.12.22b -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -19133,7 +19133,7 @@ window.lvKit={gmModal,gmClose,gmToast,fmtDate};
 const K=()=>window.lvKit;const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const MAINT_URL="maintenance/";
-const MX={loaded:false,loading:null,locs:[],wo:[],eq:[],photos:[],comments:[],vendors:{},team:{},assignees:[],filter:"open",store:"",q:""};
+const MX={loaded:false,loading:null,locs:[],wo:[],eq:[],photos:[],comments:[],vendors:{},team:{},tagList:[],assignees:[],filter:"open",store:"",q:""};
 const PRIO={emergency:["Emergency","gm-r"],high:["High","gm-a"],medium:["Medium","gm-n"],low:["Low","gm-n"]};
 const STAT={open:["Open","gm-a"],in_progress:["In progress","gm-g"],waiting_parts:["Waiting on parts","gm-n"],waiting_vendor:["Waiting on vendor","gm-n"],completed:["Completed","gm-g"],cancelled:["Cancelled","gm-n"]};
 const CATS=[["repair","Repair"],["preventive","Preventive"],["inspection","Inspection"],["installation","Installation"],["cleaning","Cleaning"],["other","Other"]];
@@ -19170,8 +19170,9 @@ async function load(force){
         sb.from("dt_wo_assignees").select("work_order_id,team_member_id").in("work_order_id",c)]));
       MX.photos=[];MX.comments=[];MX.assignees=[];res.forEach((r,i)=>{const d=r.data||[];if(i%3===0)MX.photos.push(...d);else if(i%3===1)MX.comments.push(...d);else MX.assignees.push(...d);});}
     else{MX.photos=[];MX.comments=[];MX.assignees=[];}
-    const [v,t]=await Promise.all([sb.from("dt_vendors").select("id,company_name"),sb.from("dt_team_members").select("id,name")]);
+    const [v,t]=await Promise.all([sb.from("dt_vendors").select("id,company_name"),sb.from("dt_team_members").select("id,name,email,role,is_active")]);
     MX.vendors={};(v.data||[]).forEach(x=>MX.vendors[x.id]=x.company_name);MX.team={};(t.data||[]).forEach(x=>MX.team[x.id]=x.name);
+    MX.tagList=(t.data||[]).filter(x=>x.is_active&&x.name).sort((a,b)=>((a.role==="technician")?0:1)-((b.role==="technician")?0:1)||a.name.localeCompare(b.name));
     MX.loaded=true;badge();})();
   try{await MX.loading;}finally{MX.loading=null;}
 }
@@ -19234,19 +19235,33 @@ async function detail(id){const kit=K();const w=(MX.allWo||[]).find(x=>x.id===id
   if(w.resolution_notes)h+='<div class="lv-sec"><div class="gm-banner green" style="margin:0"><b>Resolution:</b> '+esc(w.resolution_notes)+'</div></div>';
   h+='<div class="lv-sec"><div class="lv-sl">Photos</div>'+(ph.length?'<div class="mx-ph">'+ph.map(p=>'<a href="'+esc(photoUrl(p))+'" target="_blank" rel="noopener"><img src="'+esc(photoUrl(p))+'" alt="'+esc(p.file_name||"photo")+'" loading="lazy"></a>').join("")+'</div>':'<div class="hint">No photos yet.</div>')
     +'<label class="lv-drop sm" style="margin-top:8px"><input type="file" id="mxDPh" accept="image/*" multiple><span>📷 Add photos</span></label></div>';
-  h+='<div class="lv-sec"><div class="lv-sl">Updates and comments</div><div class="lv-thread">'+(cm.length?cm.map(c=>'<div class="lv-ev msg"><div class="lv-evh"><b>'+esc(c.author_name||"—")+'</b> <span class="hint">'+esc(when(c.created_at))+'</span></div><div class="lv-evb">'+esc(c.body)+'</div></div>').join(""):'<div class="hint">No comments yet.</div>')+'</div>'
-    +(w.status==="cancelled"?'':'<div class="lv-compose"><textarea id="mxMsg" rows="2" placeholder="Add an update for the maintenance team…"></textarea><div class="gm-err" id="mxMErr"></div>'
+  h+='<div class="lv-sec"><div class="lv-sl">Updates and comments</div><div class="lv-thread">'+(cm.length?cm.map(c=>'<div class="lv-ev msg"><div class="lv-evh"><b>'+esc(c.author_name||"—")+'</b> <span class="hint">'+esc(when(c.created_at))+'</span></div><div class="lv-evb">'+tagHtml(c.body)+'</div></div>').join(""):'<div class="hint">No comments yet.</div>')+'</div>'
+    +(w.status==="cancelled"?'':'<div class="lv-compose"><textarea id="mxMsg" rows="2" placeholder="Add an update for the maintenance team…"></textarea>'+(MX.tagList.length?'<div class="hint" style="margin:6px 0 0">Tag someone (they get an email):</div>'+tagPicker("mxCTags"):'')+'<div class="gm-err" id="mxMErr"></div>'
     +'<div class="gm-actions" style="margin-top:6px">'+(isLead()?'<a class="gm-link" style="margin-right:auto" href="'+MAINT_URL+'" target="_blank" rel="noopener">Edit in Maintenance dashboard ↗</a>':'')+'<button class="gm-cancel" id="mxClose">Close</button><button class="btn" id="mxSend">Post comment</button></div></div>')+'</div></div>';
   kit.gmModal(h);
   $("#mxClose")&&($("#mxClose").onclick=kit.gmClose);
-  if($("#mxSend"))$("#mxSend").onclick=async()=>{const b=($("#mxMsg").value||"").trim();if(!b){$("#mxMErr").textContent="Type a comment first.";return;}
-    const btn=$("#mxSend");btn.disabled=true;btn.textContent="Posting…";
-    const {error}=await supaAuth.from("dt_wo_comments").insert({work_order_id:id,author_id:null,author_name:me(),body:b,tagged_ids:[]});
+  const cTags=new Set();bindTags("mxCTags",cTags);
+  if($("#mxSend"))$("#mxSend").onclick=async()=>{const b=($("#mxMsg").value||"").trim(),ts=tagged(cTags);if(!b&&!ts.length){$("#mxMErr").textContent="Type a comment first.";return;}
+    const btn=$("#mxSend");btn.disabled=true;btn.textContent="Posting…";const who=me(),body=withTags(b,ts);
+    const {error}=await supaAuth.from("dt_wo_comments").insert({work_order_id:id,author_id:null,author_name:who,body,tagged_ids:ts.map(t=>t.id)});
     if(error){$("#mxMErr").textContent=error.message;btn.disabled=false;btn.textContent="Post comment";return;}
     await supaAuth.from("dt_work_orders").update({updated_at:new Date().toISOString()}).eq("id",id);
-    await load(true);kit.gmToast("Comment posted on WO-"+w.wo_number);detail(id);render();};
+    let tagErr="";if(ts.length){try{await emailTagged(w,ts,b||"(no message)",who);}catch(x){tagErr=" (Couldn’t email the tagged people.)";}}
+    await load(true);kit.gmToast("Comment posted on WO-"+w.wo_number+"."+(tagErr||tagNote(ts)));detail(id);render();};
   $("#mxDPh").onchange=async e=>{const fs=[...e.target.files];if(!fs.length)return;try{for(const f of fs){kit.gmToast("Uploading "+f.name+"…");await upload(f,id);}await load(true);kit.gmToast("Photo added");detail(id);render();}catch(x){kit.gmToast(x.message||String(x));}};
 }
+// ---- tagging (same as the Maintenance dashboard: @Name in the comment + tagged_ids, and an email to each tagged person) ----
+const TAG_ROLE={technician:"Technician",manager:"District Manager",admin:"Admin"};
+function tagPicker(id){if(!MX.tagList.length)return '';return '<div class="lv-tags mx-tags" id="'+id+'" role="group" aria-label="Tag someone">'+MX.tagList.map(t=>'<button type="button" data-id="'+t.id+'" aria-pressed="false">@'+esc(t.name)+(TAG_ROLE[t.role]?' <small>'+esc(TAG_ROLE[t.role])+'</small>':'')+'</button>').join("")+'</div>';}
+function bindTags(id,sel){const el=$("#"+id);if(!el)return;el.onclick=e=>{const b=e.target.closest("button");if(!b)return;const k=b.dataset.id;if(sel.has(k))sel.delete(k);else sel.add(k);b.classList.toggle("on",sel.has(k));b.setAttribute("aria-pressed",String(sel.has(k)));};}
+function tagged(sel){return MX.tagList.filter(t=>sel.has(t.id));}
+function withTags(body,ts){return ts.length?body+(body?"\n":"")+ts.map(t=>"@"+t.name).join(" "):body;}
+async function emailTagged(w,ts,body,who){const to=ts.filter(t=>t.email);if(!to.length)return;const eq=MX.eq.find(e=>e.id===w.equipment_id);
+  const r=await fetch(SUPABASE_URL+"/functions/v1/send-wo-comment-notification",{method:"POST",headers:{"Content-Type":"application/json",apikey:SUPABASE_KEY,Authorization:"Bearer "+SUPABASE_KEY},
+    body:JSON.stringify({comment:esc(body).replace(/\n/g,"<br>"),work_order:{wo_number:w.wo_number,title:w.title,location_name:locLbl(w.location_id),equipment_name:eq?eq.name:""},tagged_members:to.map(t=>({id:t.id,name:t.name,email:t.email})),author_name:who})});
+  if(!r.ok)throw new Error("Tag email failed ("+r.status+")");}
+function tagHtml(b){let h=esc(b);MX.tagList.forEach(t=>{const n=esc('@'+t.name);h=h.split(n).join('<span class="mx-tag">'+n+'</span>');});return h;}
+function tagNote(ts){return ts.length?" "+ts.map(t=>t.name.split(" ")[0]).join(", ")+(ts.length===1?" was":" were")+" tagged and emailed.":"";}
 function me(){return (currentPerms&&currentPerms.name)||(currentUser&&currentUser.email)||"Dashboard user";}
 async function upload(f,woId){if(f.size>10*1024*1024)throw new Error(f.name+" is over 10 MB.");
   const ext=((f.name.split(".").pop()||"jpg").toLowerCase().replace(/[^a-z0-9]/g,""))||"jpg";
@@ -19270,12 +19285,14 @@ function form(){const kit=K();const stores=storesWithLoc();const S={store:MX.sto
     +'<div class="lv-step"><div class="lv-sn">3</div><div class="lv-sb"><div class="lv-sl">Details and photos</div>'
       +'<textarea id="mxFDesc" rows="3" placeholder="What’s happening, when it started, anything you already tried, error codes…"></textarea>'
       +'<label class="lv-drop" style="margin-top:8px"><input type="file" id="mxFPh" accept="image/*" multiple><span>📷 Add photos<small>Tap to take a photo or choose from your photos</small></span></label><div class="lv-files" id="mxFList"></div></div></div>'
+    +(MX.tagList.length?'<div class="lv-step"><div class="lv-sn">4</div><div class="lv-sb"><div class="lv-sl">Tag someone <span class="hint" style="font-weight:500">(optional, they get an email)</span></div>'+tagPicker("mxFTags")+'</div></div>':'')
     +'<div class="gm-err" id="mxFErr"></div><div class="gm-actions"><button class="gm-cancel" id="mxFCancel">Cancel</button><button class="btn" id="mxFSave">Submit work order</button></div></div>';
   kit.gmModal(h);
   let prio="";const paint=()=>{document.querySelectorAll("#mxFPrio .lv-tbtn").forEach(b=>b.classList.toggle("on",b.dataset.k===prio));
     $("#mxFList").innerHTML=S.files.map((f,i)=>'<span class="lv-file">📷 '+esc(f.name)+' <button type="button" class="gm-link" data-i="'+i+'">remove</button></span>').join("");
     $("#mxFList").querySelectorAll("button").forEach(b=>b.onclick=()=>{S.files.splice(+b.dataset.i,1);paint();});};
   $("#mxFPrio").onclick=e=>{const b=e.target.closest(".lv-tbtn");if(!b)return;prio=b.dataset.k;paint();};
+  const fTags=new Set();bindTags("mxFTags",fTags);
   if($("#mxFStore"))$("#mxFStore").onchange=e=>{S.store=e.target.value;$("#mxFEq").innerHTML=eqOpts(S.store);};
   $("#mxFPh").onchange=e=>{S.files.push(...[...e.target.files]);e.target.value="";paint();};
   $("#mxFCancel").onclick=kit.gmClose;
@@ -19289,10 +19306,12 @@ function form(){const kit=K();const stores=storesWithLoc();const S={store:MX.sto
     const row={title,location_id:loc.id,equipment_id:$("#mxFEq").value||null,priority:prio,category:$("#mxFCat").value||null,status:"open",archived:false,
       description:"[From "+who+" via the Del Taco dashboard]"+(desc?"\n"+desc:""),updated_at:new Date().toISOString()};
     try{const {data:w,error}=await supaAuth.from("dt_work_orders").insert(row).select().single();if(error)throw error;
-      await supaAuth.from("dt_wo_comments").insert({work_order_id:w.id,author_id:null,author_name:who,body:"Submitted from the Del Taco dashboard.",tagged_ids:[]});
+      const ts=tagged(fTags),first=withTags("Submitted from the Del Taco dashboard.",ts);
+      await supaAuth.from("dt_wo_comments").insert({work_order_id:w.id,author_id:null,author_name:who,body:first,tagged_ids:ts.map(t=>t.id)});
       for(const f of S.files){btn.textContent="Uploading "+f.name+"…";try{await upload(f,w.id);}catch(x){kit.gmToast(x.message||String(x));}}
       notify(w,who).catch(()=>{});
-      kit.gmClose();kit.gmToast("Submitted WO-"+w.wo_number+". The maintenance team has been notified.");MX.filter="open";await load(true);render();}
+      let tagErr="";if(ts.length){try{await emailTagged(w,ts,title+(desc?"\n"+desc:""),who);}catch(x){tagErr=" (Couldn’t email the tagged people.)";}}
+      kit.gmClose();kit.gmToast("Submitted WO-"+w.wo_number+". The maintenance team has been notified."+(tagErr||tagNote(ts)));MX.filter="open";await load(true);render();}
     catch(x){err.textContent=(x&&x.message)||String(x);btn.disabled=false;btn.textContent="Submit work order";}};
   setTimeout(()=>{const t=$("#mxFTitle");if(t)t.focus();},50);
 }
@@ -19365,6 +19384,8 @@ window.mxReload=()=>load(true).then(render);
 .dtlv .lv-bar select,.dtlv .lv-bar input{padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;font-size:13px;background:var(--in);color:var(--ink)}
 .dtlv .lv-bar input{flex:1 1 180px;min-width:0}
 .dtlv .lv-empty{text-align:center;color:var(--muted);padding:28px}
+.lvx .mx-tags{margin-top:6px}.lvx .mx-tags button{display:inline-flex;gap:5px;align-items:baseline;border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}.lvx .mx-tags button small{font-size:11px;opacity:.7}.lvx .mx-tags button.on{border-color:var(--blue);background:var(--blue);color:#fff}
+.lvx .mx-tag{font-weight:700;color:var(--blue)}
 .dtlv .lv-vsw{margin:12px 0 0}
 .dtlv .lv-pbar{margin-top:12px}.dtlv .lv-pbar .lv-ev-all{margin-top:0;white-space:nowrap}
 .dtlv .lv-tile.lv-static{cursor:default}.dtlv .lv-tile.lv-static:hover{border-color:var(--line)}

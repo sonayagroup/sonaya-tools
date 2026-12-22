@@ -1209,6 +1209,9 @@ body.of-touring { overflow-x: hidden; }
 .cb-st.won { color: var(--status-good); font-weight: 600; }
 .cb-st.lost { color: var(--text-muted); }
 @media (max-width: 900px) { .cb-grid { grid-template-columns: 1fr; } }
+/* Marketing Spend & ROI (2026-12-22) */
+.mk-table tr.mk-total td { border-top: 2px solid var(--border); }
+.mk-table td .cb-muted { font-weight: 400; }
 
 /* ---- Office Manager Training (2026-12-11) ---- */
 #trRoot { padding-bottom: 40px; }
@@ -1634,6 +1637,9 @@ button.su-chip:hover { border-color: var(--brand-teal); }
       </table>
       <p class="ls-note" id="leadSrcNote"></p>
     </div>
+
+    <div class="section-title" id="mkTitle" hidden>Marketing Spend &amp; ROI <span class="section-title-sub">— admins only. Spend by vendor from the card statements and invoices in Drive; revenue = ServiceMinder invoices whose campaign belongs to that vendor. Invoices trail ad spend by weeks, so quarters and year to date read best.</span></div>
+    <div class="cb-root" id="mkRoot" hidden></div>
 
   </div>
 </div>
@@ -2804,7 +2810,7 @@ document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
     // see renderAll below). The Edge Function's own 5-minute cache (shortened from 15 on 2026-09-16,
     // per Pranav, to cut how long a just-accepted ServiceMinder proposal takes to reach the
     // dashboard) keeps repeated switches cheap.
-    if (btn.dataset.tab === 'sales') { loadLiveProposalsSummary(); loadLiveRevenueTiles(); refreshSalesRangeDefault(); loadNextMonthOnBooks(); }
+    if (btn.dataset.tab === 'sales') { loadLiveProposalsSummary(); loadLiveRevenueTiles(); refreshSalesRangeDefault(); loadNextMonthOnBooks(); mkLoad(); }
     if (btn.dataset.tab === 'financial') { loadLiveCurrentMonthProxy(); }
     if (btn.dataset.tab === 'admin') { renderAdminUsersTab(); }
     if (btn.dataset.tab === 'standup') { standupLoad(standup.loaded ? { quiet: true } : {}); }
@@ -3446,6 +3452,7 @@ async function runSmPull() {
 
 function renderSalesTab() {
   renderSmPull();
+  mkRender();
   const r = dataStore.revenue;
   const liveRev = liveRevenue.status === 'ready' ? liveRevenue : null;
   const liveProp = liveProposals.status === 'ready' ? liveProposals : null;
@@ -9032,6 +9039,198 @@ function cbRender() {
 }
 
 
+/* ==================== Marketing Spend & ROI (2026-12-22, per Pranav) ====================
+   "Add our marketing spend by vendor to Sales Performance and determine ongoing ROI for specific periods."
+   Spend: koala_marketing_spend — one row per vendor charge, pulled from Google Drive each month: the Chase card
+   statements (card ending 9716), the vendors' invoices (YouTech's are split by line: PPC / paid social / SEO) and the
+   Koala Transaction Journal for charges newer than the last statement (Google Ads spend comes only from the journal).
+   Revenue credited to a program: ServiceMinder invoices (non-voided, pre-tax Subtotal, by invoice date — the same
+   validated source as Revenue Pacing) whose Campaign or Lead Source is listed on that program in koala_marketing_programs
+   (serviceminder-revenue report=marketing). A program's revenue is only counted from the month its spend data starts, so
+   months with no spend on file don't inflate its return. Revenue is not profit, and invoices trail the ad spend that
+   produced the lead by weeks, so quarters / year-to-date read better than single months. Admins only (RLS + UI). */
+let mk = { range: 'ytd', from: '', to: '', spend: null, programs: null, rev: null, loading: false, err: null, at: 0 };
+const MK_FIRST = '2025-01-01';
+function mkIsAdmin() { return !!(currentUser && currentUser.role === 'admin'); }
+function mkE(s) { return crmEsc(s == null ? '' : String(s)); }
+function mkMonthEnd(ym) { const [y, m] = ym.split('-').map(Number); return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); }
+function mkAddMonths(ym, n) { const [y, m] = ym.split('-').map(Number); const d = new Date(Date.UTC(y, m - 1 + n, 1)); return d.toISOString().slice(0, 7); }
+function mkMonthLabel(ym) { return new Date(ym + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }); }
+function mkRange() {
+  const t = localTodayISO(), ym = t.slice(0, 7), q0 = Math.floor((+ym.slice(5) - 1) / 3) * 3 + 1, qs = `${ym.slice(0, 4)}-${String(q0).padStart(2, '0')}`;
+  const R = {
+    m: () => ({ from: ym + '-01', to: t, label: 'this month' }),
+    lm: () => { const p = mkAddMonths(ym, -1); return { from: p + '-01', to: mkMonthEnd(p), label: mkMonthLabel(p) }; },
+    q: () => ({ from: qs + '-01', to: t, label: 'this quarter' }),
+    lq: () => { const p = mkAddMonths(qs, -3); return { from: p + '-01', to: mkMonthEnd(mkAddMonths(p, 2)), label: `${mkMonthLabel(p).slice(0, 3)}–${mkMonthLabel(mkAddMonths(p, 2))}` }; },
+    ytd: () => ({ from: ym.slice(0, 4) + '-01-01', to: t, label: `${ym.slice(0, 4)} year to date` }),
+    l12: () => ({ from: mkAddMonths(ym, -11) + '-01', to: t, label: 'the last 12 months' }),
+    custom: () => {
+      const f = mk.from || mkAddMonths(ym, -2), to = mk.to || ym;
+      const a = f <= to ? f : to, b = f <= to ? to : f;
+      return { from: a + '-01', to: mkMonthEnd(b) > t ? t : mkMonthEnd(b), label: a === b ? mkMonthLabel(a) : `${mkMonthLabel(a)} – ${mkMonthLabel(b)}` };
+    },
+  };
+  return (R[mk.range] || R.ytd)();
+}
+function mkPick(k) { mk.range = k; mkRender(); }
+function mkSetMonth(which, v) { if (/^\d{4}-\d{2}$/.test(v)) { mk[which] = v; mkRender(); } }
+
+async function mkLoad(force) {
+  if (!mkIsAdmin() || mk.loading) return;
+  if (!force && mk.at && Date.now() - mk.at < 10 * 60000 && !mk.err) return;
+  mk.loading = true; mkRender();
+  try {
+    const today = localTodayISO(), back = cbAddDays(today, -790), from = back > MK_FIRST ? back : MK_FIRST;
+    const rest = async (path) => {
+      const out = [];
+      for (let off = 0; off < 100000; off += 1000) {
+        const r = await fetch(`${CRM_SUPABASE_URL}/rest/v1/${path}&limit=1000&offset=${off}`, { headers: CRM_HEADERS });
+        if (!r.ok) throw new Error(`spend data (HTTP ${r.status})`);
+        const rows = await r.json(); out.push(...rows); if (rows.length < 1000) break;
+      }
+      return out;
+    };
+    const [spend, programs, rev] = await Promise.all([
+      rest('koala_marketing_spend?select=id,vendor,program,spend_date,amount,line,source,source_file,drive_file_id,note&order=spend_date.asc,id.asc'),
+      rest('koala_marketing_programs?select=program,vendors,campaigns,sources,sort,note&order=sort.asc'),
+      fetch(`${SM_EDGE_BASE}?${new URLSearchParams({ report: 'marketing', from, through: today })}`).then(async (r) => {
+        let b; try { b = await r.json(); } catch (e) { throw new Error('unexpected response from ServiceMinder'); }
+        if (!r.ok || b.error) throw new Error(b.error || `ServiceMinder HTTP ${r.status}`);
+        return b;
+      }),
+    ]);
+    mk.spend = spend.map(s => ({ ...s, amount: Number(s.amount) || 0 }));
+    mk.programs = programs.map(p => ({ ...p, campaigns: (p.campaigns || []).map(x => String(x).toLowerCase()), sources: (p.sources || []).map(x => String(x).toLowerCase()) }));
+    mk.rev = rev; mk.err = null; mk.at = Date.now();
+  } catch (e) {
+    mk.err = e.message || String(e);
+  } finally {
+    mk.loading = false; mkRender();
+  }
+}
+
+// One pass over spend + invoices for the selected range. Returns per-program totals plus the rows behind them.
+function mkCompute(rg) {
+  const progs = mk.programs || [], byP = {};
+  progs.forEach(p => {
+    const first = mk.spend.filter(s => s.program === p.program).map(s => s.spend_date).sort()[0] || null;
+    byP[p.program] = { p, start: first ? first.slice(0, 7) + '-01' : null, spend: 0, rows: [], rev: 0, jobs: [], customers: new Set() };
+  });
+  for (const s of mk.spend) {
+    const b = byP[s.program]; if (!b || s.spend_date < rg.from || s.spend_date > rg.to) continue;
+    b.spend += s.amount; b.rows.push(s);
+  }
+  for (const inv of (mk.rev && mk.rev.invoices) || []) {
+    const [date, name, source, campaign, value, owner] = inv;
+    if (date < rg.from || date > rg.to) continue;
+    const c = String(campaign || '').toLowerCase(), src = String(source || '').toLowerCase();
+    for (const p of progs) {
+      if (!(p.campaigns.includes(c) || (p.sources.length && p.sources.includes(src)))) continue;
+      const b = byP[p.program];
+      if (!b.start || date < b.start) break;   // no spend on file yet for this program — don't credit revenue
+      b.rev += Number(value) || 0; b.jobs.push({ date, name, source, campaign, value: Number(value) || 0, owner }); b.customers.add(name);
+      break;
+    }
+  }
+  const list = progs.map(p => byP[p.program]);
+  const tot = list.reduce((t, b) => ({ spend: t.spend + b.spend, rev: t.rev + b.rev, jobs: t.jobs + b.customers.size }), { spend: 0, rev: 0, jobs: 0 });
+  return { list, tot };
+}
+function mkRoas(rev, spend) { return spend > 0 ? (rev / spend).toFixed(1) + 'x' : '—'; }
+function mkRoi(rev, spend) { return spend > 0 ? Math.round(100 * (rev - spend) / spend).toLocaleString('en-US') + '%' : '—'; }
+function mkCents(v) { return '$' + (Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function mkCpj(spend, jobs) { return jobs ? fmtMoney(spend / jobs) : '—'; }
+
+function mkToolbar() {
+  const btn = (k, l) => `<button type="button" class="${mk.range === k ? 'active' : ''}" onclick="mkPick('${k}')">${l}</button>`;
+  const ym = localTodayISO().slice(0, 7);
+  return `<div class="cb-bar"><div class="view-toggle">${btn('m', 'This month')}${btn('lm', 'Last month')}${btn('q', 'This quarter')}${btn('lq', 'Last quarter')}${btn('ytd', 'Year to date')}${btn('l12', 'Last 12 months')}${btn('custom', 'Custom')}</div>
+    ${mk.range === 'custom' ? `<div class="date-range-custom" style="margin-top:0"><input type="month" id="mkFromM" aria-label="From month" value="${mkE(mk.from || mkAddMonths(ym, -2))}" max="${ym}" onchange="mkSetMonth('from',this.value)"> <span>to</span> <input type="month" id="mkToM" aria-label="To month" value="${mkE(mk.to || ym)}" max="${ym}" onchange="mkSetMonth('to',this.value)"></div>` : ''}
+    <button type="button" class="of-btn" onclick="mkLoad(true)" ${mk.loading ? 'disabled' : ''}>${mk.loading ? 'Loading…' : '&#8635; Refresh'}</button></div>`;
+}
+
+function mkRender() {
+  const root = document.getElementById('mkRoot'), title = document.getElementById('mkTitle');
+  if (!root) return;
+  const admin = mkIsAdmin();
+  root.hidden = !admin; if (title) title.hidden = !admin;
+  if (!admin) { root.innerHTML = ''; return; }
+  if (!mk.at && !mk.loading && !mk.err) { mkLoad(); return; }
+  const a = document.activeElement, keep = a && root.contains(a) && a.id ? a.id : null;
+  let body;
+  if (!mk.spend || !mk.programs || !mk.rev) {
+    body = `<div class="cb-muted cb-wait">${mk.err ? `Couldn’t load marketing ROI (${mkE(mk.err)}). <a href="#" onclick="mkLoad(true);return false;">Try again</a>` : 'Loading marketing spend and ServiceMinder revenue…'}</div>`;
+  } else {
+    const rg = mkRange(), { list, tot } = mkCompute(rg);
+    mk.last = { rg, list, tot };
+    const lastSpend = mk.spend.length ? mk.spend[mk.spend.length - 1].spend_date : null;
+    const tiles = `<div class="kpi-summary cb-tiles">
+      ${kpiTile('Marketing spend', fmtMoney(tot.spend), `${rg.label} · ${list.filter(b => b.spend).length} programs`, 'neutral')}
+      ${kpiTile('Revenue credited to marketing', fmtMoney(tot.rev), `${tot.jobs} customer${tot.jobs === 1 ? '' : 's'} invoiced`, 'neutral')}
+      ${kpiTile('Return per $1 spent', mkRoas(tot.rev, tot.spend), `ROI ${mkRoi(tot.rev, tot.spend)} — revenue, not profit`, tot.spend && tot.rev > tot.spend ? 'good' : 'neutral')}
+      ${kpiTile('Marketing cost per job', mkCpj(tot.spend, tot.jobs), 'spend ÷ customers invoiced', 'neutral')}
+    </div>`;
+    const rows = list.map(b => {
+      const jobs = b.customers.size, none = !b.p.campaigns.length && !b.p.sources.length;
+      return `<tr class="cb-click" tabindex="0" onclick="mkShow(${mkE(JSON.stringify(b.p.program))})" onkeydown="if(event.key==='Enter'){mkShow(${mkE(JSON.stringify(b.p.program))});}">
+        <td class="cb-name"><b>${mkE(b.p.program)}</b>${(() => { const v = (b.p.vendors || []).join(' + '), sub = (v && v !== b.p.program ? v : '') + (b.start ? '' : (v && v !== b.p.program ? ' · ' : '') + 'no spend on file'); return sub ? `<div class="cb-muted">${mkE(sub)}</div>` : ''; })()}</td>
+        <td style="text-align:right;">${fmtMoney(b.spend)}</td>
+        <td style="text-align:right;">${none ? '<span class="cb-muted">not tracked</span>' : fmtMoney(b.rev)}</td>
+        <td style="text-align:right;">${none ? '—' : jobs}</td>
+        <td style="text-align:right;">${none ? '—' : mkCpj(b.spend, jobs)}</td>
+        <td style="text-align:right;">${none ? '—' : mkRoas(b.rev, b.spend)}</td>
+        <td style="text-align:right;">${none ? '—' : mkRoi(b.rev, b.spend)}</td></tr>`;
+    }).join('');
+    const table = `<div class="store-table-wrap"><table class="store-table mk-table"><thead><tr><th>Program</th><th style="text-align:right;">Spend</th><th style="text-align:right;">Revenue credited</th><th style="text-align:right;">Jobs</th><th style="text-align:right;">Cost per job</th><th style="text-align:right;">Return per $1</th><th style="text-align:right;">ROI</th></tr></thead>
+      <tbody>${rows}<tr class="mk-total"><td><b>Total</b></td><td style="text-align:right;"><b>${fmtMoney(tot.spend)}</b></td><td style="text-align:right;"><b>${fmtMoney(tot.rev)}</b></td><td style="text-align:right;"><b>${tot.jobs}</b></td><td style="text-align:right;"><b>${mkCpj(tot.spend, tot.jobs)}</b></td><td style="text-align:right;"><b>${mkRoas(tot.rev, tot.spend)}</b></td><td style="text-align:right;"><b>${mkRoi(tot.rev, tot.spend)}</b></td></tr></tbody></table></div>`;
+    body = tiles + table + `<details class="cb-list mk-month-list"><summary>Month by month</summary>${mkMonthTable(rg)}</details>
+      <p class="cb-muted">Tap a program to see its charges (with the Drive file each came from) and the jobs it's credited with. Spend on file through ${lastSpend ? cbShort(lastSpend) + ', ' + lastSpend.slice(0, 4) : '—'}; it's pulled from Drive once a month. ServiceMinder invoices as of ${mk.rev.generatedAt ? new Date(mk.rev.generatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '—'}${mk.rev.stale ? ' (last saved copy)' : ''}.</p>`;
+  }
+  const openLists = [...root.querySelectorAll('details.cb-list[open]')].map(d => d.className);
+  root.innerHTML = mkToolbar() + body;
+  openLists.forEach(c => { const d = root.querySelector('details.' + c.trim().split(/\s+/).join('.')); if (d) d.open = true; });
+  if (keep) { const el = document.getElementById(keep); if (el) el.focus(); }
+}
+function mkMonths(rg) { const out = []; for (let m = rg.from.slice(0, 7); m <= rg.to.slice(0, 7) && out.length < 36; m = mkAddMonths(m, 1)) out.push(m); return out; }
+function mkMonthTable(rg, only) {
+  const rows = mkMonths(rg).map(m => {
+    const r = { from: m + '-01', to: mkMonthEnd(m) < rg.to ? mkMonthEnd(m) : rg.to };
+    if (r.from < rg.from) r.from = rg.from;
+    const { list, tot } = mkCompute(r), b = only ? list.find(x => x.p.program === only) : null;
+    const s = b ? b.spend : tot.spend, v = b ? b.rev : tot.rev, j = b ? b.customers.size : tot.jobs;
+    return `<tr><td>${mkMonthLabel(m)}</td><td style="text-align:right;">${fmtMoney(s)}</td><td style="text-align:right;">${fmtMoney(v)}</td><td style="text-align:right;">${j}</td><td style="text-align:right;">${mkRoas(v, s)}</td></tr>`;
+  }).join('');
+  return `<div class="store-table-wrap" style="margin-bottom:12px;"><table class="store-table"><thead><tr><th>Month</th><th style="text-align:right;">Spend</th><th style="text-align:right;">Revenue credited</th><th style="text-align:right;">Jobs</th><th style="text-align:right;">Return per $1</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function mkShow(program) {
+  const L = mk.last; if (!L) return;
+  const b = L.list.find(x => x.p.program === program); if (!b) return;
+  const rg = L.rg, none = !b.p.campaigns.length && !b.p.sources.length;
+  const credit = [...b.p.campaigns.map(c => `campaign “${c}”`), ...b.p.sources.map(s => `lead source “${s}”`)].join(', ');
+  const link = (s) => s.drive_file_id ? `<a href="https://drive.google.com/file/d/${encodeURIComponent(s.drive_file_id)}/view" target="_blank" rel="noopener">${mkE(s.source_file || s.source)}</a>` : mkE(s.source_file || s.source);
+  const byVendor = {}; b.rows.forEach(s => { byVendor[s.vendor] = (byVendor[s.vendor] || 0) + s.amount; });
+  const vendorLine = Object.entries(byVendor).sort((x, y) => y[1] - x[1]).map(([v, a]) => `${mkE(v)} ${fmtMoney(a)}`).join(' · ');
+  const charges = b.rows.slice().sort((x, y) => y.spend_date.localeCompare(x.spend_date)).map(s => `<tr><td>${cbShort(s.spend_date)}, ${s.spend_date.slice(0, 4)}</td><td>${mkE(s.vendor)}</td><td class="cb-name">${mkE(s.line || s.note || (s.source === 'card statement' ? 'Card charge' : ''))}</td><td>${link(s)}</td><td style="text-align:right;">${mkCents(s.amount)}</td></tr>`).join('');
+  const jobs = b.jobs.slice().sort((x, y) => y.date.localeCompare(x.date)).map(j => `<tr><td>${cbShort(j.date)}, ${j.date.slice(0, 4)}</td><td class="cb-name">${mkE(j.name)}</td><td>${mkE(j.campaign || j.source)}</td><td>${mkE(cbRep(j.owner))}</td><td style="text-align:right;">${fmtMoney(j.value)}</td></tr>`).join('');
+  document.getElementById('nmModalTitle').textContent = `${program} — ${rg.label}`;
+  document.getElementById('nmModalSubtitle').textContent = none
+    ? `Spend ${fmtMoney(b.spend)}. ${b.p.note || 'No ServiceMinder campaign is tied to this program, so no revenue is credited.'}`
+    : `Spend ${fmtMoney(b.spend)} · revenue credited ${fmtMoney(b.rev)} from ${b.customers.size} customer${b.customers.size === 1 ? '' : 's'} · ${mkRoas(b.rev, b.spend)} return per $1 · ROI ${mkRoi(b.rev, b.spend)}.`;
+  document.getElementById('nmModalBody').innerHTML =
+    (b.p.note && !none ? `<p class="cb-muted" style="margin-top:0">${mkE(b.p.note)}</p>` : '') +
+    (mkMonths(rg).length > 1 ? `<div class="nm-modal-h">Month by month</div>${mkMonthTable(rg, program)}` : '') +
+    `<div class="nm-modal-h">Charges (${b.rows.length})${vendorLine ? ' — ' + vendorLine : ''}</div>` +
+    (b.rows.length ? `<div class="store-table-wrap" style="margin-bottom:14px;"><table class="store-table"><thead><tr><th>Date</th><th>Vendor</th><th>What</th><th>Source in Drive</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${charges}</tbody></table></div>` : '<div class="nm-muted" style="margin-bottom:14px;">No charges on file in this period.</div>') +
+    (none ? '' : `<div class="nm-modal-h">Jobs credited (${b.jobs.length} invoice${b.jobs.length === 1 ? '' : 's'})</div>` +
+      (b.jobs.length ? `<div class="store-table-wrap" style="margin-bottom:0;"><table class="store-table"><thead><tr><th>Invoiced</th><th>Customer</th><th>Campaign</th><th>Rep</th><th style="text-align:right;">Amount</th></tr></thead><tbody>${jobs}</tbody></table></div>` : '<div class="nm-muted">No invoices with this program’s campaign in this period.</div>'));
+  document.getElementById('nmModalFooter').textContent = none ? '' :
+    `Credited: ServiceMinder invoices (pre-tax, voided left out) with ${credit}${b.start ? `, from ${mkMonthLabel(b.start.slice(0, 7))} (when this program's spend on file starts)` : ''}. ROI = (revenue − spend) ÷ spend.`;
+  document.getElementById('nmModalBackdrop').classList.add('open');
+  document.body.style.overflow = 'hidden';
+}
+
+
 // Nothing above renders or fetches anything on its own anymore — renderAll() and the live-data
 // fetches (previously fired unconditionally here) now only run from startApp(), which itself only
 // runs after initAuthGate() confirms a signed-in, authorized user. See the "Auth gate" block above.
@@ -10260,6 +10459,16 @@ function officeTourAfterRender() {
 .klv .lvd-ul{margin:0 0 6px 18px;font-size:13.5px;line-height:1.5}.klv .lvd-chip{border:1.5px solid var(--line);background:var(--card);border-radius:999px;padding:6px 11px;font-size:12.5px}.klv .lvd-chip.on{background:var(--blue);border-color:var(--blue);color:var(--on-blue)}
 .klv .lvd-in{display:inline-block;border:1px solid var(--line);border-radius:6px;padding:2px 8px;background:var(--in);color:var(--ink);font-size:12px}
 .klv .lvd-cal{grid-template-columns:repeat(7,minmax(0,1fr))}.klv .lvd-dots{display:flex;gap:6px;justify-content:center;margin-top:12px}.klv .lvd-dots span{width:7px;height:7px;border-radius:50%;background:var(--line)}.klv .lvd-dots span.on{background:var(--blue)}
+.klv .lv-view{margin:12px 0 0}
+.klv .lv-tile.static{cursor:default}
+.klv .lv-pp-all{display:inline-flex;gap:6px;align-items:center;font-size:13px;color:var(--muted);white-space:nowrap}.klv .lv-pp-all input{flex:none!important;width:auto}
+.klv .lv-pp-card{padding:6px 10px 12px}.klv .lv-pp-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.klv .lv-pp{width:100%;min-width:640px;font-size:13.5px}.klv .lv-pp th{text-align:left}.klv .lv-pp-head{margin-bottom:4px}.klv .lv-pp th.r,.klv .lv-pp td.r{text-align:right;white-space:nowrap}
+.klv .lv-pp-of{text-transform:none;letter-spacing:0;font-weight:400}
+.klv .lv-pp-row{cursor:pointer}.klv .lv-pp-row:hover td,.klv .lv-pp-row:focus-visible td{background:var(--soft)}.klv .lv-pp-row:focus-visible{outline:2px solid var(--blue);outline-offset:-2px}
+.klv .lv-pp-pend{font-size:11.5px;color:var(--amber);font-weight:600}
+.klv .lv-pp-left{font-weight:700}.klv .lv-pp-left.amber{color:var(--amber)}.klv .lv-pp-left.red{color:var(--red)}
+.klv .lv-pp-tot td{border-top:2px solid var(--line);border-bottom:none}
 .klv .lv-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin:12px 0}
 .klv .lv-tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;text-align:left;cursor:pointer;display:flex;flex-direction:column;gap:2px;font:inherit;color:var(--ink)}
 .klv .lv-tile:hover{border-color:var(--blue)}.klv .lv-tile .lbl{font-size:11.5px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.3px}
@@ -10365,7 +10574,7 @@ const LV_STATUS={submitted:["Waiting on HR","gm-a"],needs_info:["Question for ma
 const lvSt=(r,s)=>{s=s||r.status;if(isPay(r.leave_type)){if(s==="completed")return["Paid","gm-g"];if(s==="denied")return["Not paid","gm-n"];}return LV_STATUS[s]||[s,"gm-n"];};
 const ROLE_NAMES={owner:"Owner",hr:"HR",manager:"Manager"};
 const LV_DOW=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
-const LV={rows:[],loaded:false,loading:null,filter:"open",pp:"",salon:"",kind:"",q:"",contacts:null,openRef:null,me:null};
+const LV={rows:[],loaded:false,loading:null,filter:"open",pp:"",salon:"",kind:"",q:"",contacts:null,openRef:null,me:null,view:"requests",pYear:"",pq:"",pAll:true};
 window.KLV=LV;
 
 function lvD(s){return new Date(s+"T12:00:00");}
@@ -10421,6 +10630,10 @@ function lvRender(){const host=$("#klvBody");if(!host)return;const hr=lvIsHR(),t
     +(hr?'Process each request in Paychex, then mark it complete (or paid). Ask the manager if anything is unclear. Everything stays on record.'
         :'Submit PTO and Sick Leave for the team with the signed form, plus crew bonuses and sales commissions owed. HR processes them with payroll for that pay period.')+'</div></div>'
     +'<div class="lv-hbtns">'+(lvRole()==="owner"?'<button class="gm-link" id="lvPayouts" title="Commissions and bonuses owed from Job Costing, by month">Monthly payouts</button>':'')+'<button class="gm-link" id="lvHow">How it works</button><button class="gm-link" id="lvEmps">Contacts (hire dates)</button><button class="btn lv-new" id="lvNew">+ New request</button></div></div>';
+  h+='<div class="det-mode lv-view" id="lvView" role="tablist" aria-label="View"><button data-v="requests" role="tab" aria-selected="'+(LV.view!=="people")+'"'+(LV.view!=="people"?' class="active"':'')+'>Requests</button><button data-v="people" role="tab" aria-selected="'+(LV.view==="people")+'"'+(LV.view==="people"?' class="active"':'')+'>People</button></div>';
+  const lvWireHead=()=>{$("#lvNew").onclick=()=>lvForm(null);if($("#lvPayouts"))$("#lvPayouts").onclick=()=>lvPayouts();$("#lvHow").onclick=()=>{if(window.klvDemo)window.klvDemo();};$("#lvEmps").onclick=lvEmployees;
+    host.querySelectorAll("#lvView button").forEach(b=>b.onclick=()=>{LV.view=b.dataset.v;lvRender();});};
+  if(LV.view==="people"){host.innerHTML=h+lvPeopleHtml();lvWireHead();lvPeopleWire(host);return;}
   h+='<div class="lv-tiles">'
     +lvTile("mine",hr?"To process":"Needs your answer",nMine,nMine?(hr?"amber":"red"):"",hr?"Submitted, waiting on you":"HR asked a question")
     +lvTile("open",hr?"Waiting on managers":"Waiting on HR",nWait,"",hr?"You asked a question":"Submitted, not processed yet")
@@ -10444,7 +10657,7 @@ function lvRender(){const host=$("#klvBody");if(!host)return;const hr=lvIsHR(),t
         +'<span class="lv-gt">'+Object.keys(tot).filter(k=>tot[k]).map(k=>LV_TYPES[k].short+' '+(isPay(k)?lvMoney(tot[k]):lvH(tot[k])+'h')).join(' · ')+'</span></div>';
       g.sort((a,b)=>(lvNeedsMe(b)-lvNeedsMe(a))||(a.created_at<b.created_at?-1:1)).forEach(r=>{h+=lvRow(r);});h+='</div>';});}
   host.innerHTML=h;
-  $("#lvNew").onclick=()=>lvForm(null);if($("#lvPayouts"))$("#lvPayouts").onclick=()=>lvPayouts();$("#lvHow").onclick=()=>{if(window.klvDemo)window.klvDemo();};$("#lvEmps").onclick=lvEmployees;
+  lvWireHead();
   host.querySelectorAll("#lvSeg button").forEach(b=>b.onclick=()=>{LV.filter=b.dataset.f;lvRender();});
   host.querySelectorAll(".lv-tile").forEach(t=>t.onclick=()=>{const k=t.dataset.k;if(k.startsWith("pp:")){LV.pp=k.slice(3);LV.filter=hr?"open":"all";}else if(k==="noform"){LV.filter="noform";LV.pp="";}else{LV.filter=k;LV.pp="";}lvRender();});
   $("#lvPP").onchange=e=>{LV.pp=e.target.value;lvRender();};$("#lvKind").onchange=e=>{LV.kind=e.target.value;lvRender();};if($("#lvSal"))$("#lvSal").onchange=e=>{LV.salon=e.target.value;lvRender();};
@@ -10452,6 +10665,77 @@ function lvRender(){const host=$("#klvBody");if(!host)return;const hr=lvIsHR(),t
   if($("#lvCsv"))$("#lvCsv").onclick=lvCsv;
   host.querySelectorAll(".lv-row").forEach(el=>{el.onclick=()=>lvOpen(el.dataset.id);el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();lvOpen(el.dataset.id);}};});
 }
+// ---- People view (12/22/2026, per Pranav): one row per employee for a calendar year — sick hours used and left of the 64-hour
+// yearly limit (sick + sick-as-PTO, counted by the dates of the days off and matched by name, exactly like the koala_leave_check
+// trigger), PTO hours taken, and crew bonuses / commissions paid (by pay-period start). "Processed"/"Paid" = completed; open
+// requests (waiting on HR / question for manager) show as pending and also count against sick hours left, as they do on the
+// server. Cancelled and not-approved requests are left out. Tap a name for that person's full history (every year).
+function lvYr(s){return String(s||"").slice(0,4);}
+function lvPeople(year){const by={};
+  const get=n=>{const k=lvNorm(n);return by[k]=by[k]||{name:String(n||"").trim().replace(/\s+/g," "),k,sick:0,sickP:0,pto:0,ptoP:0,bonus:0,bonusP:0,comm:0,commP:0,n:0,open:0};};
+  if(LV.pAll)(LV.contacts||[]).forEach(c=>{if(c.name)get(c.name);});
+  LV.rows.forEach(r=>{if(r.status==="cancelled"||r.status==="denied")return;const done=r.status==="completed",open=lvOpenSt(r);
+    if(isPay(r.leave_type)){if(lvYr(r.pay_period_start)!==year)return;const p=get(r.employee_name),amt=done&&r.processed_amount!=null?+r.processed_amount:(+r.amount||0);
+      if(r.leave_type==="crew_bonus"){if(done)p.bonus+=amt;else p.bonusP+=amt;}else{if(done)p.comm+=amt;else p.commP+=amt;}p.n++;if(open)p.open++;return;}
+    let hrs=0;(r.days||[]).forEach(d=>{if(lvYr(d.date)===year)hrs+=+d.hours||0;});if(!hrs)return;
+    const p=get(r.employee_name);if(r.leave_type==="pto"){if(done)p.pto+=hrs;else p.ptoP+=hrs;}else{if(done)p.sick+=hrs;else p.sickP+=hrs;}p.n++;if(open)p.open++;});
+  return Object.values(by).sort((a,b)=>lvName(a.name).localeCompare(lvName(b.name)));}
+function lvPeopleYears(){const y=new Set([localToday().slice(0,4)]);LV.rows.forEach(r=>{if(r.pay_period_start)y.add(lvYr(r.pay_period_start));(r.days||[]).forEach(d=>y.add(lvYr(d.date)));});return [...y].filter(Boolean).sort().reverse();}
+function lvPend(v,money){return v?'<div class="lv-pp-pend">+'+(money?lvMoney(v):lvH(v)+'h')+' pending</div>':'';}
+function lvPeopleHtml(){const yrs=lvPeopleYears();if(!LV.pYear||!yrs.includes(LV.pYear))LV.pYear=localToday().slice(0,4);const year=LV.pYear,q=(LV.pq||"").trim().toLowerCase();
+  if(LV.pAll&&!LV.contacts&&!lvPeopleHtml._loading){lvPeopleHtml._loading=1;lvContacts().catch(()=>{}).finally(()=>{lvPeopleHtml._loading=0;if(LV.view==="people")lvRender();});}
+  const all=lvPeople(year),list=all.filter(p=>!q||p.name.toLowerCase().includes(q)||lvName(p.name).toLowerCase().includes(q));
+  const T=all.reduce((t,p)=>{["sick","sickP","pto","ptoP","bonus","bonusP","comm","commP","open"].forEach(k=>t[k]+=p[k]);return t;},{sick:0,sickP:0,pto:0,ptoP:0,bonus:0,bonusP:0,comm:0,commP:0,open:0});
+  let h='<div class="lv-bar"><select id="lvPY" aria-label="Year">'+yrs.map(y=>'<option value="'+y+'"'+(y===year?" selected":"")+'>'+y+(y===localToday().slice(0,4)?" (this year)":"")+'</option>').join("")+'</select>'
+    +'<input id="lvPQ" type="search" placeholder="Search a name" value="'+esc(LV.pq||"")+'">'
+    +'<label class="lv-pp-all"><input type="checkbox" id="lvPAll"'+(LV.pAll?" checked":"")+'> Everyone in Contacts</label>'
+    +(lvIsHR()?'<button class="gm-btn2" id="lvPCsv" title="Download this table">Export CSV</button>':'')+'</div>';
+  h+='<div class="lv-tiles">'
+    +'<div class="lv-tile static"><span class="lbl">Sick hours used</span><span class="val">'+lvH(T.sick)+'</span><span class="sub">'+year+(T.sickP?' · +'+lvH(T.sickP)+'h pending':'')+' · includes sick used as PTO</span></div>'
+    +'<div class="lv-tile static"><span class="lbl">PTO hours taken</span><span class="val">'+lvH(T.pto)+'</span><span class="sub">'+year+(T.ptoP?' · +'+lvH(T.ptoP)+'h pending':'')+'</span></div>'
+    +'<div class="lv-tile static"><span class="lbl">Crew bonuses paid</span><span class="val">'+lvMoney(T.bonus)+'</span><span class="sub">'+year+(T.bonusP?' · +'+lvMoney(T.bonusP)+' pending':'')+'</span></div>'
+    +'<div class="lv-tile static"><span class="lbl">Commissions paid</span><span class="val">'+lvMoney(T.comm)+'</span><span class="sub">'+year+(T.commP?' · +'+lvMoney(T.commP)+' pending':'')+'</span></div></div>';
+  if(!list.length){return h+'<div class="card lv-empty">'+(all.length?'No one matches that search.':'No time off, bonuses or commissions on record for '+year+' yet.'+(LV.pAll?'':' Tick <b>Everyone in Contacts</b> to list the whole team with 64 sick hours left.'))+'</div>';}
+  h+='<div class="card lv-pp-card"><div class="lv-pp-wrap"><table class="po-tbl lv-pp"><thead><tr><th>Employee</th><th class="r">Sick used</th><th class="r">Sick left <span class="lv-pp-of">of '+LV_SICK_CAP+'</span></th><th class="r">PTO taken</th><th class="r">Crew bonuses</th><th class="r">Commissions</th><th class="r">Open</th></tr></thead><tbody>'
+    +list.map(p=>{const left=Math.max(0,LV_SICK_CAP-p.sick-p.sickP),tone=left<=8?"red":left<=16?"amber":"";
+      return '<tr class="lv-pp-row" data-k="'+esc(p.k)+'" tabindex="0" role="button" title="See '+esc(lvName(p.name))+'’s history"><td><b>'+esc(lvName(p.name))+'</b></td>'
+        +'<td class="r">'+(p.sick?lvH(p.sick)+'h':'—')+lvPend(p.sickP)+'</td>'
+        +'<td class="r"><span class="lv-pp-left '+tone+'">'+lvH(left)+'h</span></td>'
+        +'<td class="r">'+(p.pto?lvH(p.pto)+'h':'—')+lvPend(p.ptoP)+'</td>'
+        +'<td class="r">'+(p.bonus?lvMoney(p.bonus):'—')+lvPend(p.bonusP,1)+'</td>'
+        +'<td class="r">'+(p.comm?lvMoney(p.comm):'—')+lvPend(p.commP,1)+'</td>'
+        +'<td class="r">'+(p.open?'<span class="gm-chip gm-a">'+p.open+'</span>':'—')+'</td></tr>';}).join("")
+    +'<tr class="lv-pp-tot"><td><b>Total'+(q?' (everyone)':'')+'</b></td><td class="r"><b>'+lvH(T.sick)+'h</b>'+lvPend(T.sickP)+'</td><td class="r"></td><td class="r"><b>'+lvH(T.pto)+'h</b>'+lvPend(T.ptoP)+'</td><td class="r"><b>'+lvMoney(T.bonus)+'</b>'+lvPend(T.bonusP,1)+'</td><td class="r"><b>'+lvMoney(T.comm)+'</b>'+lvPend(T.commP,1)+'</td><td class="r">'+(T.open||'—')+'</td></tr>'
+    +'</tbody></table></div><div class="hint" style="margin:8px 0 0">Hours count by the dates taken; bonuses and commissions by pay period. Processed / paid requests only — open requests show as pending and already count against sick hours left. Cancelled and not-approved requests are left out.</div></div>';
+  return h;}
+function lvPeopleWire(host){
+  $("#lvPY").onchange=e=>{LV.pYear=e.target.value;lvRender();};
+  $("#lvPAll").onchange=e=>{LV.pAll=e.target.checked;lvRender();};
+  $("#lvPQ").oninput=e=>{LV.pq=e.target.value;clearTimeout(lvRender._p);lvRender._p=setTimeout(()=>{lvRender();const q=$("#lvPQ");if(q){q.focus();q.setSelectionRange(q.value.length,q.value.length);}},250);};
+  if($("#lvPCsv"))$("#lvPCsv").onclick=lvPeopleCsv;
+  host.querySelectorAll(".lv-pp-row").forEach(el=>{el.onclick=()=>lvPerson(el.dataset.k);el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();lvPerson(el.dataset.k);}};});}
+function lvPeopleCsv(){const year=LV.pYear,list=lvPeople(year);if(!list.length){gmToast("Nothing to export.");return;}
+  const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
+  const lines=[["Year","Employee","Sick hours used","Sick hours pending","Sick hours left (of "+LV_SICK_CAP+")","PTO hours taken","PTO hours pending","Crew bonuses paid","Crew bonuses pending","Commissions paid","Commissions pending","Open requests"].join(",")]
+    .concat(list.map(p=>[year,lvName(p.name),lvH(p.sick),lvH(p.sickP),lvH(Math.max(0,LV_SICK_CAP-p.sick-p.sickP)),lvH(p.pto),lvH(p.ptoP),p.bonus.toFixed(2),p.bonusP.toFixed(2),p.comm.toFixed(2),p.commP.toFixed(2),p.open].map(q).join(",")));
+  const blob=new Blob([lines.join("\n")],{type:"text/csv"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="koala-time-off-pay-people-"+year+".csv";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},500);}
+function lvPerson(k){const rows=LV.rows.filter(r=>lvNorm(r.employee_name)===k);const name=rows.length?rows[0].employee_name:((LV.contacts||[]).find(c=>lvNorm(c.name)===k)||{}).name||k;
+  const year=LV.pYear||localToday().slice(0,4),p=lvPeople(year).find(x=>x.k===k)||{sick:0,sickP:0,pto:0,ptoP:0,bonus:0,comm:0};
+  const when=r=>isPay(r.leave_type)?r.pay_period_start:((r.days||[]).map(d=>d.date).sort()[0]||r.pay_period_start);
+  const sorted=rows.slice().sort((a,b)=>(when(b)||"").localeCompare(when(a)||"")||(b.created_at||"").localeCompare(a.created_at||""));
+  const groups={};sorted.forEach(r=>{const y=lvYr(when(r));(groups[y]=groups[y]||[]).push(r);});
+  const hire=lvContactHire(name);
+  let h='<div class="lv-pp-head"><h3 style="margin:0">'+esc(lvName(name))+'</h3><div class="hint" style="margin:2px 0 0">'+(hire?'Hired '+fmtDate(hire)+' · ':'')+year+': '+lvH(p.sick)+'h sick used'+(p.sickP?' (+'+lvH(p.sickP)+'h pending)':'')+', '+lvH(Math.max(0,LV_SICK_CAP-p.sick-p.sickP))+'h left · '+lvH(p.pto)+'h PTO · '+lvMoney(p.bonus+p.comm)+' bonuses &amp; commissions paid</div></div>';
+  if(!sorted.length)h+='<div class="lv-empty" style="padding:14px 0">No requests on record yet.</div>';
+  Object.keys(groups).sort().reverse().forEach(y=>{h+='<div class="lv-gh" style="margin-top:14px"><b>'+esc(y||"—")+'</b></div>'+groups[y].map(r=>{const st=lvSt(r);
+    return '<div class="lv-row '+LV_TYPES[r.leave_type].cls+'" data-id="'+r.id+'" role="button" tabindex="0"><div class="lv-main"><div class="lv-what"><span class="lv-type">'+esc(LV_TYPES[r.leave_type].short)+'</span> · '
+      +(isPay(r.leave_type)?'<b class="lv-amt">'+lvMoney(r.status==="completed"&&r.processed_amount!=null?r.processed_amount:r.amount)+'</b>'+(r.pay_reason?' · '+esc(r.pay_reason):'')+' · pay period '+lvPPLabel(r.pay_period_start)
+        :'<b>'+lvH(r.total_hours)+' hrs</b> · '+esc(lvDaysTxt(r)))
+      +'</div><div class="gm-why">'+lvRef(r)+' · by '+esc(r.submitted_by_name||"—")+' · '+esc(lvWhen(r.created_at))+'</div></div><div class="lv-side">'+gmChip(st[1],st[0])+'</div></div>';}).join("");});
+  h+='<div class="po-foot"><button class="gm-cancel" id="lvPClose">Close</button></div>';
+  const bg=gmModal(h);bg.querySelector("#lvPClose").onclick=gmClose;
+  bg.querySelectorAll(".lv-row").forEach(el=>{const go=()=>{gmClose();lvOpen(el.dataset.id);};el.onclick=go;el.onkeydown=e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();go();}};});}
+
 function lvTile(k,lbl,n,tone,sub){return '<button type="button" class="lv-tile'+(tone?" "+tone:"")+'" data-k="'+k+'"><span class="lbl">'+esc(lbl)+'</span><span class="val">'+n+'</span><span class="sub">'+esc(sub)+'</span></button>';}
 function lvRow(r){const t=LV_TYPES[r.leave_type],st=lvSt(r);const need=lvNeedsMe(r),pay=isPay(r.leave_type);
   return '<div class="lv-row '+t.cls+(need?" need":"")+'" data-id="'+r.id+'" role="button" tabindex="0">'

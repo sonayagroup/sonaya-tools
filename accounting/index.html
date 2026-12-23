@@ -313,7 +313,7 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [t, p, l, r, i, s, h, rv, cn, dp] = await Promise.all([
+  const [t, p, l, r, i, s, h, rv, cn, dp, cs] = await Promise.all([
     sb.from('acct_todo').select('*').order('ord').order('due', { nullsFirst: false }),
     sb.from('acct_actions').select('key,done,answer,created_email,created_at,applied_at').or('applied_at.is.null,done.eq.true'),
     sb.from('acct_log').select('*').order('logged_at', { ascending: false }).limit(800),
@@ -324,7 +324,9 @@ async function loadAll() {
     sb.from('acct_reviews').select('*').order('reviewed_at', { ascending: false }).limit(500),
     sb.from('acct_claude_notes').select('*').order('created_at', { ascending: false }).limit(300),
     sb.from('dt_deposit_check').select('*').or('status.eq.open,status.eq.linked,checklist_date.gte.' + new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10)).order('business_date', { ascending: true }).limit(1500),
+    sb.from('acct_cash_status').select('*'),
   ]);
+  S.cash = (cs && !cs.error && cs.data) || []; S.cashOk = !(cs && cs.error);
   S.dep = (dp && !dp.error && dp.data) || []; S.depOk = !(dp && dp.error);
   S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || []; S.reviewsOk = !rv.error; S.reviews = rv.data || []; S.notes = cn.data || [];
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
@@ -371,7 +373,7 @@ function render() {
   $('histSw').classList.toggle('hidden', S.tab !== 'hist');
   $('histSw').querySelectorAll('[data-hv]').forEach(b => b.classList.toggle('on', b.dataset.hv === (S.hv === 'invoices' ? 'invoices' : 'activity')));
   if (S.tab === 'cam') { window.CamModule && CamModule.open(); return; } else { window.CamModule && CamModule.close(); $('syncFoot').classList.remove('hidden'); }
-  const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length;
+  const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + cashLate().length;
   $('todoCount').textContent = open; $('todoCount').classList.toggle('hidden', !open);
   const bopen = S.items.filter(x => x.status === 'open' && x.kind !== 'cleared' && x.kind !== 'note').length;
   $('bankCount').textContent = bopen; $('bankCount').classList.toggle('hidden', !bopen);
@@ -407,11 +409,12 @@ async function openUpload(preFiles, startKind) {
   opts += '</optgroup>';
   const payAlerts = (S.items || []).filter(x => x.status === 'open' && x.kind === 'missing_in_qbo' && /doordash|uber|grubhub|ez ?cater|payoneer|olo/i.test(x.description || ''));
   openModal(`<h2 style="margin-top:0">Upload</h2>
-    <div class="seg" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button><button class="btn sm" id="upKindAmex">AMEX statement</button><button class="btn sm" id="upKindBank">Bank statement</button><button class="btn sm" id="upKindCard">Paid by card</button><button class="btn sm" id="upKindFile">File only (no entry)</button></div>
+    <div class="seg" style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px"><button class="btn sm primary" id="upKindInv">Invoice</button><button class="btn sm" id="upKindPay">Delivery / catering payout report</button><button class="btn sm" id="upKindAmex">AMEX statement</button><button class="btn sm" id="upKindBank">Bank statement</button><button class="btn sm" id="upKindIns">Beam / Allied insurance</button><button class="btn sm" id="upKindCard">Paid by card</button><button class="btn sm" id="upKindFile">File only (no entry)</button></div>
     <p class="hint" id="upHint">For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.</p>
     ${payAlerts.length ? `<div class="note warn" id="upPayAlerts" style="margin-bottom:8px"><b>Payout reports Claude is waiting for:</b><ul style="margin:4px 0 0 18px">${payAlerts.map(a => `<li>${esc(a.description || '')} · ${fmtD(a.txn_date)} · ${money(a.amount)}</li>`).join('')}</ul></div>` : ''}
     <div class="form"><label class="wide" id="upPlatWrap" style="display:none">Which platform?<select id="upPlat"><option value="">Pick one…</option><option>DoorDash</option><option>Uber Eats</option><option>Grubhub</option><option>ezCater</option><option>Olo</option></select></label>
     <label class="wide" id="upCardWrap" style="display:none">Which card?<select id="upCard"><option value="">Pick the card…</option><option value="5684">5684 – Del Taco company card (Pranav)</option><option value="9716">9716 – Koala company card (Pranav)</option><option value="0889">0889 – Pranav personal Chase (Great Clips, Sonaya)</option><option value="2136">2136 – Israel (Del Taco)</option><option value="5375">5375 – Jacob (Koala)</option><option value="3039">3039 – Mark (Koala)</option><option value="2128">2128 – Avinash</option><option value="other">Other card – say which in the note</option></select></label>
+    <label class="wide" id="upInsWrap" style="display:none">Which insurance?<select id="upIns"><option value="">Pick one…</option><option value="Beam">Beam (dental and vision)</option><option value="Allied">Allied National (health)</option></select></label>
     <label class="wide" id="upMonWrap" style="display:none">Statement month<input id="upMon" placeholder="e.g. November 2026"></label>
     <label class="wide">Company<select id="upCo">${opts}<option value="unknown">Not sure – Claude works it out from the invoice</option></select></label>
     <div class="wide"><div class="drop" id="upDrop">Drag files here or <b>click to choose</b><div id="upPicked" style="margin-top:8px;color:var(--ink2)"></div></div>
@@ -420,11 +423,12 @@ async function openUpload(preFiles, startKind) {
     <div class="row wide"><button class="btn primary" id="upGo">Upload</button><button class="btn" id="upCancel">Close</button><span class="err" id="upErr" style="color:#B00020;font-size:13px"></span></div></div>
     <h2 style="font-size:14px;margin:22px 0 0">Recent uploads</h2><ul class="uplist" id="upRecent"><li class="muted">Loading…</li></ul>`);
   let files = [], upKind = 'invoice';
-  const setKind = k => { upKind = k; $('upKindInv').classList.toggle('primary', k === 'invoice'); $('upKindPay').classList.toggle('primary', k === 'payout'); $('upKindAmex').classList.toggle('primary', k === 'amex'); $('upKindBank').classList.toggle('primary', k === 'bank'); $('upKindFile').classList.toggle('primary', k === 'file'); $('upKindCard').classList.toggle('primary', k === 'card'); $('upCardWrap').style.display = k === 'card' ? '' : 'none';
+  const setKind = k => { upKind = k; $('upKindInv').classList.toggle('primary', k === 'invoice'); $('upKindPay').classList.toggle('primary', k === 'payout'); $('upKindAmex').classList.toggle('primary', k === 'amex'); $('upKindBank').classList.toggle('primary', k === 'bank'); $('upKindFile').classList.toggle('primary', k === 'file'); $('upKindCard').classList.toggle('primary', k === 'card'); $('upKindIns').classList.toggle('primary', k === 'insurance'); $('upInsWrap').style.display = k === 'insurance' ? '' : 'none'; $('upCardWrap').style.display = k === 'card' ? '' : 'none';
     $('upPlatWrap').style.display = k === 'payout' ? '' : 'none'; $('upMonWrap').style.display = (k === 'amex' || k === 'bank') ? '' : 'none'; if ((k === 'amex' || k === 'bank') && !$('upMon').value) $('upMon').value = prevMonthLabel();
-    $('upHint').textContent = k === 'card' ? 'Receipts and invoices already paid on a credit card. Nothing goes into QuickBooks: Claude files each one in the company’s Invoices folder (its credit card folder where there is one) and adds one row to that card’s transaction journal (date, amount, vendor, store/location, account). Pick the card and the company; add the store or what it was for in the note if it isn’t obvious from the receipt.' : k === 'file' ? 'For invoices that are already handled and only need to be saved in Google Drive – nothing goes into QuickBooks and no credit card journal row is added. Drop as many as you like. Claude files each one in the right company’s Invoices folder (year and vendor folder) with the usual file name, following the Filing Guide. Pick the company if you know it; otherwise Claude works it out from the invoice.' : k === 'bank' ? 'The monthly bank statement for the company you pick (PDF, CSV or Excel). Claude files it in that company’s Bank Statements folder and uses it to reconcile the month. Needed for Patel Real Estate, which isn’t at Wells Fargo; for the others it confirms the month-end balance.' : k === 'amex' ? 'The American Express merchant statement for last month (PDF, CSV or Excel), one file per store or one for all stores. Claude compares each day’s AMEX settlement with that day’s sales journal entry, fixes the AMEX line to match and puts any difference in Cash Over/Short.' : k === 'payout' ? 'The weekly payout report (CSV or Excel) from DoorDash, Uber Eats, Grubhub or ezCater, or an Olo payout export. Claude books one journal entry per store per payout from it and matches it to the Wells Fargo deposit.' : 'For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.';
+    $('upHint').textContent = k === 'insurance' ? 'The monthly Beam or Allied National invoice (PDF). Upload it once – it covers every company. Claude splits it by company, adds the month to the Beam or Allied workbook, enters each company’s bill in QuickBooks with the invoice attached, and then sends Alejandra the list of checks to print.' : k === 'card' ? 'Receipts and invoices already paid on a credit card. Nothing goes into QuickBooks: Claude files each one in the company’s Invoices folder (its credit card folder where there is one) and adds one row to that card’s transaction journal (date, amount, vendor, store/location, account). Pick the card and the company; add the store or what it was for in the note if it isn’t obvious from the receipt.' : k === 'file' ? 'For invoices that are already handled and only need to be saved in Google Drive – nothing goes into QuickBooks and no credit card journal row is added. Drop as many as you like. Claude files each one in the right company’s Invoices folder (year and vendor folder) with the usual file name, following the Filing Guide. Pick the company if you know it; otherwise Claude works it out from the invoice.' : k === 'bank' ? 'The monthly bank statement for the company you pick (PDF, CSV or Excel). Claude files it in that company’s Bank Statements folder and uses it to reconcile the month. Needed for Patel Real Estate, which isn’t at Wells Fargo; for the others it confirms the month-end balance.' : k === 'amex' ? 'The American Express merchant statement for last month (PDF, CSV or Excel), one file per store or one for all stores. Claude compares each day’s AMEX settlement with that day’s sales journal entry, fixes the AMEX line to match and puts any difference in Cash Over/Short.' : k === 'payout' ? 'The weekly payout report (CSV or Excel) from DoorDash, Uber Eats, Grubhub or ezCater, or an Olo payout export. Claude books one journal entry per store per payout from it and matches it to the Wells Fargo deposit.' : 'For bills you had to download from a vendor website. PDF or a photo; up to 25 MB each. Claude picks them up within about 15 minutes and files and enters them like an emailed invoice.';
+    if (k === 'insurance') { const i = COMPANIES.findIndex(c => c[0] === 'Sonaya Group LLC'); if (i >= 0) $('upCo').value = String(i); }
     if ((k === 'payout' || k === 'amex') && $('upCo').value === '') { const i = COMPANIES.findIndex(c => /Del Taco/.test(c[0])); if (i >= 0) $('upCo').value = String(i); } };
-  $('upKindInv').onclick = () => setKind('invoice'); $('upKindPay').onclick = () => setKind('payout'); $('upKindAmex').onclick = () => setKind('amex'); $('upKindBank').onclick = () => setKind('bank'); $('upKindFile').onclick = () => setKind('file'); $('upKindCard').onclick = () => setKind('card');
+  $('upKindInv').onclick = () => setKind('invoice'); $('upKindPay').onclick = () => setKind('payout'); $('upKindAmex').onclick = () => setKind('amex'); $('upKindBank').onclick = () => setKind('bank'); $('upKindFile').onclick = () => setKind('file'); $('upKindCard').onclick = () => setKind('card'); $('upKindIns').onclick = () => setKind('insurance');
   $('upCard').onchange = () => { const c = $('upCard').value, re = c === '5684' || c === '2136' ? /Del Taco/ : c === '9716' || c === '5375' || c === '3039' ? /Koala/ : null; if (re && $('upCo').value === '') { const i = COMPANIES.findIndex(x => re.test(x[0])); if (i >= 0) $('upCo').value = String(i); } };
   if (startKind) setKind(startKind);
   const show = () => { $('upPicked').innerHTML = files.map(f => esc(f.name) + ' <span class="muted">(' + Math.max(1, Math.round(f.size / 1024)) + ' KB)</span>').join('<br>'); };
@@ -444,12 +448,13 @@ async function openUpload(preFiles, startKind) {
     if (ci === 'unknown' && upKind !== 'file') { $('upErr').textContent = 'Pick the company (“Not sure” only works for File only).'; return; }
     if (!files.length) { $('upErr').textContent = 'Choose at least one file.'; return; }
     const plat = upKind === 'payout' ? $('upPlat').value : null; if (upKind === 'payout' && !plat) { $('upErr').textContent = 'Pick the platform (DoorDash, Uber Eats, Grubhub, ezCater or Olo).'; return; }
+    const ins = upKind === 'insurance' ? $('upIns').value : null; if (upKind === 'insurance' && !ins) { $('upErr').textContent = 'Pick Beam or Allied.'; return; }
     const card = upKind === 'card' ? $('upCard').value : ''; if (upKind === 'card' && !card) { $('upErr').textContent = 'Pick the card it was paid with.'; return; }
     if (upKind === 'card' && card === 'other' && !$('upNote').value.trim()) { $('upErr').textContent = 'Say which card in the note.'; return; }
     const mon = (upKind === 'amex' || upKind === 'bank') ? $('upMon').value.trim() : ''; if ((upKind === 'amex' || upKind === 'bank') && !mon) { $('upErr').textContent = 'Enter the statement month.'; return; }
     const b = $('upGo'); b.disabled = true;
     const { data: { session } } = await sb.auth.getSession();
-    const company = ci === 'unknown' ? 'Company unknown' : COMPANIES[Number(ci)][0], note = [upKind === 'card' ? 'CARD PAID – card ' + (card === 'other' ? 'other (see note)' : card) + ' – file + card journal, no QuickBooks' : upKind === 'file' ? 'FILE ONLY – no QuickBooks, no card journal' : upKind === 'payout' ? 'DELIVERY PAYOUT – ' + plat : upKind === 'amex' ? 'AMEX STATEMENT – ' + mon : upKind === 'bank' ? 'BANK STATEMENT – ' + mon : '', $('upNote').value.trim()].filter(Boolean).join(' · ') || null;
+    const company = ci === 'unknown' ? 'Company unknown' : COMPANIES[Number(ci)][0], note = [upKind === 'insurance' ? 'INSURANCE BREAKOUT – ' + ins + ' – split by company, one bill per company, then check list to Alejandra' : upKind === 'card' ? 'CARD PAID – card ' + (card === 'other' ? 'other (see note)' : card) + ' – file + card journal, no QuickBooks' : upKind === 'file' ? 'FILE ONLY – no QuickBooks, no card journal' : upKind === 'payout' ? 'DELIVERY PAYOUT – ' + plat : upKind === 'amex' ? 'AMEX STATEMENT – ' + mon : upKind === 'bank' ? 'BANK STATEMENT – ' + mon : '', $('upNote').value.trim()].filter(Boolean).join(' · ') || null;
     let ok = 0;
     for (const f of files) {
       b.textContent = `Uploading ${ok + 1} of ${files.length}…`;
@@ -457,7 +462,7 @@ async function openUpload(preFiles, startKind) {
       const path = todayDen() + '/' + (crypto.randomUUID ? crypto.randomUUID() : Date.now() + '-' + Math.random().toString(36).slice(2)) + '-' + safe;
       const { error: e1 } = await sb.storage.from('acct-uploads').upload(path, f, { contentType: f.type || undefined, upsert: false });
       if (e1) { $('upErr').textContent = f.name + ': ' + e1.message; continue; }
-      const { error: e2 } = await sb.from('acct_uploads').insert({ company, file_path: path, file_name: f.name, size_bytes: f.size, mime: f.type || null, note, kind: upKind, platform: upKind === 'amex' ? 'AMEX' : upKind === 'bank' ? 'BANK' : upKind === 'card' ? 'CARD ' + card : plat,
+      const { error: e2 } = await sb.from('acct_uploads').insert({ company, file_path: path, file_name: f.name, size_bytes: f.size, mime: f.type || null, note, kind: upKind, platform: upKind === 'amex' ? 'AMEX' : upKind === 'bank' ? 'BANK' : upKind === 'card' ? 'CARD ' + card : upKind === 'insurance' ? ins : plat,
         uploaded_by: session.user.id, uploaded_email: S.me.email || session.user.email });
       if (e2) { $('upErr').textContent = f.name + ': ' + e2.message; continue; }
       ok++;
@@ -519,16 +524,17 @@ function coStats(i) {
   const bank = mine(S.items).filter(x => x.status === 'open' && KIND[x.kind]); const gm = mine(S.items).filter(x => x.status === 'waiting_gm').length;
   const runs = mine(S.runs); const lastRun = runs[0] ? runs[0].run_at : null;
   const rev = S.reviews.find(r => r.review_date === todayDen() && coList(r.company).includes(i));
+  const cash = mine(cashLate()).length;
   const dep = i === DT_IDX ? (S.dep || []).filter(x => x.status === 'open').length + depMissing().length : 0;
-  return { dep, q: td.filter(x => x.ord === 1).length, alerts: td.filter(x => x.ord === 5).length, links: td.filter(x => x.ord === 3).length,
-    bills: td.filter(x => x.ord === 2).length, bank: bank.length, gm, lastRun, rev, open: td.length + bank.length + dep };
+  return { dep, cash, q: td.filter(x => x.ord === 1).length, alerts: td.filter(x => x.ord === 5).length, links: td.filter(x => x.ord === 3).length,
+    bills: td.filter(x => x.ord === 2).length, bank: bank.length, gm, lastRun, rev, open: td.length + bank.length + dep + cash };
 }
 function renderReview() {
   const today = todayDen();
   const stats = COMPANIES.map((c, i) => ({ i, ...coStats(i) }));
   const reviewed = stats.filter(s => s.rev).length, total = COMPANIES.length;
   const sy = S.sync || {}, stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
-  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length + depMissing().length;
+  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length + depMissing().length + cashLate().length;
   let html = `<div class="dr-top"><h1>Daily review · ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Denver' })}</h1>
     <div class="prog"><div class="small muted" style="margin-bottom:4px"><b style="color:var(--ink)">${reviewed} of ${total}</b> companies reviewed today · ${allOpen} open item(s)</div><div class="bar"><i style="width:${Math.round(reviewed / total * 100)}%"></i></div></div>
     <span class="chip ${stale ? 'bad' : 'ok'}" title="Invoice script → dashboard sync">${stale ? '⚠ Invoices not synced ' + ago(sy.last_push) : '● Invoices synced ' + ago(sy.last_push)}</span></div>`;
@@ -543,14 +549,15 @@ function renderReview() {
       ${n.status === 'answered' ? '' : `<div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div>`}</div>`);
     html += `</div></details>`;
   }
+  html += cashSection(true);
   // company board
   html += `<div class="board">`; let grp = '';
   stats.forEach(s => {
     const g = s.i < 15 ? 'Great Clips' : 'Del Taco · Koala · Sonaya · Real Estate'; if (g !== grp) { html += `<div class="bgrp">${esc(g)}</div>`; grp = g; }
-    const late = bankLate(s.i, s.lastRun); const hot = s.bank || s.q, cls = (s.rev && !s.open ? 'done' : hot ? 'hot' : s.open ? 'has' : s.rev ? 'done' : '') + (late && !hot ? ' late' : '');
+    const late = bankLate(s.i, s.lastRun); const hot = s.bank || s.q || s.cash, cls = (s.rev && !s.open ? 'done' : hot ? 'hot' : s.open ? 'has' : s.rev ? 'done' : '') + (late && !hot ? ' late' : '');
     const bankAge = s.lastRun ? Math.floor((Date.now() - new Date(s.lastRun)) / 86400000) : null;
     html += `<button class="tile ${cls}${String(s.i) === S.company ? ' sel' : ''}" data-co="${s.i}"${late ? ` title="Bank not updated since its scheduled day (${late})"` : ''}><span class="nm">${esc(tileName(s.i)[0])}<span class="sub">${esc(tileName(s.i)[1])}</span></span><span class="ct">
-      ${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} deposit issue${s.dep > 1 ? 's' : ''}</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
+      ${s.cash ? `<span class="r">${s.cash > 1 ? s.cash + ' stores ' : ''}cash late</span>` : ''}${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} deposit issue${s.dep > 1 ? 's' : ''}</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
       <span class="ft">${s.rev ? `<b style="color:var(--green)">✓ ${new Date(s.rev.reviewed_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} ${esc(firstName(s.rev.reviewed_email))}</b>` : 'Not reviewed'} · bank ${bankAge === null ? '—' : bankAge === 0 ? 'today' : bankAge + 'd'}</span></button>`;
   });
   html += `</div>`;
@@ -787,6 +794,35 @@ function depSection(wrapDetails) {
   return wrapDetails ? `<details class="sec amber" data-key="dep" open><summary>Del Taco deposits from GMs <span class="n">${n}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
     : `<div class="card"><h2>Del Taco deposits from GMs (${n})</h2><p class="hint">From the “Deposit to Bank &amp; Matches POS” item on the GM checklist — GMs enter the POS and deposited amount for every deposit. When bank clearing flags a Del Taco cash deposit, it’s matched to these automatically, so there’s no need to email the GM.</p>${h}</div>`;
 }
+// ----- Cash deposits running late (Great Clips + Del Taco) — Pranav 2026-12-23: alert when a store is MORE THAN 5 days behind -----
+// acct_cash_status is written by Claude on each bank clearing run (cash_deposits.py). Days behind = last bank day checked − oldest sales day not at the bank.
+// T or C (1357) banks at Citizens Bank, which Claude can't see, so it uses the GM's deposit entries on the daily checklist.
+const CASH_LIMIT = 5;
+const dayDiff = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
+function cashRows() {
+  const out = (S.cash || []).filter(x => x.oldest_open).map(x => ({ ...x, behind: dayDiff(x.bank_through, x.oldest_open), src: 'bank' }));
+  if (S.depOk) { const m = depMissing().filter(x => x.store === '1357').map(x => x.day).sort(); const end = addDaysISO(todayDen(), -1);
+    if (m.length) out.push({ store_no: '1357', brand: 'Del Taco', company: COMPANIES[DT_IDX][0], store_name: DT_STORE['1357'], bank_through: end, oldest_open: m[0], open_days: m.length, open_total: null, last_deposited: null, behind: dayDiff(end, m[0]), src: 'gm' }); }
+  return out.sort((a, b) => b.behind - a.behind);
+}
+const cashLate = () => cashRows().filter(x => x.behind > CASH_LIMIT);
+function cashSection(wrapDetails) {
+  const all = byCo(cashRows()), late = all.filter(x => x.behind > CASH_LIMIT), near = all.filter(x => x.behind === CASH_LIMIT);
+  const upd = (S.cash || []).map(x => x.updated_at).sort().pop(), old = upd && (Date.now() - new Date(upd)) > 4 * 86400000;
+  if (!S.cashOk) return '<div class="note">The cash deposit check couldn’t load. Refresh the page; if it stays, tell Pranav.</div>';
+  if (!late.length && !near.length && !(old && S.company === '')) return '';
+  let h = '';
+  if (late.length) {
+    h += `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th class="n">Days behind</th><th>Cash not deposited since</th><th class="n">Sales days</th><th class="n">Amount</th><th>Last sales day deposited</th><th>Checked through</th></tr></thead><tbody>`;
+    late.forEach(x => h += `<tr><td><b>${esc(x.store_no)}</b> ${esc(x.store_name)}<div class="muted small">${esc(x.brand)}</div></td><td class="n" style="font-weight:700;color:#B00020">${x.behind}</td><td class="nw">${fmtD(x.oldest_open)}</td><td class="n">${x.open_days}</td><td class="n">${x.open_total == null ? '—' : money(x.open_total)}</td><td class="nw">${x.last_deposited ? fmtD(x.last_deposited) : '—'}</td><td class="small">${x.src === 'gm' ? 'GM checklist (Citizens Bank)' : 'Wells Fargo ' + fmtD(x.bank_through)}</td></tr>`);
+    h += `</tbody></table></div><p class="small muted" style="margin:6px 0 0">Call the store, find out where the cash is, and get it to the bank. A store drops off this list by itself once Claude sees the deposits at the bank.</p>`;
+  }
+  if (near.length) h += `<div class="note" style="margin-top:10px"><b>At ${CASH_LIMIT} days — late if not deposited next:</b> ${near.map(x => `${esc(x.store_no)} ${esc(x.store_name)} (since ${fmtD(x.oldest_open)}${x.open_total == null ? '' : ', ' + money(x.open_total)})`).join(' · ')}</div>`;
+  if (old) h += `<div class="note" style="margin-top:10px">This check was last updated ${fmtDT(upd)}. It updates when Claude clears the bank.</div>`;
+  const why = `Great Clips and Del Taco stores more than ${CASH_LIMIT} days behind on cash deposits`;
+  return wrapDetails ? `<details class="sec ${late.length ? 'red' : 'amber'}" data-key="cash" open><summary>Cash deposits late <span class="n">${late.length}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
+    : `<div class="card"><h2>Cash deposits late (${late.length})</h2><p class="hint">${why}.</p>${h}</div>`;
+}
 async function depSet(id, adjusted) {
   const upd = adjusted ? { status: 'adjusted', adjusted_by: S.me.email, adjusted_at: new Date().toISOString() } : { status: 'open', adjusted_by: null, adjusted_at: null };
   const { error } = await sb.from('dt_deposit_check').update(upd).eq('id', id);
@@ -819,6 +855,7 @@ function renderBank() {
   let html = `<div class="note info">Claude compares each Wells Fargo account with that company's QuickBooks check register when Pranav runs it (he signs in to Wells Fargo, then asks Claude to “clear the bank”). Matching entries are marked cleared in QuickBooks; anything below needs a look.</div>`;
   html += `<div class="kpis">${Object.entries(KIND).map(([k, [t, c]]) => `<div class="kpi ${open.filter(x => x.kind === k).length ? c : ''}"><div class="l">${t}</div><div class="v">${open.filter(x => x.kind === k).length}</div></div>`).join('')}
     <div class="kpi credit"><div class="l">Last run</div><div class="v" style="font-size:18px">${runs[0] ? fmtDT(runs[0].run_at) : '—'}</div><div class="s">${Object.keys(latest).length} account(s)</div></div></div>`;
+  html += cashSection(false);
   html += `<div id="amexAlert"></div>`;
   if (open.length) {
     html += `<div class="card"><h2>Needs a look (${open.length})</h2><p class="hint">Click <b>Resolve</b> on a row: either tell Claude what to do (<b>Resolve – Claude does it</b> — for cash deposits enter the amount the GM confirmed) and Claude fixes it in QuickBooks on its next run, or say what you already fixed.</p><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Issue</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Detail</th><th></th></tr></thead><tbody>`;

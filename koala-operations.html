@@ -10863,6 +10863,8 @@ function lvMD(s){const p=String(s).split("-");return (+p[1])+"/"+(+p[2]);}
 function lvPPLabel(st){return lvMD(st)+" – "+lvMD(lvAdd(st,13));}
 function lvH(n){n=+n||0;return (Math.round(n*100)/100).toString();}
 function lvMoney(n){return "$"+(+n||0).toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2});}
+// "[payout 2026-11]" is the matching tag Monthly payouts / Finalize & push add to pay_reason — kept in the data, hidden on screen (12/23/2026).
+function lvReason(r){return String((r&&r.pay_reason)||"").replace(/\s*\[payout \d{4}-\d{2}\]\s*/g," ").replace(/\s+/g," ").trim();}
 function lvRef(r){return (isPay(r.leave_type)?"PAY-":"TO-")+r.ref;}
 function lvRole(){return (LV.me&&LV.me.role)||"";}
 function lvUid(){return (typeof currentUser!=="undefined"&&currentUser&&currentUser.id)||null;}
@@ -11007,7 +11009,7 @@ function lvPerson(k){const rows=LV.rows.filter(r=>lvNorm(r.employee_name)===k);c
   if(!sorted.length)h+='<div class="lv-empty" style="padding:14px 0">No requests on record yet.</div>';
   Object.keys(groups).sort().reverse().forEach(y=>{h+='<div class="lv-gh" style="margin-top:14px"><b>'+esc(y||"—")+'</b></div>'+groups[y].map(r=>{const st=lvSt(r);
     return '<div class="lv-row '+LV_TYPES[r.leave_type].cls+'" data-id="'+r.id+'" role="button" tabindex="0"><div class="lv-main"><div class="lv-what"><span class="lv-type">'+esc(LV_TYPES[r.leave_type].short)+'</span> · '
-      +(isPay(r.leave_type)?'<b class="lv-amt">'+lvMoney(r.status==="completed"&&r.processed_amount!=null?r.processed_amount:r.amount)+'</b>'+(r.pay_reason?' · '+esc(r.pay_reason):'')+' · pay period '+lvPPLabel(r.pay_period_start)
+      +(isPay(r.leave_type)?'<b class="lv-amt">'+lvMoney(r.status==="completed"&&r.processed_amount!=null?r.processed_amount:r.amount)+'</b>'+(lvReason(r)?' · '+esc(lvReason(r)):'')+' · pay period '+lvPPLabel(r.pay_period_start)
         :'<b>'+lvH(r.total_hours)+' hrs</b> · '+esc(lvDaysTxt(r)))
       +'</div><div class="gm-why">'+lvRef(r)+' · by '+esc(r.submitted_by_name||"—")+' · '+esc(lvWhen(r.created_at))+'</div></div><div class="lv-side">'+gmChip(st[1],st[0])+'</div></div>';}).join("");});
   h+='<div class="po-foot"><button class="gm-cancel" id="lvPClose">Close</button></div>';
@@ -11018,7 +11020,7 @@ function lvTile(k,lbl,n,tone,sub){return '<button type="button" class="lv-tile'+
 function lvRow(r){const t=LV_TYPES[r.leave_type],st=lvSt(r);const need=lvNeedsMe(r),pay=isPay(r.leave_type);
   return '<div class="lv-row '+t.cls+(need?" need":"")+'" data-id="'+r.id+'" role="button" tabindex="0">'
     +'<div class="lv-main"><div class="lv-who">'+esc(lvName(r.employee_name))+'</div>'
-    +'<div class="lv-what"><span class="lv-type">'+esc(t.short)+'</span>'+(pay?' · <b class="lv-amt">'+lvMoney(r.amount)+'</b>'+(r.pay_reason?' · '+esc(r.pay_reason):'')
+    +'<div class="lv-what"><span class="lv-type">'+esc(t.short)+'</span>'+(pay?' · <b class="lv-amt">'+lvMoney(r.amount)+'</b>'+(lvReason(r)?' · '+esc(lvReason(r)):'')
       :(r.sick_reason?' · '+esc(r.sick_reason):'')+' · <b>'+lvH(r.total_hours)+' hrs</b> · '+esc(lvDaysTxt(r)))+'</div>'
     +'<div class="gm-why">'+lvRef(r)+' · by '+esc(r.submitted_by_name||"—")+' · '+esc(lvAgo(r.created_at))+(r.status==="completed"&&r.completed_by_name?' · '+(pay?'paid':'processed')+' by '+esc(r.completed_by_name):'')+'</div></div>'
     +'<div class="lv-side">'+gmChip(st[1],need&&!lvIsHR()?"Answer needed":st[0])+(r.form_to_follow&&r.status!=="cancelled"?' '+gmChip("gm-a","Form to follow"):'')+(r.doc_to_follow&&r.status!=="cancelled"?' '+gmChip("gm-a","Doctor’s note to follow"):'')+((r.warnings||[]).length?' <span class="lv-warnct" title="Warnings the manager reviewed">⚠ '+(r.warnings||[]).length+'</span>':'')+'</div></div>';}
@@ -11027,7 +11029,7 @@ function lvCsv(){const rows=lvFiltered().filter(r=>r.status!=="cancelled");if(!r
   const q=v=>{v=v==null?"":String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;};
   const head=["Request","Pay period start","Pay period end","Employee","Type","Sick reason","Dates","Total hours","Amount","For","Status","Submitted by","Submitted","Form","Doctor’s note","Processed by","Processed","Hours entered in Paychex","Amount entered in Paychex","Entered in Paychex","HR note"];
   const lines=[head.join(",")].concat(rows.slice().sort((a,b)=>(a.pay_period_start+a.employee_name)<(b.pay_period_start+b.employee_name)?-1:1).map(r=>{const pay=isPay(r.leave_type);return [
-    lvRef(r),r.pay_period_start,r.pay_period_end,r.employee_name,LV_TYPES[r.leave_type].lbl,r.sick_reason||"",(r.days||[]).map(d=>d.date+" "+lvH(d.hours)+"h").join("; "),pay?"":lvH(r.total_hours),pay?(+r.amount).toFixed(2):"",r.pay_reason||"",
+    lvRef(r),r.pay_period_start,r.pay_period_end,r.employee_name,LV_TYPES[r.leave_type].lbl,r.sick_reason||"",(r.days||[]).map(d=>d.date+" "+lvH(d.hours)+"h").join("; "),pay?"":lvH(r.total_hours),pay?(+r.amount).toFixed(2):"",lvReason(r),
     lvSt(r)[0],r.submitted_by_name||"",lvWhen(r.created_at),pay?"":(r.form_to_follow?"To follow":"Attached"),r.doc_required?(r.doc_to_follow?"To follow":"Required"):"",r.completed_by_name||"",r.completed_at?lvWhen(r.completed_at):"",
     r.processed_hours!=null?lvH(r.processed_hours):"",r.processed_amount!=null?(+r.processed_amount).toFixed(2):"",r.paychex_entered?"Yes":"",r.hr_note||""].map(q).join(",");}));
   const blob=new Blob([lines.join("\n")],{type:"text/csv"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);
@@ -11230,7 +11232,7 @@ async function lvOpen(id){const r=LV.rows.find(x=>x.id===id);if(!r)return;const 
   if(r.status==="needs_info"&&!hr)h+='<div class="gm-banner red" style="margin-top:10px">HR has a question. Answer it below so this can be processed.</div>';
   if(pay){const others=(info.pay_open||[]).filter(o=>o.status!=="cancelled"&&o.status!=="denied");
     h+='<div class="lv-kvs">'+row("Type",'<span class="lv-type">'+esc(t.lbl)+'</span>')+row("Amount",'<b class="lv-amt" style="font-size:16px">'+lvMoney(r.amount)+'</b>')
-      +row("For",'<div style="white-space:pre-wrap">'+esc(r.pay_reason||"")+'</div>')
+      +row("For",'<div style="white-space:pre-wrap">'+esc(lvReason(r))+'</div>')
       +row("Pay period",lvPPLabel(r.pay_period_start)+' ('+fmtDate(r.pay_period_start)+' – '+fmtDate(r.pay_period_end)+')')
       +row("Submitted",esc(r.submitted_by_name||"—")+' · '+lvWhen(r.created_at))
       +(r.notes?row("Notes",'<div style="white-space:pre-wrap">'+esc(r.notes)+'</div>'):'')

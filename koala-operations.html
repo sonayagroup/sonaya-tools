@@ -597,6 +597,13 @@ body {
 .crm-quick button:disabled { opacity: .5; cursor: default; }
 .crm-quick button svg { width: 15px; height: 15px; vertical-align: -3px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .crm-quick button.qk { color: var(--text-primary); }
+/* Call / Email / Drop by in the Edit Deal window (12/23/2026) */
+.crm-touch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.crm-touch-btn { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border); background: var(--surface-card); color: var(--text-primary); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; transition: background .12s, border-color .12s, color .12s; }
+.crm-touch-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.crm-touch-btn:hover { border-color: var(--brand-teal); color: var(--brand-teal); background: var(--brand-teal-light); }
+.crm-touch-btn:focus-visible { outline: 2px solid var(--brand-teal); outline-offset: 2px; }
+.crm-touch-hint { font-size: 12px; color: var(--text-muted); flex: 1 1 200px; }
 #crmQuickPop { position: absolute; z-index: 3100; width: 300px; max-width: calc(100vw - 24px); background: var(--surface-card); color: var(--text-primary); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.22); padding: 12px; }
 #crmQuickPop .t { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
 #crmQuickPop .s { font-size: 12px; color: var(--text-muted); margin-bottom: 8px; }
@@ -5150,22 +5157,26 @@ function crmQuickOpen(id, kind, btn, mode) {
     sub = `Moves to ${kind === 'won' ? 'Estimate Won' : 'Estimate Lost'}; follow-ups stop.`;
     go = kind === 'won' ? 'Mark won' : 'Mark lost'; if (kind === 'lost') goCls = 'go lost';
     ph = kind === 'won' ? 'Notes (optional)' : 'Why was it lost? (optional — price, timing, went with someone else…)';
+  } else if (mode === 'log') {
+    title = `${kind === 'call' ? 'Log a call' : kind === 'visit' ? 'Log a drop-by' : 'Log an email'} — ${d.name}`;
+    sub = 'Saved to Activity. The stage and follow-up date stay as they are.';
+    go = kind === 'call' ? 'Log call' : kind === 'visit' ? 'Log drop-by' : 'Log email';
   } else if (mode === 'permit') {
     title = `Log ${kind === 'email' ? 'an email' : 'a ' + CRM_QUICK[kind].verb} to the builder — ${d.name}`;
     sub = `${d.stage === 'New Permit' ? 'Moves to Builder Contacted · ' : ''}next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_PERMIT_FOLLOWUP_DAYS)))} (${CRM_PERMIT_FOLLOWUP_DAYS} days).`;
     go = `Log ${CRM_QUICK[kind].verb}`;
   } else if (mode === 'est') {
-    title = `${kind === 'call' ? 'Log a call' : 'Log an email'} — ${d.name}`;
+    title = `${kind === 'call' ? 'Log a call' : kind === 'visit' ? 'Log a drop-by' : 'Log an email'} — ${d.name}`;
     sub = `Next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS)))} (${CRM_EST_FOLLOWUP_DAYS} days).`;
     var daysRow = true;
-    go = kind === 'call' ? 'Log call' : 'Log email';
+    go = kind === 'call' ? 'Log call' : kind === 'visit' ? 'Log drop-by' : 'Log email';
   } else {
     const nx = crmCadenceNext(d.stage);
     if (!nx) return;
-    title = `Log ${kind === 'email' ? 'an email' : 'a ' + CRM_QUICK[kind].verb} — ${d.name}`;
+    title = `Log ${kind === 'email' ? 'an email' : kind === 'visit' ? 'a drop-by' : 'a ' + CRM_QUICK[kind].verb} — ${d.name}`;
     var tempRow = true;
     sub = crmTempSub(crmTempNext(d.stage, crmTempOf(d)), day);
-    go = `Log ${CRM_QUICK[kind].verb}`;
+    go = `Log ${kind === 'visit' ? 'drop-by' : CRM_QUICK[kind].verb}`;
   }
   const p = document.createElement('div');
   p.id = 'crmQuickPop'; p.setAttribute('role', 'dialog'); p.setAttribute('aria-label', title);
@@ -5177,7 +5188,8 @@ function crmQuickOpen(id, kind, btn, mode) {
   p.addEventListener('click', e => e.stopPropagation());
   document.body.appendChild(p);
   const r = btn.getBoundingClientRect(), w = p.offsetWidth, h = p.offsetHeight;
-  let left = Math.min(Math.max(8, r.right - w), document.documentElement.clientWidth - w - 8);
+  // Card buttons sit at the card's right edge (pop opens leftward); the Edit Deal window's row starts at the left (opens rightward).
+  let left = Math.min(Math.max(8, btn.closest && btn.closest('.crm-touch-row') ? r.left : r.right - w), document.documentElement.clientWidth - w - 8);
   let top = r.bottom + 6; if (top + h > window.innerHeight - 8 && r.top - h - 6 > 8) top = r.top - h - 6;
   p.style.left = (left + window.scrollX) + 'px'; p.style.top = (top + window.scrollY) + 'px';
   const ta = document.getElementById('crmQuickPopNote'), goBtn = document.getElementById('crmQuickPopGo');
@@ -5197,11 +5209,63 @@ function crmQuickOpen(id, kind, btn, mode) {
     document.getElementById('crmQuickPopSub').textContent = crmTempSub(crmTempNext(d.stage, crmQuickTemp), day);
     ta.focus();
   });
-  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else if (mode === 'permit') crmPermitTouch(id, kind, note); else crmQuickTouch(id, kind, btn, note, crmQuickTemp); };
+  const submit = () => { const note = ta.value.trim(); crmQuickClose(); if (mode === 'est') crmEstQuick(id, kind, btn, note, crmQuickDays); else if (mode === 'log') crmLogTouch(id, kind, note); else if (mode === 'permit') crmPermitTouch(id, kind, note); else crmQuickTouch(id, kind, btn, note, crmQuickTemp); };
   goBtn.onclick = submit;
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } if (e.key === 'Escape') crmQuickClose(); });
   ta.focus();
   setTimeout(() => document.addEventListener('mousedown', crmQuickOutside, true), 0);
+}
+
+// Call / Email / Drop by inside the Edit Deal window (12/23/2026, per Pranav): the same one-tap logging as the buttons on
+// the card. Prospects advance their contact stage, permits go to Builder Contacted, Estimate Completed gets its next
+// follow-up; any other stage just logs the touch in Activity. The window's Stage / Follow Up On / receptiveness fields
+// and its Activity list update right after, so Save afterwards doesn't put the old values back.
+function crmTouchMode(d) {
+  if (!d) return null;
+  if (CRM_PERMIT_ACTIVE.includes(d.stage)) return 'permit';
+  if (d.stage === 'Estimate Completed') return 'est';
+  if (crmCadenceNext(d.stage)) return '';
+  return 'log';
+}
+function crmTouchHint(d, mode) {
+  const day = (iso) => `${new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(iso)}`;
+  if (mode === 'permit') return `${d.stage === 'New Permit' ? 'Moves to Builder Contacted · ' : ''}next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_PERMIT_FOLLOWUP_DAYS)))}`;
+  if (mode === 'est') return `Next follow-up ${day(crmBizDate(suAddDays(localTodayISO(), CRM_EST_FOLLOWUP_DAYS)))} (you can pick 30 / 45 / 60 days)`;
+  if (mode === 'log') return 'Logged in Activity — stage and follow-up stay the same';
+  return crmTempSub(crmTempNext(d.stage, crmTempOf(d)), day);
+}
+function crmTouchRowHtml(d) {
+  const mode = crmTouchMode(d); if (mode == null) return '';
+  const b = (k, label) => `<button type="button" class="crm-touch-btn" onclick="crmQuickOpen('${d.id}','${k}',this${mode ? `,'${mode}'` : ''})">${CRM_QSVG[k]}<span>${label}</span></button>`;
+  return `${b('call', 'Call')}${b('email', 'Email')}${b('visit', 'Drop by')}<span class="crm-touch-hint">${crmEsc(crmTouchHint(d, mode))}</span>`;
+}
+function crmModalAfterTouch(id) {
+  const bd = document.getElementById('crmStageModalBackdrop');
+  if (!bd || !bd.classList.contains('open') || crmStageModalMode !== 'deal' || crmEditingId !== id) return;
+  const d = crmDeals.find(x => x.id === id); if (!d) return;
+  const st = document.getElementById('crmFStage'); if (st) { st.value = d.stage; st.dispatchEvent(new Event('change')); }
+  const fu = document.getElementById('crmFFollowup'); if (fu) fu.value = d.next_followup_date || '';
+  const dc = document.getElementById('crmFDueComplete'); if (dc && d.due_complete) dc.checked = true;
+  const tp = document.getElementById('crmFTemp'); if (tp) { tp.value = crmTempOf(d) || ''; document.querySelectorAll('#crmFTempRow .crm-temp-pick button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === tp.value))); }
+  const sub = document.getElementById('crmStageModalSubtitle'); if (sub) sub.textContent = `Last touched ${crmDaysStale(d.last_activity_at)} day(s) ago`;
+  const row = document.getElementById('crmTouchRow'); if (row) row.innerHTML = crmTouchRowHtml(d);
+  crmRenderActivityPanel(id);
+}
+async function crmLogTouch(id, kind, note) {
+  const d = crmDeals.find(x => x.id === id); if (!d) return;
+  const q = CRM_QUICK[kind], nowIso = new Date().toISOString(), actor = (currentUser && currentUser.name) || crmGetActingAs().trim() || 'Unknown';
+  const prev = { stage: d.stage, position: d.position, next_followup_date: d.next_followup_date || null, last_activity_at: d.last_activity_at || null };
+  const detail = `${q.icon} ${q.label}${note ? ' — ' + note : ''}`;
+  try {
+    await crmUpdateDeal(id, { updated_at: nowIso, last_activity_at: nowIso });
+    const res = await fetch(CRM_ACTIVITY_REST, { method: 'POST', headers: { ...CRM_HEADERS, Prefer: 'return=representation' }, body: JSON.stringify({ deal_id: id, actor, action: 'note', detail }) });
+    const act = res.ok ? (await res.json())[0] : null;
+    crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
+    crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · logged in Activity</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
+    await renderCrmTab(); crmModalAfterTouch(id);
+  } catch (e) {
+    crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
+  }
 }
 function crmTempSub(nx, day) {
   if (!nx) return '';
@@ -5229,7 +5293,7 @@ async function crmQuickTouch(id, kind, btn, note, temp) {
     const act = res.ok ? (await res.json())[0] : null;
     crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
     crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · ${nx.fu ? `${temp === 'hot' ? '🔥 ' : ''}${nx.stay ? 'still' : 'now'} ${crmEsc(nx.stage.replace('Prospecting ', ''))} · next follow-up ${new Date(nx.fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(nx.fu)}` : 'moved to On Hold'}</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
-    await renderCrmTab();
+    await renderCrmTab(); crmModalAfterTouch(id);
   } catch (e) {
     crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
     document.querySelectorAll(`[onclick^="crmQuickTouch('${id}'"]`).forEach(b => { b.disabled = false; });
@@ -5257,7 +5321,7 @@ async function crmPermitTouch(id, kind, note) {
     const act = res.ok ? (await res.json())[0] : null;
     crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
     crmQuickToast(`<span class="msg">${q.icon} <b>${q.label}</b> ${crmEsc(d.name)} · Builder Contacted · next follow-up ${new Date(fu + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' })} ${suShort(fu)}</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
-    await renderCrmTab();
+    await renderCrmTab(); crmModalAfterTouch(id);
   } catch (e) {
     crmQuickToast(`<span class="msg">Couldn’t log it: ${crmEsc(e.message)}</span>`, 6000);
   }
@@ -5297,7 +5361,7 @@ async function crmEstQuick(id, action, btn, note, days) {
     const act = res.ok ? (await res.json())[0] : null;
     crmQuick = { id, name: d.name, prev, actId: act ? act.id : null, detail };
     crmQuickToast(`<span class="msg">${msg}</span>${act && !note ? '<button type="button" onclick="crmQuickNote()">Add note</button>' : ''}<button type="button" onclick="crmQuickUndo()">Undo</button>`, 9000);
-    await renderCrmTab();
+    await renderCrmTab(); crmModalAfterTouch(id);
   } catch (e) {
     crmQuickToast(`<span class="msg">Couldn’t save: ${crmEsc(e.message)}</span>`, 6000);
     document.querySelectorAll(`[onclick^="crmEstQuick('${id}'"]`).forEach(b => { b.disabled = false; });
@@ -5335,7 +5399,7 @@ async function crmQuickUndo() {
     if (q.actId) await fetch(`${CRM_ACTIVITY_REST}?id=eq.${q.actId}`, { method: 'DELETE', headers: CRM_HEADERS });
     ehMarkDirty();
     crmQuickToast('<span class="msg">Undone</span>', 2500);
-    await renderCrmTab();
+    await renderCrmTab(); crmModalAfterTouch(q.id);
   } catch (e) { crmQuickToast(`<span class="msg">Couldn’t undo: ${crmEsc(e.message)}</span>`, 5000); }
 }
 function crmFTempPick(t) {
@@ -5521,6 +5585,7 @@ function openCrmDealModal(id, presetStage) {
       <div class="crm-form-row"><label>Phone</label><input class="crm-form-input" id="crmFPhone" value="${crmEsc(deal ? deal.contact_phone || '' : '')}" inputmode="tel" autocomplete="off"></div>
       <div class="crm-form-row"><label>Email</label><input class="crm-form-input" id="crmFEmail" type="email" value="${crmEsc(deal ? deal.contact_email || '' : '')}" autocomplete="off"></div>
     </div>
+    ${isEdit ? `<div class="crm-form-row"><label>Log a touch <span style="font-weight:400;color:var(--text-muted);">(one tap, same as the buttons on the card — saved to Activity right away)</span></label><div class="crm-touch-row" id="crmTouchRow">${crmTouchRowHtml(deal)}</div></div>` : ''}
     <div class="crm-form-row"><label>Notes</label><textarea class="crm-form-textarea" id="crmFNotes" placeholder="Optional">${crmEsc(deal ? deal.notes || '' : '')}</textarea></div>
     <div class="crm-form-error" id="crmFormError" style="display:none;"></div>
     ${isEdit ? `<div class="crm-form-row">

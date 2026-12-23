@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.23g -->
+<!-- v2026.12.23h -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -1281,6 +1281,30 @@ body.tr-lock { overflow: hidden; }
 .trp-perfect-hint { display: block; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
 .trk-tools .trk-mini { white-space: nowrap; }
 @media (max-width: 560px) { .trk-rl { display: none; } }
+/* guide: demo bar, help panel, spotlight tour */
+.tr-demobar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; padding: 10px 14px; margin-bottom: 12px; border-radius: 10px; background: var(--status-warn-bg); border: 1px solid var(--status-warn); color: var(--text-primary); font-size: 13.5px; }
+.tr-demobar span { flex: 1 1 260px; color: var(--text-secondary); }
+.trg-wrap { position: fixed; inset: 0; z-index: 1250; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 16px; }
+.trg-panel { position: relative; width: min(720px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--surface-card); color: var(--text-primary); border-radius: 14px; padding: 22px 22px 18px; box-shadow: 0 18px 50px rgba(0,0,0,.3); }
+.trg-panel h3 { margin: 0 32px 6px 0; font-size: 20px; } .trg-panel h4 { margin: 18px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); }
+.trg-x { position: absolute; right: 12px; top: 10px; border: 0; background: none; font-size: 24px; color: var(--text-muted); cursor: pointer; }
+.trg-big { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin-top: 14px; }
+.trg-tile { font: inherit; text-align: left; display: grid; gap: 4px; padding: 14px; border-radius: 12px; border: 1.5px solid var(--border); background: var(--surface-card); color: var(--text-primary); cursor: pointer; }
+.trg-tile b { font-size: 15px; } .trg-tile span { font-size: 12.5px; color: var(--text-secondary); }
+.trg-tile:hover, .trg-tile:focus-visible { border-color: var(--brand-red); outline: none; }
+.trg-rec { border-color: var(--brand-red); box-shadow: inset 0 0 0 1px var(--brand-red); }
+.trg-faq details { border-top: 1px solid var(--gridline); padding: 10px 2px; } .trg-faq summary { cursor: pointer; font-weight: 600; font-size: 14px; }
+.trg-faq p { margin: 8px 0; font-size: 13.5px; color: var(--text-secondary); line-height: 1.45; }
+.trg-foot { display: flex; justify-content: flex-end; margin-top: 12px; }
+.trt-wrap { position: fixed; inset: 0; z-index: 1300; }
+.trt-hole { position: fixed; border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.55); outline: 3px solid var(--brand-gold); transition: all .25s ease; pointer-events: none; }
+.trt-dim { position: fixed; inset: 0; background: rgba(0,0,0,.55); }
+.trt-card { position: fixed; width: min(360px, calc(100vw - 24px)); background: var(--surface-card); color: var(--text-primary); border-radius: 12px; padding: 14px 16px 12px; box-shadow: 0 12px 36px rgba(0,0,0,.35); }
+.trt-card h4 { margin: 2px 0 6px; font-size: 15.5px; } .trt-card p { margin: 0 0 12px; font-size: 13.5px; line-height: 1.45; color: var(--text-secondary); }
+.trt-n { font-size: 11.5px; font-weight: 700; color: var(--brand-red); letter-spacing: .04em; }
+.trt-btns { display: flex; gap: 8px; align-items: center; } .trt-btns span { flex: 1; }
+@media (prefers-reduced-motion: reduce) { .trt-hole { transition: none; } }
+.trg-wrap[hidden], .trt-wrap[hidden] { display: none !important; }
 .recap-toast {
   position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
   background: #1a1a1a; color: #fff; padding: 12px 24px; border-radius: var(--radius);
@@ -2584,6 +2608,7 @@ body.tr-lock { overflow: hidden; }
       </div>
       <div class="tr-ctrls">
         <select id="trStore" class="control-select" aria-label="Store"></select>
+        <button class="tr-btn tr-ghost" id="trGuide">? How to use</button>
         <button class="tr-btn tr-primary" id="trAdd">+ New hire</button>
       </div>
     </div>
@@ -20459,6 +20484,7 @@ const TR_Practice = (function () {
   const posL = v => { const p = TR_POSITIONS.concat(TR_MGR_POSITIONS).find(x => x.v === v); return p ? L(p) : (v || ''); };
   const tracksOf = r => { const p = TR_POSITIONS.find(x => x.v === r.position); return p ? p.tracks : ['cashier']; };
   const stamp = () => ({ by: who(), at: new Date().toISOString() });
+  const isDemo = id => String(id || '').startsWith('demo-'); // demo records live only in this browser tab
 
   /* ---------- data ---------- */
   function hdr(extra) { return Object.assign({ apikey: SUPABASE_KEY, Authorization: 'Bearer ' + sbToken(), 'Content-Type': 'application/json' }, extra || {}); }
@@ -20468,6 +20494,7 @@ const TR_Practice = (function () {
       const r = await fetch(SUPABASE_URL + '/rest/v1/dt_trainees?select=*&order=start_date.desc.nullslast,created_at.desc', { headers: hdr() });
       if (!r.ok) throw new Error('HTTP ' + r.status + ' ' + (await r.text()).slice(0, 160));
       TR.rows = await r.json(); TR.loaded = true;
+      if (TR.demo) TR.rows = TR.demo.rows.concat(TR.rows);
       TR.queue.forEach(q => { const row = TR.rows.find(x => x.id === q.id); if (row) mergeLocal(row, q.patch); });
       if (TR.queue.length) setTimeout(flush, 500);
     })();
@@ -20503,6 +20530,7 @@ const TR_Practice = (function () {
   }
   async function save(id, patch, quiet, undoLabel) {
     const row = TR.rows.find(x => x.id === id); if (!row) return;
+    if (isDemo(id)) { const inv0 = undoLabel ? inverseOf(row, patch) : null; mergeLocal(row, patch); if (!quiet) render(); setStatus(t('Demo — nothing is saved', 'Demo: no se guarda nada'), true); if (undoLabel) toast(undoLabel, id, inv0); return true; }
     const before = JSON.parse(JSON.stringify(row)); const inv = undoLabel ? inverseOf(row, patch) : null;
     mergeLocal(row, patch); if (!quiet) render();
     if (TR.queue.length) { enqueue(id, patch); if (undoLabel) toast(undoLabel, id, inv); return 'queued'; }
@@ -20547,6 +20575,7 @@ const TR_Practice = (function () {
     TR.toastT = setTimeout(() => { el.hidden = true; }, 6000);
   }
   async function create(body) {
+    if (TR.demo) { const row = Object.assign({ id: 'demo-' + Date.now(), status: 'active', created_at: new Date().toISOString(), setup: {}, station: {}, onboarding: {}, cert: {}, review: {}, mgr: {}, food_handler_date: null, notes: null, contact_id: null }, body); TR.demo.rows.unshift(row); TR.rows.unshift(row); return row; }
     if (navigator.onLine === false) throw new Error(t('You are offline — add the new hire when the connection is back.', 'Sin conexión: agregue al nuevo empleado cuando vuelva la conexión.'));
     const r = await fetch(SUPABASE_URL + '/rest/v1/dt_trainees', { method: 'POST', headers: hdr({ Prefer: 'return=representation' }), body: JSON.stringify(body) });
     if (!r.ok) throw new Error((await r.text()).slice(0, 200));
@@ -20641,7 +20670,7 @@ const TR_Practice = (function () {
     renderDrawer();
   }
   function setText() {
-    const map = { trTitle: t('Training & Onboarding', 'Entrenamiento e integración'), trLede: t('New-hire setup, the interactive onboarding course, station training, greeting certification and Superfan leadership — all in one place.', 'Alta de nuevos empleados, curso interactivo de integración, entrenamiento por estación, certificación de saludo y liderazgo Superfan, todo en un lugar.'),  trNavHires: t('New hires', 'Nuevos empleados'), trNavMgr: t('Manager track', 'Ruta de gerentes'), trNavKit: t('Superfan toolkit', 'Herramientas Superfan'), trNavPrac: t('Practice', 'Práctica') };
+    const map = { trGuide: t('? How to use', '? Cómo usar'), trTitle: t('Training & Onboarding', 'Entrenamiento e integración'), trLede: t('New-hire setup, the interactive onboarding course, station training, greeting certification and Superfan leadership — all in one place.', 'Alta de nuevos empleados, curso interactivo de integración, entrenamiento por estación, certificación de saludo y liderazgo Superfan, todo en un lugar.'),  trNavHires: t('New hires', 'Nuevos empleados'), trNavMgr: t('Manager track', 'Ruta de gerentes'), trNavKit: t('Superfan toolkit', 'Herramientas Superfan'), trNavPrac: t('Practice', 'Práctica') };
     Object.keys(map).forEach(k => { const el = $(k); if (el) el.textContent = map[k]; });
   }
 
@@ -20958,7 +20987,7 @@ const TR_Practice = (function () {
     catch (e) { btn.disabled = false; btn.textContent = t('Add', 'Agregar'); $('trConfirm').textContent = t('Could not add: ', 'No se pudo agregar: ') + e.message; }
   }
   async function syncFoodToContact(r, exp) { // the contact list is what the daily email reads
-    if (!r.contact_id) return;
+    if (!r.contact_id || isDemo(r.id)) return;
     try {
       const res = await fetch(SUPABASE_URL + '/rest/v1/dt_staff_contacts?id=eq.' + r.contact_id, { method: 'PATCH', headers: hdr({ Prefer: 'return=representation' }), body: JSON.stringify({ food_handler_exp: exp }) });
       if (!res.ok) throw new Error((await res.text()).slice(0, 160));
@@ -20968,6 +20997,7 @@ const TR_Practice = (function () {
   }
   async function addToContacts(r, btn) {
     btn.disabled = true;
+    if (isDemo(r.id)) { await save(r.id, { contact_id: -1, setup: { contacts: stamp() } }); return; }
     try {
       const role = TR_POSITIONS.some(p => p.v === r.position) ? r.position : 'Crew Member';
       const res = await fetch(SUPABASE_URL + '/rest/v1/dt_staff_contacts', { method: 'POST', headers: hdr({ Prefer: 'return=representation' }), body: JSON.stringify({ store_id: r.store_id, name: r.name, role, food_handler_exp: r.food_handler_date || null }) });
@@ -21091,7 +21121,175 @@ const TR_Practice = (function () {
   }
   (function watchLogin() { let tries = 0; const iv = setInterval(async () => { if (await alertCheck() || ++tries > 300) clearInterval(iv); }, 2000); setInterval(() => { if (TR.loaded) load(true).then(updateAlert).catch(() => {}); }, 30 * 60 * 1000); })();
   const btn = document.querySelector('.tab-btn[data-tab="training"]'); if (btn) btn.addEventListener('click', openTab);
+  /* ---------- demo mode: sample records for the guide; nothing leaves the browser ---------- */
+  function demoRows() {
+    const sid = (STORES[0] || { id: '726' }).id; const iso = n => new Date(Date.now() - n * 864e5).toISOString();
+    const ans = {}; const miss = ['superfan.2', 'policies.3', 'benefits.1'];
+    TR_COURSE.forEach(S => S.quiz.forEach((q, i) => { const k = S.k + '.' + i; ans[k] = { ok: !miss.includes(k), first: [] }; }));
+    const st = {}; stationItems({ position: 'Both Cook/Cashier' }).slice(0, 14).forEach(k => { st[k] = { by: 'Demo GM', at: iso(6) }; });
+    const su = {}; TR_SETUP.forEach(x => { su[x.k] = { by: 'Demo GM', at: iso(10) }; });
+    const ob = { completed_at: iso(8), score: 16, total: 19, ans, lang: 'en', given_by: 'Demo GM', ack_name: 'Alex Rivera', ack_at: iso(8) };
+    TR_COURSE.forEach(S => { ob['sec_' + S.k] = iso(8); });
+    return [
+      { id: 'demo-alex', track: 'crew', store_id: sid, name: 'Alex Rivera (demo)', position: 'Both Cook/Cashier', start_date: addDays(today(), -10), df_id: '00000', emp_type: 'PT', pay_card: true, status: 'active', contact_id: -1, setup: su, station: st, onboarding: ob, cert: { p1: { at: iso(5), by: 'Demo GM', cars: 3, mic: true, lat: 2.1, words: .82, rb: .75, up: 0, close: .9, ple: 1, energy: 14, lift: 2.4, lang: 'en' } }, review: {}, mgr: {}, food_handler_date: addDays(today(), 18), notes: null, created_by: 'Demo', created_at: iso(10) },
+      { id: 'demo-jordan', track: 'crew', store_id: sid, name: 'Jordan Lee (demo)', position: 'Cashier', start_date: today(), df_id: '00001', emp_type: 'FT', pay_card: false, status: 'active', contact_id: null, setup: {}, station: {}, onboarding: {}, cert: {}, review: {}, mgr: {}, food_handler_date: null, notes: null, created_by: 'Demo', created_at: iso(0) },
+      { id: 'demo-sam', track: 'manager', store_id: sid, name: 'Sam Torres (demo)', position: 'Shift Manager', start_date: addDays(today(), -3), status: 'active', setup: {}, station: {}, onboarding: {}, cert: {}, review: {}, mgr: {}, food_handler_date: null, notes: null, created_by: 'Demo', created_at: iso(3) }
+    ];
+  }
+  function demoBar() {
+    let b = $('trDemoBar');
+    if (!TR.demo) { if (b) b.remove(); return; }
+    if (!b) { b = document.createElement('div'); b.id = 'trDemoBar'; b.className = 'tr-demobar'; const host = document.querySelector('#tab-training .tr-wrap'); if (host) host.insertBefore(b, host.firstChild); }
+    b.innerHTML = '<b>' + esc(t('Demo mode', 'Modo demo')) + '</b><span>' + esc(t('Practice with the sample people marked “demo”. Nothing you do here is saved or emailed.', 'Practique con las personas marcadas “demo”. Nada de lo que haga aquí se guarda ni se envía.')) + '</span><button class="tr-btn tr-ghost" data-demo="stop">' + esc(t('End demo', 'Terminar demo')) + '</button>';
+    b.querySelector('[data-demo=stop]').onclick = () => window.TR_demo.stop();
+  }
+  window.TR_demo = {
+    active: () => !!TR.demo,
+    start(view) { if (!TR.demo) { TR.demo = { rows: demoRows() }; TR.rows = TR.demo.rows.concat(TR.rows); } if (view) TR.view = view; TR.store = ''; demoBar(); render(); },
+    stop() { if (!TR.demo) return; TR.rows = TR.rows.filter(r => !isDemo(r.id)); TR.demo = null; if (isDemo(TR.openId)) TR.openId = null; demoBar(); render(); },
+    open(id) { TR.openId = id; TR.cert = null; renderDrawer(); }
+  };
   window.TR_state = TR; window.TR_render = render; window.TR_save = save; window.TR_flush = flush; window.TR_open = openTab; window.TR_crewSteps = crewSteps;
+})();
+
+/* ---- How-to guide for GMs and DMs: a help panel, spotlight tours over the real page, and demo mode
+   (sample people that never save). Opens itself the first time a GM/DM visits the Training tab. ---- */
+const TR_Guide = (function () {
+  const lang = () => (window.i18nLang && window.i18nLang() === 'es') ? 'es' : 'en';
+  const t = (en, es) => (lang() === 'es' ? es : en);
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const $ = s => document.querySelector(s);
+  const TRS = () => window.TR_state || {};
+  const view = v => { const b = $('.tr-nav button[data-v="' + v + '"]'); if (b && !b.classList.contains('on')) b.click(); };
+  const closeDrawer = () => { const s = TRS(); if (s.openId) { s.openId = null; s.cert = null; window.TR_render && window.TR_render(); } };
+  const openHire = (id, sec) => { const s = TRS(); if (sec) s.jump = sec; window.TR_demo.open(id); }; // jump opens the section (and the right tab on phones)
+  const demo = v => { window.TR_demo.start(v); };
+
+  /* steps: sel = what to spotlight (missing → centred card), go = run first */
+  const TOURS = {
+    gm: () => [
+      { go: () => { closeDrawer(); demo('hires'); }, sel: '#trDemoBar', h: t('Demo mode is on', 'El modo demo está activo'), p: t('This tour uses sample people marked “demo”. Click anything you like — nothing is saved, emailed or sent to Paychex.', 'Este recorrido usa personas de muestra marcadas “demo”. Haga clic donde quiera: nada se guarda, se envía por correo ni llega a Paychex.') },
+      { sel: '#trAdd', h: t('1 · Add the new hire on day 1', '1 · Agregue al nuevo empleado el día 1'), p: t('Tap + New hire. Enter their name, position (Cashier, Cook or Both), DF ID, FT/PT and pay card. The dashboard writes the announcement email for you to copy.', 'Toque + Nuevo empleado. Escriba nombre, puesto (Cajero, Cocina o Ambos), DF ID, FT/PT y tarjeta de pago. El panel prepara el correo de anuncio para copiar.') },
+      { sel: '.tr-today', h: t('2 · Your Today list', '2 · Su lista de Hoy'), p: t('Everything due today or late for your store: course not run yet, check-ins, refreshers, manager talks. Start here every shift.', 'Todo lo que vence hoy o está atrasado en su tienda: curso pendiente, revisiones, repasos y pláticas. Empiece aquí cada turno.') },
+      { sel: '.tr-row[data-open="demo-jordan"]', h: t('3 · Each person has a card', '3 · Cada persona tiene una tarjeta'), p: t('The pills show each step (green = done, red = late), the next step, the training day and Del U progress. Tap a card to open their checklist.', 'Las etiquetas muestran cada paso (verde = listo, rojo = atrasado), el siguiente paso, el día de entrenamiento y el avance en Del U. Toque una tarjeta para abrir su lista.') },
+      { go: () => openHire('demo-jordan', 'setup'), sel: '#trDrawer details[data-k="setup"]', h: t('4 · Day-1 setup', '4 · Alta del día 1'), p: t('Check each item as you do it: announcement email, add to Contacts (one tap), apps, WhatsApp group, uniform, Core 5 card, touch clock, pay card. Who checked it and when is saved.', 'Marque cada punto al hacerlo: correo de anuncio, agregar a Contactos (un toque), apps, grupo de WhatsApp, uniforme, tarjeta Core 5, reloj checador y tarjeta de pago. Se guarda quién y cuándo.') },
+      { go: () => openHire('demo-jordan', 'course'), sel: '#trDrawer details[data-k="course"]', h: t('5 · Run the onboarding course', '5 · Haga el curso de integración'), p: t('Tap Start onboarding course and hand your device to the new hire. About 30 minutes, English or Spanish, read aloud — Next unlocks only after each screen is read. They finish with the policy acknowledgement. Give it back to you when they see “You did it!”.', 'Toque Iniciar curso de integración y entregue su dispositivo al nuevo empleado. Unos 30 minutos, en inglés o español, con voz; Siguiente se activa solo al terminar cada pantalla. Termina con el reconocimiento de políticas. Se lo devuelven al ver “¡Lo logró!”.') },
+      { go: () => openHire('demo-jordan', 'station'), sel: '#trDrawer details[data-k="station"]', h: t('6 · Station training', '6 · Entrenamiento por estación'), p: t('The Cashier and Cook checklists by day, including every Del U course. Check items as the trainer signs them off, or “Check all” for a finished day.', 'Las listas de Cajero y Cocina por día, con cada curso de Del U. Marque los puntos cuando el entrenador los apruebe, o “Marcar todo” para un día terminado.') },
+      { go: () => openHire('demo-jordan', 'cert'), sel: '#trDrawer details[data-k="cert"]', h: t('7 · Greeting certification', '7 · Certificación de saludo'), p: t('Before they work drive-thru or register alone. Listen in on live cars and tap each moment (greet, read-back, window, close). Passing = ' + TR_STD.certCars + ' cars in a row. Have them warm up in the greeting simulator first.', 'Antes de trabajar solos en drive-thru o caja. Escuche autos reales y toque cada momento (saludo, repetir orden, ventanilla, cierre). Aprobar = ' + TR_STD.certCars + ' autos seguidos. Que practiquen antes en el simulador.') },
+      { go: () => openHire('demo-jordan', 'food'), sel: '#trDrawer details[data-k="food"]', h: t('8 · Food Handler permit', '8 · Permiso de manejo de alimentos'), p: t('Due within 30 days. Enter the permit’s expiration date — it saves to their Contacts entry, and you and your DM get an email reminder 30 days before it expires.', 'Vence en 30 días. Escriba la fecha de vencimiento del permiso: se guarda en Contactos y usted y su DM reciben un aviso 30 días antes.') },
+      { go: () => openHire('demo-jordan', 'review'), sel: '#trDrawer details[data-k="review"]', h: t('9 · 30-day review', '9 · Revisión de 30 días'), p: t('A short sit-down at day 30: wins, what to work on, and their next goal.', 'Una plática corta al día 30: logros, qué mejorar y su siguiente meta.') },
+      { go: () => openHire('demo-alex', 'follow'), sel: '#trDrawer details[data-k="follow"]', h: t('10 · Follow-ups after the course', '10 · Seguimiento después del curso'), p: t('Alex missed 3 quiz questions, so each one became a 1-minute refresher (and a manager talk for money/safety topics). Check-ins on day 3, 7, 14 and 30 are 3-question mini quizzes. Tap Start to run one on your device.', 'Alex falló 3 preguntas, así que cada una se volvió un repaso de 1 minuto (y una plática del gerente en temas de dinero o seguridad). Las revisiones del día 3, 7, 14 y 30 son mini exámenes de 3 preguntas. Toque Iniciar para hacer una en su dispositivo.') },
+      { sel: '#trDrawer .tr-dr-foot', h: t('11 · Finish or archive', '11 · Terminar o archivar'), p: t('When every step is done, mark training complete. If someone leaves, use Remove from list (archive).', 'Cuando todo esté listo, marque el entrenamiento como completo. Si alguien se va, use Quitar de la lista (archivar).') },
+      { go: () => closeDrawer(), sel: '.tab-btn[data-tab="training"]', h: t('12 · You’ll be reminded', '12 · Se le recordará'), p: t('The red badge on Training counts check-ins and follow-ups due. You’ll also get an email on the day they’re due, plus permits expiring in 30 days.', 'La insignia roja en Entrenamiento cuenta revisiones y seguimientos pendientes. También recibe un correo el día que vencen, y de permisos que vencen en 30 días.') },
+      { sel: '.tr-nav button[data-v="practice"]', h: t('Practice any time', 'Practique cuando quiera'), p: t('Practice has the greeting simulator, “What would you do?” scenarios and Complete the bag. Pick the team member first so their scores save to their record.', 'Práctica tiene el simulador de saludo, los escenarios “¿Qué haría?” y Complete la bolsa. Elija primero al empleado para que se guarden sus resultados.') },
+      { sel: null, h: t('That’s it!', '¡Eso es todo!'), p: t('Keep clicking around the demo people, or tap End demo at the top to go back to your real team. Reopen this guide any time with “? How to use”.', 'Siga explorando con las personas demo, o toque Terminar demo arriba para volver a su equipo real. Abra esta guía cuando quiera con “? Cómo usar”.') }
+    ],
+    dm: () => [
+      { go: () => { closeDrawer(); demo('hires'); }, sel: '#trStore', h: t('1 · Pick a store or see them all', '1 · Elija una tienda o véalas todas'), p: t('Everything on this page follows this filter. Demo people are added so you can try things safely — nothing is saved.', 'Todo en esta página sigue este filtro. Se agregan personas demo para practicar sin riesgo; nada se guarda.') },
+      { sel: '.tr-tiles', h: t('2 · Your KPIs', '2 · Sus indicadores'), p: t('Active new hires, overdue steps, average course score on the first try, greeting certified, and Del U complete (everyone who finished every Del U course on their checklist).', 'Nuevos empleados activos, pasos atrasados, promedio del curso al primer intento, certificados en saludo y Del U completo (quienes terminaron todos los cursos de Del U de su lista).') },
+      { sel: '.tr-today', h: t('3 · What’s due across your stores', '3 · Lo pendiente en sus tiendas'), p: t('Late items are red. Use this to follow up with GMs — you get the same list in your daily email.', 'Lo atrasado está en rojo. Úselo para dar seguimiento a los GMs; recibe la misma lista en su correo diario.') },
+      { sel: '.tr-missed', h: t('4 · Most-missed questions', '4 · Preguntas más falladas'), p: t('Which quiz questions new hires miss most, by store. Cover the top ones in your next huddle or store visit.', 'Qué preguntas fallan más los nuevos empleados, por tienda. Cúbralas en su siguiente reunión o visita.') },
+      { go: () => view('managers'), sel: '.tr-nav button[data-v="managers"]', h: t('5 · Manager track', '5 · Ruta de gerentes'), p: t('Shift managers, AGMs and GMs take the Superfan leadership lessons and quiz, then you sign off what you see in the store.', 'Gerentes de turno, GMs asistentes y GMs toman las lecciones y el examen de liderazgo Superfan; luego usted firma lo que observa en la tienda.') },
+      { go: () => openHire('demo-sam', 'signoffs'), sel: '#trDrawer details[data-k="signoffs"]', h: t('6 · Your in-store sign-offs', '6 · Sus firmas en tienda'), p: t('Watch for each habit on a visit (huddles, coaching on the spot, greeting checks) and check it off. Your name and the date are saved.', 'Observe cada hábito en una visita (reuniones, corrección en el momento, revisión de saludos) y márquelo. Se guarda su nombre y la fecha.') },
+      { go: () => { closeDrawer(); view('practice'); }, sel: '.tr-nav button[data-v="practice"]', h: t('7 · Practice games', '7 · Juegos de práctica'), p: t('Greeting simulator (listens to the voice and scores speed, words, upsell and close), “What would you do?” scenarios and Complete the bag. Weak scores create a follow-up automatically.', 'Simulador de saludo (escucha la voz y califica rapidez, palabras, ofrecimiento y cierre), escenarios “¿Qué haría?” y Complete la bolsa. Resultados bajos crean un seguimiento automático.') },
+      { go: () => view('toolkit'), sel: '.tr-nav button[data-v="toolkit"]', h: t('8 · Superfan toolkit', '8 · Herramientas Superfan'), p: t('The Core 5, role-play cards, the 10-minute huddle and coaching steps — ready to use in a store visit.', 'Los Core 5, tarjetas de práctica, la reunión de 10 minutos y los pasos para corregir, listos para una visita.') },
+      { go: () => view('hires'), sel: null, h: t('9 · Emails you’ll get', '9 · Correos que recibirá'), p: t('Your daily dashboard email now lists Food Handler permits expiring within 30 days and new-hire training that’s due or late. Each GM gets their own store’s list.', 'Su correo diario ahora incluye permisos que vencen en 30 días y entrenamiento pendiente o atrasado. Cada GM recibe la lista de su tienda.') },
+      { sel: null, h: t('All set', 'Listo'), p: t('Keep exploring with the demo people, or tap End demo at the top. Reopen this guide any time with “? How to use”.', 'Siga explorando con las personas demo, o toque Terminar demo arriba. Abra esta guía cuando quiera con “? Cómo usar”.') }
+    ]
+  };
+
+  /* ---------- spotlight tour ---------- */
+  let T = null;
+  function tourStart(name, at) {
+    panelClose(); const steps = TOURS[name](); T = { name, steps, i: Math.max(0, Math.min(at || 0, steps.length - 1)) };
+    let w = $('#trTour'); if (!w) { w = document.createElement('div'); w.id = 'trTour'; w.className = 'trt-wrap'; document.body.appendChild(w); }
+    w.hidden = false; w.onclick = e => { const b = e.target.closest('[data-t]'); if (b) act(b.dataset.t); };
+    // run the "go" of every step before the starting one so the page is in the right state
+    for (let k = 0; k <= T.i; k++) { try { steps[k].go && steps[k].go(); } catch (e) {} }
+    setTimeout(draw, 120);
+  }
+  function act(k) {
+    if (!T) return;
+    if (k === 'x') return tourEnd();
+    if (k === 'back' && T.i > 0) { T.i--; for (let j = 0; j <= T.i; j++) { try { T.steps[j].go && T.steps[j].go(); } catch (e) {} } }
+    else if (k === 'next') { if (T.i >= T.steps.length - 1) return tourEnd(); T.i++; try { T.steps[T.i].go && T.steps[T.i].go(); } catch (e) {} }
+    setTimeout(draw, 160);
+  }
+  function tourEnd() { T = null; const w = $('#trTour'); if (w) { w.hidden = true; w.innerHTML = ''; } }
+  function draw() {
+    const w = $('#trTour'); if (!w || !T) return; const S = T.steps[T.i];
+    const el = S.sel ? document.querySelector(S.sel) : null; const vis = el && el.getClientRects().length;
+    if (vis) el.scrollIntoView({ block: 'center', inline: 'nearest' });
+    requestAnimationFrame(() => {
+      if (!T) return; const r = vis ? el.getBoundingClientRect() : null; const pad = 6;
+      const hole = r ? '<div class="trt-hole" style="left:' + (r.left - pad) + 'px;top:' + (r.top - pad) + 'px;width:' + (r.width + pad * 2) + 'px;height:' + (r.height + pad * 2) + 'px"></div>' : '<div class="trt-dim"></div>';
+      w.innerHTML = hole + '<div class="trt-card" role="dialog" aria-live="polite"><div class="trt-n">' + (T.i + 1) + ' / ' + T.steps.length + '</div><h4>' + esc(S.h) + '</h4><p>' + esc(S.p) + '</p><div class="trt-btns"><button class="tr-btn tr-ghost" data-t="x">' + esc(t('Close', 'Cerrar')) + '</button><span></span>' + (T.i ? '<button class="tr-btn tr-ghost" data-t="back">← ' + esc(t('Back', 'Atrás')) + '</button>' : '') + '<button class="tr-btn tr-primary" data-t="next">' + esc(T.i >= T.steps.length - 1 ? t('Done', 'Listo') : t('Next', 'Siguiente') + ' →') + '</button></div></div>';
+      const c = w.querySelector('.trt-card'); const cw = c.offsetWidth, ch = c.offsetHeight, vw = innerWidth, vh = innerHeight;
+      let x, y;
+      if (!r) { x = (vw - cw) / 2; y = (vh - ch) / 2; }
+      else { x = Math.min(Math.max(12, r.left), vw - cw - 12); y = r.bottom + 14; if (y + ch > vh - 12) y = r.top - ch - 14; if (y < 12) y = Math.max(12, vh - ch - 12); }
+      c.style.left = x + 'px'; c.style.top = y + 'px';
+      const nb = c.querySelector('[data-t=next]'); if (nb) nb.focus({ preventScroll: true });
+    });
+  }
+  addEventListener('resize', () => T && draw());
+  addEventListener('keydown', e => { if (!T) return; if (e.key === 'Escape') tourEnd(); if (e.key === 'ArrowRight') act('next'); if (e.key === 'ArrowLeft') act('back'); });
+
+  /* ---------- help panel ---------- */
+  const FAQ = () => [
+    [t('How do I add a new hire?', '¿Cómo agrego a un nuevo empleado?'), t('New hires → + New hire. Fill in name, position, DF ID, FT/PT and pay card, then work through Day-1 setup.', 'Nuevos empleados → + Nuevo empleado. Llene nombre, puesto, DF ID, FT/PT y tarjeta de pago; luego haga el Alta del día 1.'), 'gm', 1],
+    [t('How does the onboarding course work?', '¿Cómo funciona el curso de integración?'), t('Open the person, tap Start onboarding course, hand them your device. It reads every screen aloud; Next unlocks when the voice finishes. Results save to their record.', 'Abra a la persona, toque Iniciar curso de integración y entréguele su dispositivo. Lee cada pantalla en voz alta; Siguiente se activa al terminar. Los resultados se guardan.'), 'gm', 5],
+    [t('Where is Del U progress?', '¿Dónde veo el avance de Del U?'), t('Each card shows “Del U 4/13”, the KPI tile shows how many have finished every Del U course, and the courses are checked off in Station training.', 'Cada tarjeta muestra “Del U 4/13”, el indicador muestra cuántos terminaron todos los cursos de Del U, y se marcan en Entrenamiento por estación.'), 'gm', 6],
+    [t('How do I certify the drive-thru greeting?', '¿Cómo certifico el saludo del drive-thru?'), t('Greeting certification → Start a live certification. Tap each moment for each car; ' + TR_STD.certCars + ' in a row passes and gives you a certificate and WhatsApp shout-out.', 'Certificación de saludo → Iniciar certificación en vivo. Toque cada momento por auto; ' + TR_STD.certCars + ' seguidos aprueban y dan certificado y reconocimiento para WhatsApp.'), 'gm', 7],
+    [t('Where do I put the Food Handler permit?', '¿Dónde pongo el permiso de alimentos?'), t('In the person’s Food Handler section (or in Contacts): enter the expiration date. Reminders go out 30 days before.', 'En la sección de Permiso de la persona (o en Contactos): escriba la fecha de vencimiento. Los avisos salen 30 días antes.'), 'gm', 8],
+    [t('What are the day 3/7/14/30 check-ins?', '¿Qué son las revisiones del día 3/7/14/30?'), t('3-question mini quizzes after the course, focused on what they missed. They show on Today, on the Training badge and in the daily email when due.', 'Mini exámenes de 3 preguntas después del curso, sobre lo que fallaron. Aparecen en Hoy, en la insignia de Entrenamiento y en el correo diario cuando vencen.'), 'gm', 10],
+    [t('How do practice scores get saved?', '¿Cómo se guardan los resultados de práctica?'), t('On the Practice tab, choose the team member first (or open the game from their record). Weak scores create follow-ups automatically.', 'En Práctica, elija primero al empleado (o abra el juego desde su registro). Resultados bajos crean seguimientos automáticos.'), 'dm', 6],
+    [t('How do DM sign-offs work?', '¿Cómo funcionan las firmas del DM?'), t('Manager track → open the manager → DM in-store sign-offs. Check each habit you see on a visit.', 'Ruta de gerentes → abra al gerente → Firmas del DM en tienda. Marque cada hábito que observe.'), 'dm', 5],
+    [t('Someone quit — how do I remove them?', 'Alguien renunció, ¿cómo lo quito?'), t('Open them and tap Remove from list (archive) at the bottom. Their record is kept, just hidden.', 'Ábralo y toque Quitar de la lista (archivar) abajo. El registro se conserva, solo se oculta.'), 'gm', 11],
+    [t('What emails go out?', '¿Qué correos se envían?'), t('DMs: daily email with permits expiring within 30 days and training due or late. GMs: an email for their store on days something is due.', 'DMs: correo diario con permisos que vencen en 30 días y entrenamiento pendiente. GMs: un correo de su tienda los días que algo vence.'), 'dm', 8]
+  ];
+  function panelOpen(welcome) {
+    let p = $('#trGuideP'); if (!p) { p = document.createElement('div'); p.id = 'trGuideP'; p.className = 'trg-wrap'; document.body.appendChild(p); }
+    const dm = (() => { try { return ['area_manager', 'owner', 'hr'].includes(currentPerms.role); } catch (e) { return false; } })();
+    const on = !!(window.TR_demo && window.TR_demo.active());
+    p.innerHTML = '<div class="trg-panel" role="dialog" aria-modal="true" aria-label="' + esc(t('How to use Training', 'Cómo usar Entrenamiento')) + '"><button class="trg-x" data-g="x" aria-label="' + esc(t('Close', 'Cerrar')) + '">×</button>' +
+      '<h3>' + esc(welcome ? t('Welcome to Training & Onboarding', 'Bienvenido a Entrenamiento e integración') : t('How to use Training', 'Cómo usar Entrenamiento')) + '</h3>' +
+      '<p class="tr-muted">' + esc(t('Everything for new hires and managers in one place: day-1 setup, the voice-guided onboarding course, station training and Del U, greeting certification, permits, follow-ups and practice games.', 'Todo para nuevos empleados y gerentes en un lugar: alta del día 1, el curso con voz, entrenamiento por estación y Del U, certificación de saludo, permisos, seguimientos y juegos de práctica.')) + '</p>' +
+      '<div class="trg-big">' +
+      '<button class="trg-tile' + (dm ? '' : ' trg-rec') + '" data-g="tour-gm"><b>' + esc(t('GM tour', 'Recorrido GM')) + '</b><span>' + esc(t('Onboard a new hire, step by step · 3 min', 'Integrar a un nuevo empleado, paso a paso · 3 min')) + '</span></button>' +
+      '<button class="trg-tile' + (dm ? ' trg-rec' : '') + '" data-g="tour-dm"><b>' + esc(t('DM tour', 'Recorrido DM')) + '</b><span>' + esc(t('KPIs, follow-ups, manager sign-offs · 2 min', 'Indicadores, seguimientos, firmas de gerentes · 2 min')) + '</span></button>' +
+      '<button class="trg-tile" data-g="demo"><b>' + esc(on ? t('Demo mode is on', 'Modo demo activo') : t('Try demo mode', 'Probar modo demo')) + '</b><span>' + esc(on ? t('Tap to end the demo', 'Toque para terminar la demo') : t('Practice on sample people — nothing is saved', 'Practique con personas de muestra; nada se guarda')) + '</span></button></div>' +
+      '<h4>' + esc(t('Quick answers', 'Respuestas rápidas')) + '</h4><div class="trg-faq">' + FAQ().map((f, i) => '<details><summary>' + esc(f[0]) + '</summary><p>' + esc(f[1]) + '</p><button class="tr-btn tr-ghost" data-g="show" data-i="' + i + '">' + esc(t('Show me', 'Muéstrame')) + ' →</button></details>').join('') + '</div>' +
+      (welcome ? '<div class="trg-foot"><button class="tr-btn tr-ghost" data-g="x">' + esc(t('Not now', 'Ahora no')) + '</button></div>' : '') + '</div>';
+    p.hidden = false;
+    p.onclick = e => {
+      const b = e.target.closest('[data-g]'); if (!b) { if (e.target === p) panelClose(); return; }
+      const g = b.dataset.g;
+      if (g === 'x') return panelClose();
+      if (g === 'tour-gm') return tourStart('gm');
+      if (g === 'tour-dm') return tourStart('dm');
+      if (g === 'demo') { if (on) window.TR_demo.stop(); else window.TR_demo.start('hires'); return panelClose(); }
+      if (g === 'show') { const f = FAQ()[+b.dataset.i]; return tourStart(f[2], f[3]); }
+    };
+    const f = p.querySelector('.trg-tile'); if (f) f.focus({ preventScroll: true });
+  }
+  function panelClose() { const p = $('#trGuideP'); if (p) { p.hidden = true; p.innerHTML = ''; } }
+  addEventListener('keydown', e => { if (e.key === 'Escape' && $('#trGuideP:not([hidden])')) panelClose(); });
+
+  /* first visit: open the guide once per browser for GMs and DMs */
+  function maybeWelcome() {
+    try {
+      if (!['gm', 'area_manager', 'hr'].includes(currentPerms.role)) return;
+      if (localStorage.getItem('dt_tr_guide_seen')) return;
+      localStorage.setItem('dt_tr_guide_seen', '1');
+    } catch (e) { return; }
+    panelOpen(true);
+  }
+  document.addEventListener('click', e => {
+    if (e.target.closest('#trGuide')) { panelOpen(false); return; }
+    if (e.target.closest('.tab-btn[data-tab="training"]')) setTimeout(maybeWelcome, 600);
+  });
+  return { open: panelOpen, tour: tourStart, end: tourEnd, _state: () => T };
 })();
 
 </script>

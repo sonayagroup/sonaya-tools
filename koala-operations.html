@@ -1209,6 +1209,22 @@ body.of-touring { overflow-x: hidden; }
 .cb-st.won { color: var(--status-good); font-weight: 600; }
 .cb-st.lost { color: var(--text-muted); }
 @media (max-width: 900px) { .cb-grid { grid-template-columns: 1fr; } }
+/* New-lead alerts (2026-12-23) */
+.lw-btn .lw-count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 999px; background: var(--status-critical); color: #fff; font-size: 11px; font-weight: 700; line-height: 17px; text-align: center; }
+.lw-menu { position: absolute; z-index: 1200; width: 340px; max-width: calc(100vw - 16px); background: var(--surface-card); color: var(--text-primary); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 8px 30px rgba(0,0,0,.18); padding: 14px 16px; font-size: 13px; }
+@media (max-width: 480px) { .lw-menu { left: 8px !important; right: 8px !important; width: auto; } }
+.lw-menu-h { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+.lw-menu-p { color: var(--text-secondary); margin: 6px 0; line-height: 1.45; }
+.lw-menu-ns { font-size: 12px; }
+.lw-menu-row { display: flex; gap: 10px; align-items: center; justify-content: space-between; margin: 8px 0; }
+.lw-toast { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); z-index: 1300; width: 330px; max-width: calc(100vw - 24px); background: var(--surface-card); color: var(--text-primary); border: 1px solid var(--border); border-left: 5px solid var(--brand-teal); border-radius: 10px; box-shadow: 0 10px 34px rgba(0,0,0,.22); padding: 12px 14px; font-size: 13px; animation: lwIn .25s ease-out; }
+@keyframes lwIn { from { transform: translateY(14px); opacity: 0; } to { transform: none; opacity: 1; } }
+.lw-toast-h { font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+.lw-toast-l { display: flex; flex-direction: column; margin: 4px 0; } .lw-toast-l span { color: var(--text-secondary); font-size: 12px; }
+.lw-toast-b { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; flex-wrap: wrap; }
+.lw-prompt { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: var(--brand-teal-light); color: var(--text-primary); border-bottom: 1px solid var(--border); padding: 10px 24px; font-size: 13.5px; }
+.lw-prompt-b { display: flex; gap: 8px; flex-wrap: wrap; }
+@media (prefers-reduced-motion: reduce) { .lw-toast { animation: none; } }
 /* Marketing Spend & ROI (2026-12-22) */
 .mk-table tr.mk-total td { border-top: 2px solid var(--border); }
 .mk-table td .cb-muted { font-weight: 400; }
@@ -1518,6 +1534,7 @@ button.su-chip:hover { border-color: var(--brand-teal); }
     <span class="last-updated" id="lastUpdated">ServiceMinder live &bull; QuickBooks not yet connected</span>
         <a class="theme-toggle" href="https://tools.sonayagroup.com/koala-sales-tv.html" style="text-decoration:none;display:inline-flex;align-items:center">Sales TV →</a>
     <span class="current-user-badge" id="currentUserBadge"></span>
+    <button class="theme-toggle lw-btn" id="lwBtn" type="button" hidden onclick="lwRenderMenu()" aria-haspopup="dialog">&#128277; Lead alerts</button>
     <button class="theme-toggle" onclick="openChangePasswordModal()" id="changePasswordBtn">Change password</button>
     <button class="theme-toggle" onclick="handleSignOut()" id="signOutBtn">Sign out</button>
     <button class="theme-toggle" onclick="toggleTheme()" id="themeBtn">Dark</button>
@@ -2044,6 +2061,7 @@ function startApp() {
   refreshSalesRangeDefault();
   loadLiveCurrentMonthProxy();
   loadNextMonthOnBooks();
+  lwStart();
 }
 
 async function initAuthGate() {
@@ -2814,7 +2832,7 @@ document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
     if (btn.dataset.tab === 'financial') { loadLiveCurrentMonthProxy(); }
     if (btn.dataset.tab === 'admin') { renderAdminUsersTab(); }
     if (btn.dataset.tab === 'standup') { standupLoad(standup.loaded ? { quiet: true } : {}); }
-    if (btn.dataset.tab === 'office') { officeLoad(); trRenderToday(); }
+    if (btn.dataset.tab === 'office') { officeLoad(); trRenderToday(); lwClearUnread(); }
     if (btn.dataset.tab === 'training') { trOpen(); }
     if (btn.dataset.tab === 'fieldops') { fdOpen(); }
     if (btn.dataset.tab === 'l10') { l10Open(); }
@@ -9231,6 +9249,155 @@ function mkShow(program) {
 }
 
 
+/* ==================== New-lead alerts (2026-12-23, per Pranav) ====================
+   "Create an alert — sound, desktop popup — for Alejandra and the estimators" when a new lead comes in.
+   While the dashboard is open in a browser tab (it can be in the background), anyone with the Front Office area who turned
+   alerts on gets: a chime, a desktop notification (browser permission, asked once), a red count in the browser tab title
+   and an in-page toast. Leads are the Front Office's own list (koala-office ?action=data, same rules: new ServiceMinder
+   contacts that aren't Existing, a builder-managed contact or a General Contractor; duplicates by phone/email are one lead).
+   Checks every 90 seconds (the server's ServiceMinder copy refreshes every 4 minutes on weekdays), and reuses the Front
+   Office tab's own pull when that tab is open. On/off is per browser (localStorage). The first check after opening only
+   remembers what's already there; only leads that show up after that (created in the last 2 days) alert. Several open
+   dashboard tabs share one record so a lead alerts once. Nothing is sent anywhere — no server changes. */
+const LW_POLL_MS = 90000, LW_KEY = 'koalaLeadAlerts', LW_SEEN = 'koalaLeadSeen';
+let lw = { timer: null, lastCheck: 0, loading: false, ctx: null, unread: [], baseTitle: '', err: null };
+function lwGet(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+function lwSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+function lwEligible() { return !!currentUser && userCanArea('office'); }
+function lwPrefs() { return lwGet(LW_KEY, { on: false, sound: true, asked: false }); }
+function lwSavePrefs(p) { lwSet(LW_KEY, p); }
+function lwNotifState() { return typeof Notification === 'undefined' ? 'unsupported' : Notification.permission; }
+
+// Two-note chime, generated (no audio file). Browsers only play sound after the person has clicked on the page once.
+function lwAudio() { try { if (!lw.ctx) { const C = window.AudioContext || window.webkitAudioContext; if (!C) return null; lw.ctx = new C(); } if (lw.ctx.state === 'suspended') lw.ctx.resume().catch(() => {}); return lw.ctx; } catch (e) { return null; } }
+function lwChime() {
+  const ctx = lwAudio(); if (!ctx || ctx.state !== 'running') return false;
+  const t = ctx.currentTime;
+  [[880, 0], [1318.5, 0.18], [1760, 0.36]].forEach(([f, d]) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.25, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5);
+    o.connect(g).connect(ctx.destination); o.start(t + d); o.stop(t + d + 0.55);
+  });
+  return true;
+}
+['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { if (lwPrefs().on && lwPrefs().sound) lwAudio(); }, { capture: true, passive: true }));
+
+function lwTitle() {
+  if (!lw.baseTitle) lw.baseTitle = document.title.replace(/^\(\d+\)\s*/, '');
+  document.title = (lw.unread.length ? `(${lw.unread.length}) ` : '') + lw.baseTitle;
+  const b = document.getElementById('lwBtn'); if (b) b.dataset.count = lw.unread.length || '';
+}
+function lwClearUnread() { if (!lw.unread.length) return; lw.unread = []; lwTitle(); lwRenderBtn(); }
+function lwOpenOffice() { window.focus(); const t = document.querySelector('.tab-btn[data-tab="office"]'); if (t && !t.classList.contains('active')) t.click(); lwClearUnread(); const x = document.getElementById('lwToast'); if (x) x.remove(); }
+function lwLeadLine(l) { return [l.campaign || String(l.channel || '').replace(/^\*/, ''), l.city, l.createdBy && l.createdBy !== 'Web form' ? 'added by ' + l.createdBy : 'web form'].filter(Boolean).join(' · '); }
+function lwToast(leads) {
+  let el = document.getElementById('lwToast');
+  if (!el) { el = document.createElement('div'); el.id = 'lwToast'; el.className = 'lw-toast'; el.setAttribute('role', 'alert'); document.body.appendChild(el); }
+  const all = lw.unread.length ? lw.unread : leads;
+  el.innerHTML = `<div class="lw-toast-h">&#128276; ${all.length === 1 ? 'New lead' : all.length + ' new leads'}</div>`
+    + all.slice(0, 3).map(l => `<div class="lw-toast-l"><b>${crmEsc(l.name || 'New contact')}</b><span>${crmEsc(lwLeadLine(l))}</span></div>`).join('')
+    + (all.length > 3 ? `<div class="lw-toast-l"><span>+${all.length - 3} more</span></div>` : '')
+    + `<div class="lw-toast-b"><button type="button" class="of-btn primary" onclick="lwOpenOffice()">Open Front Office</button><button type="button" class="of-btn" onclick="const x=document.getElementById('lwToast');if(x)x.remove()">Dismiss</button></div>`;
+}
+function lwAlert(leads, test) {
+  const p = lwPrefs();
+  if (!test) { lw.unread = lw.unread.concat(leads.filter(l => !lw.unread.some(u => u.id === l.id))); lwTitle(); lwRenderBtn(); }
+  lwToast(leads);
+  const played = !!(p.sound && lwChime());
+  if (lwNotifState() === 'granted') {
+    try {
+      const n = leads.length === 1
+        ? new Notification(test ? 'Test: new lead alert' : `New lead: ${leads[0].name || 'New contact'}`, { body: test ? 'This is what a new-lead alert looks like.' : lwLeadLine(leads[0]), tag: test ? 'koala-lead-test' : 'koala-lead-' + leads[0].id, requireInteraction: !test, silent: played })
+        : new Notification(`${leads.length} new leads`, { body: leads.slice(0, 4).map(l => l.name).join(', '), tag: 'koala-leads-' + leads.map(l => l.id).join('-'), requireInteraction: true, silent: played });
+      n.onclick = () => { lwOpenOffice(); n.close(); };
+    } catch (e) {}
+  }
+}
+
+// Compare a fresh lead list with what this browser has already seen. First run only remembers.
+function lwCheck(data) {
+  if (!data || !Array.isArray(data.leads) || !lwPrefs().on) return;
+  const seen = lwGet(LW_SEEN, null), ids = data.leads.map(l => String(l.id));
+  const cutoff = cbAddDays(localTodayISO(), -2);
+  if (!seen || !Array.isArray(seen.ids)) { lwSet(LW_SEEN, { ids: ids.slice(0, 500), at: Date.now() }); return; }
+  const known = new Set(seen.ids.map(String));
+  const fresh = data.leads.filter(l => !known.has(String(l.id)) && (l.createdDate || '') >= cutoff);
+  // remember everything now (another open tab may have alerted already: re-read just before writing)
+  const again = lwGet(LW_SEEN, { ids: [] }), merged = [...new Set(ids.concat((again.ids || []).map(String)))].slice(0, 500);
+  const notYet = fresh.filter(l => !(again.ids || []).map(String).includes(String(l.id)));
+  lwSet(LW_SEEN, { ids: merged, at: Date.now() });
+  if (notYet.length) lwAlert(notYet);
+}
+async function lwPoll() {
+  if (!lwEligible() || !lwPrefs().on || lw.loading) return;
+  // The Front Office tab pulls every minute on its own while it's open — reuse that.
+  if (typeof officeIsActive === 'function' && officeIsActive() && office.data && Date.now() - office.lastAt < LW_POLL_MS) { lwCheck(office.data); return; }
+  lw.loading = true;
+  try {
+    const { data: { session } } = await sbClient.auth.getSession(); if (!session) throw new Error('signed out');
+    const r = await fetch(`${OFFICE_EDGE}?action=data`, { headers: { Authorization: `Bearer ${session.access_token}` } });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok || b.error) throw new Error(b.error || 'HTTP ' + r.status);
+    lw.err = null; lw.lastCheck = Date.now(); lwCheck(b);
+  } catch (e) { lw.err = e.message || String(e); }
+  finally { lw.loading = false; lwRenderBtn(); }
+}
+function lwStart() {
+  clearInterval(lw.timer); lw.timer = null;
+  lwRenderBtn(); lwRenderPrompt();
+  if (!lwEligible() || !lwPrefs().on) return;
+  lwPoll(); lw.timer = setInterval(lwPoll, LW_POLL_MS);
+}
+async function lwEnable() {
+  const p = lwPrefs(); p.on = true; p.asked = true; lwSavePrefs(p);
+  lwAudio();
+  if (lwNotifState() === 'default') { try { await Notification.requestPermission(); } catch (e) {} }
+  lwSet(LW_SEEN, null); // start fresh: what's there now is "seen", only new leads alert
+  lwStart(); lwRenderMenu(true);
+  lwAlert([{ id: 'test', name: 'Test lead', campaign: 'This is what an alert looks like', city: '', createdBy: '' }], true);
+}
+function lwDisable() { const p = lwPrefs(); p.on = false; p.asked = true; lwSavePrefs(p); lwClearUnread(); lwStart(); lwRenderMenu(true); }
+function lwToggleSound() { const p = lwPrefs(); p.sound = !p.sound; lwSavePrefs(p); if (p.sound) { lwAudio(); lwChime(); } lwRenderMenu(true); }
+function lwRenderBtn() {
+  const b = document.getElementById('lwBtn'); if (!b) return;
+  const show = lwEligible(); b.hidden = !show; if (!show) return;
+  const p = lwPrefs();
+  b.innerHTML = (p.on ? '&#128276;' : '&#128277;') + ' Lead alerts' + (lw.unread.length ? ` <span class="lw-count">${lw.unread.length}</span>` : '');
+  b.title = p.on ? (lw.err ? `Lead alerts are on, but the last check failed (${lw.err})` : 'Lead alerts are on — click for settings') : 'Get a sound and desktop popup when a new lead comes in';
+}
+function lwRenderMenu(keepOpen) {
+  let m = document.getElementById('lwMenu');
+  if (!keepOpen && m) { m.remove(); return; }
+  if (!m) { m = document.createElement('div'); m.id = 'lwMenu'; m.className = 'lw-menu'; m.setAttribute('role', 'dialog'); m.setAttribute('aria-label', 'Lead alerts'); document.body.appendChild(m); }
+  const p = lwPrefs(), ns = lwNotifState();
+  const nsTxt = ns === 'granted' ? '&#10003; Desktop popups allowed' : ns === 'denied' ? '&#9888; Desktop popups are blocked for this site — click the lock icon left of the address bar, set Notifications to Allow, then reload.' : ns === 'unsupported' ? 'This browser doesn’t support desktop popups — you’ll still get the sound and the on-page alert.' : 'Desktop popups: the browser will ask when you turn alerts on.';
+  m.innerHTML = `<div class="lw-menu-h">New-lead alerts</div>
+    <p class="lw-menu-p">A chime, a desktop popup and a red count on this browser tab when a new lead comes into ServiceMinder — while the dashboard is open (a background tab is fine). Checks every 90 seconds.</p>
+    <div class="lw-menu-row"><b>${p.on ? 'On' : 'Off'}</b> on this computer
+      ${p.on ? '<button type="button" class="of-btn" onclick="lwDisable()">Turn off</button>' : '<button type="button" class="of-btn primary" onclick="lwEnable()">Turn on</button>'}</div>
+    ${p.on ? `<div class="lw-menu-row">Sound: <b>${p.sound ? 'On' : 'Off'}</b> <button type="button" class="of-btn" onclick="lwToggleSound()">${p.sound ? 'Mute' : 'Unmute'}</button></div>
+      <div class="lw-menu-row"><button type="button" class="of-btn" onclick="lwAudio();lwAlert([{id:'test',name:'Test lead',campaign:'This is what an alert looks like',city:'',createdBy:''}],true)">Send a test alert</button></div>` : ''}
+    <p class="lw-menu-p lw-menu-ns">${nsTxt}</p>
+    ${p.on && lw.lastCheck ? `<p class="lw-menu-p">Last checked ${new Date(lw.lastCheck).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}${lw.err ? ` — last check failed: ${crmEsc(lw.err)}` : ''}.</p>` : ''}
+    <div class="lw-menu-row" style="justify-content:flex-end"><button type="button" class="of-btn" onclick="lwRenderMenu()">Close</button></div>`;
+  const b = document.getElementById('lwBtn');
+  if (b) { const r = b.getBoundingClientRect(); m.style.top = (r.bottom + window.scrollY + 8) + 'px'; m.style.right = Math.max(8, document.documentElement.clientWidth - r.right) + 'px'; }
+}
+// One-time invitation for people with the Front Office area who haven't decided yet.
+function lwRenderPrompt() {
+  let el = document.getElementById('lwPrompt');
+  const p = lwPrefs(), show = lwEligible() && !p.asked;
+  if (!show) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement('div'); el.id = 'lwPrompt'; el.className = 'lw-prompt'; el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Lead alerts');
+  el.innerHTML = `<span>&#128276; Want a sound and a desktop popup when a new lead comes in?</span><span class="lw-prompt-b"><button type="button" class="of-btn primary" onclick="lwEnable();const x=document.getElementById('lwPrompt');if(x)x.remove()">Turn on lead alerts</button><button type="button" class="of-btn" onclick="(function(){const p=lwPrefs();p.asked=true;lwSavePrefs(p);const x=document.getElementById('lwPrompt');if(x)x.remove();})()">Not now</button></span>`;
+  const app = document.getElementById('appRoot'); const hdr = app && app.querySelector('header');
+  if (hdr && hdr.parentNode) hdr.parentNode.insertBefore(el, hdr.nextSibling); else document.body.prepend(el);
+}
+document.addEventListener('click', (e) => { const m = document.getElementById('lwMenu'); if (m && !m.contains(e.target) && e.target.id !== 'lwBtn' && !(e.target.closest && e.target.closest('#lwBtn'))) m.remove(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && lwPrefs().on && Date.now() - lw.lastCheck > LW_POLL_MS) lwPoll(); });
+
+
 // Nothing above renders or fetches anything on its own anymore — renderAll() and the live-data
 // fetches (previously fired unconditionally here) now only run from startApp(), which itself only
 // runs after initAuthGate() confirms a signed-in, authorized user. See the "Auth gate" block above.
@@ -9262,6 +9429,7 @@ async function officeLoad(opts) {
     const body = await res.json().catch(() => ({}));
     if (!res.ok || body.error) throw new Error(body.error || `Request failed (HTTP ${res.status}).`);
     office.data = body; office.error = null; office.lastAt = Date.now();
+    if (typeof lwCheck === 'function') { lw.lastCheck = Date.now(); lwCheck(body); }
   } catch (e) {
     office.error = e.message;
   } finally {

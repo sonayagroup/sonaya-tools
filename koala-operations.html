@@ -6964,7 +6964,7 @@ function ehLoad(opts) {
         ehFetchJSON(`${STANDUP_REST.commitments}?due_on=gte.${suAddDays(today, -45)}&select=rep,kind,status,due_on,subject,action,target,created_at&order=created_at.asc&limit=3000`),
         liveProposals.status === 'ready' ? Promise.resolve(liveProposals.allProposals) : callSMEdge({ report: 'onthebooks' }).then(r => (r.allProposals || []).filter(p => !smIsTestProposal(p))),
         ehFetchJSON(`${EH_REST_SNAP}?snap_date=gte.${suAddDays(today, -21)}&select=snap_date,rep,score&limit=500`).catch(() => []),
-        ehFetchJSON(`${CRM_REST}?archived=eq.true&select=id,name,stage,reps,next_followup_date&limit=3000`).catch(() => []),
+        ehFetchJSON(`${CRM_REST}?archived=eq.true&select=id,name,stage,reps,next_followup_date,archived,updated_at&limit=3000`).catch(() => []),
         ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_221_log?logged_on=gte.${suAddDays(today, -16)}&select=rep,kind,logged_on&limit=5000`).catch(() => []),
         ehFetchJSON(`${CRM_SUPABASE_URL}/rest/v1/crm_estimate_decisions?select=proposal_id,decision,decided_by_name,decided_at,deal_id,prev_stage&limit=5000`).catch(() => []),
         typeof rfLoad === 'function' ? rfLoad().catch(() => null) : Promise.resolve(null),
@@ -7333,7 +7333,27 @@ function closeEhModal() {
   if (!document.querySelector('.modal-backdrop.open')) document.body.style.overflow = '';
 }
 function ehModalFilter(el) { if (eh.modal) { eh.modal.filter = el.value; renderEhModal(true); } }
-function ehModalOpenDeal(id) { openCrmDealModal(id); }   // the deal window opens on top; this list refreshes when it closes
+// The deal window opens on top; this list refreshes when it closes. 12/23/2026: the CRM board may not be loaded yet
+// (crmDeals empty on Sales Performance) and the match can be an ARCHIVED deal — both used to open a blank Add Deal.
+async function ehModalOpenDeal(id) {
+  if (!crmDeals.some(d => d.id === id)) { try { crmDeals = await crmFetchDeals(); crmLoaded = true; } catch (e) {} }
+  if (crmDeals.some(d => d.id === id)) return openCrmDealModal(id);
+  let d = null;
+  try { const r = await fetch(`${CRM_REST}?id=eq.${encodeURIComponent(id)}&select=id,name,stage,archived,updated_at`, { headers: CRM_HEADERS }); if (r.ok) d = (await r.json())[0] || null; } catch (e) {}
+  if (!d) return uiAlert('That deal could not be found in the CRM — it may have been removed.', 'Deal not found');
+  if (!d.archived) return uiAlert('That deal could not be loaded. Reload the page and try again.', 'Could not open deal');
+  const when = d.updated_at ? new Date(d.updated_at).toLocaleDateString() : '';
+  const ok = await uiDialog({ title: 'This deal is archived', ok: 'Restore & open', cancel: 'Cancel',
+    body: `"${d.name}" was archived${when ? ' on ' + when : ''}, so it's off the CRM board (last stage: ${d.stage}). Restore it to the board to open it? If the job is dead, close this and tap Lost instead — that counts it as decided without putting it back on the board.` });
+  if (!ok) return;
+  try {
+    await crmRestoreDeal(id);
+    await crmLogActivity(id, 'restored', 'Restored from Estimator Health');
+    crmDeals = await crmFetchDeals();
+    if (typeof renderCrmBoards === 'function') { try { renderCrmBoards(); crmRenderFollowupPanel(); } catch (e) {} }
+    openCrmDealModal(id);
+  } catch (err) { uiAlert('Could not restore: ' + err.message); }
+}
 function renderEhModal(keepFocus) {
   if (!eh.modal || !eh.result) return;
   const r = eh.result.reps.find(x => x.name === eh.modal.rep);
@@ -7346,7 +7366,7 @@ function renderEhModal(keepFocus) {
   const rowHtml = (row) => {
     const d = row.d;
     const name = d ? `<a href="#" onclick="ehModalOpenDeal('${d.id}');return false;">${ehEsc(d.name)}</a>` : ehEsc(row.name || '');
-    const meta = row.meta != null ? ehEsc(row.meta) : d ? `${ehEsc(d.stage)}${d.value ? ' · ' + fmtMoney(Number(d.value)) : ''}${d.market ? ' · ' + ehEsc(d.market) : ''}` : 'ServiceMinder only';
+    const meta = row.meta != null ? ehEsc(row.meta) : d ? `${d.archived ? '<b style="color:var(--status-critical)">Archived — off the board</b> · ' : ''}${ehEsc(d.stage)}${d.value ? ' · ' + fmtMoney(Number(d.value)) : ''}${d.market ? ' · ' + ehEsc(d.market) : ''}` : 'ServiceMinder only';
     const act = row.pid && row.act === 'decide'
       ? `<span class="eh-dec"><button type="button" class="won" title="Mark this estimate won" onclick="ehDecide('${row.pid}','won',this)">Won</button><button type="button" class="lost" title="Mark this estimate lost — no more follow-up" onclick="ehDecide('${row.pid}','lost',this)">Lost</button></span>`
       : row.pid && row.act === 'undo' ? `<span class="eh-dec"><button type="button" onclick="ehUndecide('${row.pid}',this)">Undo</button></span>` : '';

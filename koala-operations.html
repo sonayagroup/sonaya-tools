@@ -603,6 +603,7 @@ body {
 .crm-touch-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 .crm-touch-btn:hover { border-color: var(--brand-teal); color: var(--brand-teal); background: var(--brand-teal-light); }
 .crm-touch-btn:focus-visible { outline: 2px solid var(--brand-teal); outline-offset: 2px; }
+.crm-touch-btn[aria-pressed="true"], .crm-touch-btn[aria-pressed="true"]:hover { background: var(--brand-teal); border-color: var(--brand-teal); color: var(--surface-card); }
 .crm-touch-hint { font-size: 12px; color: var(--text-muted); flex: 1 1 200px; }
 #crmQuickPop { position: absolute; z-index: 3100; width: 300px; max-width: calc(100vw - 24px); background: var(--surface-card); color: var(--text-primary); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.22); padding: 12px; }
 #crmQuickPop .t { font-weight: 700; font-size: 14px; margin-bottom: 2px; }
@@ -5239,6 +5240,21 @@ function crmTouchRowHtml(d) {
   const b = (k, label) => `<button type="button" class="crm-touch-btn" onclick="crmQuickOpen('${d.id}','${k}',this${mode ? `,'${mode}'` : ''})">${CRM_QSVG[k]}<span>${label}</span></button>`;
   return `${b('call', 'Call')}${b('email', 'Email')}${b('visit', 'Drop by')}<span class="crm-touch-hint">${crmEsc(crmTouchHint(d, mode))}</span>`;
 }
+// Add Deal (12/23/2026): Call / Email / Drop by as a pick — logged right after the new deal is saved.
+let crmNewTouch = null;
+function crmNewTouchPick(k) {
+  crmNewTouch = crmNewTouch === k ? null : k;
+  document.querySelectorAll('#crmNewTouchRow .crm-touch-btn').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === crmNewTouch)));
+  const n = document.getElementById('crmNewTouchNote'); if (n) { n.style.display = crmNewTouch ? '' : 'none'; if (crmNewTouch) n.focus(); }
+  crmNewTouchHint();
+}
+function crmNewTouchHint() {
+  const h = document.getElementById('crmNewTouchHint'); if (!h) return;
+  if (!crmNewTouch) { h.textContent = ''; return; }
+  const st = document.getElementById('crmFStage'), tp = document.getElementById('crmFTemp');
+  const d = { stage: st ? st.value : '', temperature: tp ? tp.value || null : null };
+  h.textContent = crmTouchHint(d, crmTouchMode(d)).replace(' (you can pick 30 / 45 / 60 days)', ' (14 days)') + (crmTouchMode(d) === 'log' ? '' : ' — replaces the Follow Up On date above');
+}
 function crmModalAfterTouch(id) {
   const bd = document.getElementById('crmStageModalBackdrop');
   if (!bd || !bd.classList.contains('open') || crmStageModalMode !== 'deal' || crmEditingId !== id) return;
@@ -5544,6 +5560,7 @@ async function crmHandleDrop(e, columnEl, stageName) {
 function openCrmDealModal(id, presetStage) {
   crmStageModalMode = 'deal';
   crmEditingId = id || null;
+  crmNewTouch = null;
   crmActivityEditingId = null;
   crmActivityDeletingId = null;
   const deal = id ? crmDeals.find(d => d.id === id) : null;
@@ -5557,7 +5574,7 @@ function openCrmDealModal(id, presetStage) {
   document.getElementById('crmStageModalBody').innerHTML = `
     <div class="crm-form-row"><label>Deal / Company Name</label><input class="crm-form-input" id="crmFName" value="${crmEsc(deal ? deal.name : '')}" placeholder="e.g. Smith Residence"></div>
     <div class="crm-form-grid" style="grid-template-columns:1fr 1fr 1fr;">
-      <div class="crm-form-row"><label>Stage</label><select class="crm-form-select" id="crmFStage" onchange="const r=document.getElementById('crmFTempRow');if(r)r.style.display=(CRM_PROSPECT_ACTIVE.includes(this.value)||this.value==='Prospecting On Hold')?'':'none'">${stageOptions}</select></div>
+      <div class="crm-form-row"><label>Stage</label><select class="crm-form-select" id="crmFStage" onchange="const r=document.getElementById('crmFTempRow');if(r)r.style.display=(CRM_PROSPECT_ACTIVE.includes(this.value)||this.value==='Prospecting On Hold')?'':'none';crmNewTouchHint()">${stageOptions}</select></div>
       <div class="crm-form-row"><label>Market</label><select class="crm-form-select" id="crmFMarket">${marketOptions}</select></div>
       <div class="crm-form-row"><label>Estimate Value ($)</label><input class="crm-form-input" id="crmFValue" type="number" min="0" step="1" value="${deal && deal.value != null ? deal.value : ''}" placeholder="Optional"></div>
     </div>
@@ -5585,7 +5602,9 @@ function openCrmDealModal(id, presetStage) {
       <div class="crm-form-row"><label>Phone</label><input class="crm-form-input" id="crmFPhone" value="${crmEsc(deal ? deal.contact_phone || '' : '')}" inputmode="tel" autocomplete="off"></div>
       <div class="crm-form-row"><label>Email</label><input class="crm-form-input" id="crmFEmail" type="email" value="${crmEsc(deal ? deal.contact_email || '' : '')}" autocomplete="off"></div>
     </div>
-    ${isEdit ? `<div class="crm-form-row"><label>Log a touch <span style="font-weight:400;color:var(--text-muted);">(one tap, same as the buttons on the card — saved to Activity right away)</span></label><div class="crm-touch-row" id="crmTouchRow">${crmTouchRowHtml(deal)}</div></div>` : ''}
+    ${isEdit ? `<div class="crm-form-row"><label>Log a touch <span style="font-weight:400;color:var(--text-muted);">(one tap, same as the buttons on the card — saved to Activity right away)</span></label><div class="crm-touch-row" id="crmTouchRow">${crmTouchRowHtml(deal)}</div></div>` : `<div class="crm-form-row"><label>Already reached out? <span style="font-weight:400;color:var(--text-muted);">(optional — pick one and it's logged when you save, same as the buttons on the card)</span></label>
+      <div class="crm-touch-row" id="crmNewTouchRow">${['call', 'email', 'visit'].map(k => `<button type="button" class="crm-touch-btn" data-k="${k}" aria-pressed="false" onclick="crmNewTouchPick('${k}')">${CRM_QSVG[k]}<span>${k === 'call' ? 'Call' : k === 'email' ? 'Email' : 'Drop by'}</span></button>`).join('')}<span class="crm-touch-hint" id="crmNewTouchHint"></span></div>
+      <input class="crm-form-input" id="crmNewTouchNote" placeholder="What happened? (optional)" maxlength="1000" style="display:none;margin-top:8px;"></div>`}
     <div class="crm-form-row"><label>Notes</label><textarea class="crm-form-textarea" id="crmFNotes" placeholder="Optional">${crmEsc(deal ? deal.notes || '' : '')}</textarea></div>
     <div class="crm-form-error" id="crmFormError" style="display:none;"></div>
     ${isEdit ? `<div class="crm-form-row">
@@ -5686,6 +5705,18 @@ async function crmSaveCurrentDeal() {
       const position = target.length ? Math.max(...target.map(d => d.position)) + 1 : 0;
       const created = await crmCreateDeal({ name, stage, market, reps, value, due_date: dueDate, due_time: dueTime, due_complete: dueComplete, next_followup_date: nextFollowupDate, notes, contact_name, contact_phone, contact_email, temperature, position, last_activity_at: nowIso });
       await crmLogActivity(created.id, 'created', `Deal created in ${stage}${reps.length ? ' — assigned to ' + reps.join(', ') : ''}`);
+      if (crmNewTouch && created && created.id) {
+        const kind = crmNewTouch, tnote = ((document.getElementById('crmNewTouchNote') || {}).value || '').trim();
+        crmNewTouch = null;
+        if (!crmDeals.some(x => x.id === created.id)) crmDeals.push(created);
+        const mode = crmTouchMode(created);
+        closeCrmStageModal();
+        if (mode === 'permit') await crmPermitTouch(created.id, kind, tnote);
+        else if (mode === 'est') await crmEstQuick(created.id, kind, null, tnote, CRM_EST_FOLLOWUP_DAYS);
+        else if (mode === 'log') await crmLogTouch(created.id, kind, tnote);
+        else await crmQuickTouch(created.id, kind, null, tnote, temperature);
+        return;
+      }
     }
     closeCrmStageModal();
     await renderCrmTab();

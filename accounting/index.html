@@ -550,7 +550,7 @@ function renderReview() {
       ${n.status === 'answered' ? '' : `<div style="display:flex;flex-direction:column;gap:6px"><button class="btn sm good" data-note="${n.id}" data-st="done">Done</button><button class="btn sm" data-note="${n.id}" data-st="dismissed">Dismiss</button></div>`}</div>`);
     html += `</div></details>`;
   }
-  html += cashSection(true);
+  const depH = depSection(true); html += depH + cashSection(true); // GM over/short sits above cash deposits missing (Pranav 2026-12-24)
   // company board
   html += `<div class="board">`; let grp = '';
   stats.forEach(s => {
@@ -558,7 +558,7 @@ function renderReview() {
     const late = bankLate(s.i, s.lastRun); const hot = s.bank || s.q || s.cash, cls = (s.rev && !s.open ? 'done' : hot ? 'hot' : s.open ? 'has' : s.rev ? 'done' : '') + (late && !hot ? ' late' : '');
     const bankAge = s.lastRun ? Math.floor((Date.now() - new Date(s.lastRun)) / 86400000) : null;
     html += `<button class="tile ${cls}${String(s.i) === S.company ? ' sel' : ''}" data-co="${s.i}"${late ? ` title="Bank not updated since its scheduled day (${late})"` : ''}><span class="nm">${esc(tileName(s.i)[0])}<span class="sub">${esc(tileName(s.i)[1])}</span></span><span class="ct">
-      ${s.cash ? `<span class="r">${s.cash > 1 ? s.cash + ' stores ' : ''}cash late</span>` : ''}${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} deposit issue${s.dep > 1 ? 's' : ''}</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
+      ${s.cash ? `<span class="r">${s.cash > 1 ? s.cash + ' stores ' : ''}cash missing</span>` : ''}${s.bank ? `<span class="r">${s.bank} recon</span>` : ''}${s.q ? `<span class="r">${s.q} question${s.q > 1 ? 's' : ''}</span>` : ''}${s.alerts ? `<span class="a">${s.alerts} missing</span>` : ''}${s.links ? `<span class="a">${s.links} link</span>` : ''}${s.bills ? `<span class="b">${s.bills} to record</span>` : ''}${s.dep ? `<span class="r">${s.dep} deposit issue${s.dep > 1 ? 's' : ''}</span>` : ''}${s.gm ? `<span>${s.gm} waiting on GM</span>` : ''}${late ? '<span class="a">bank late</span>' : ''}${!s.open && !s.gm && !late ? '<span>clear</span>' : ''}</span>
       <span class="ft">${s.rev ? `<b style="color:var(--green)">✓ ${new Date(s.rev.reviewed_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} ${esc(firstName(s.rev.reviewed_email))}</b>` : 'Not reviewed'} · bank ${bankAge === null ? '—' : bankAge === 0 ? 'today' : bankAge + 'd'}</span></button>`;
   });
   html += `</div>`;
@@ -605,7 +605,7 @@ function renderReview() {
     if (sec.id === 'bank') { html += gmSection(gmList, true); gmDone = true; }
   });
   if (!gmDone) html += gmSection(gmList, true);
-  const depH = depSection(true); if (depH) { html += depH; any = true; }
+  if (depH) any = true;
   const waiting = rows.filter(r => r.ord === 4).length;
   if (!any) html += `<div class="card"><h2>${sel === null ? 'Nothing open anywhere 🎉' : 'Nothing open for this company 🎉'}</h2><p class="hint">${sel !== null && !(st && st.rev) ? 'Click “Mark reviewed for today” above to sign it off.' : 'New invoices show up within about 15 minutes of arriving.'}</p></div>`;
   if (waiting) html += `<p class="small muted">${waiting} answered question(s) waiting for Claude’s next routing pass — nothing to do.</p>`;
@@ -871,7 +871,7 @@ function renderBank() {
   let html = `<div class="note info">Claude compares each Wells Fargo account with that company's QuickBooks check register when Pranav runs it (he signs in to Wells Fargo, then asks Claude to “clear the bank”). Matching entries are marked cleared in QuickBooks; anything below needs a look.</div>`;
   html += `<div class="kpis">${Object.entries(KIND).map(([k, [t, c]]) => `<div class="kpi ${open.filter(x => x.kind === k).length ? c : ''}"><div class="l">${t}</div><div class="v">${open.filter(x => x.kind === k).length}</div></div>`).join('')}
     <div class="kpi credit"><div class="l">Last run</div><div class="v" style="font-size:18px">${runs[0] ? fmtDT(runs[0].run_at) : '—'}</div><div class="s">${Object.keys(latest).length} account(s)</div></div></div>`;
-  html += cashSection(false);
+  const depB = depSection(false); html += depB + cashSection(false);
   html += `<div id="amexAlert"></div>`;
   if (open.length) {
     html += `<div class="card"><h2>Needs a look (${open.length})</h2><p class="hint">Click <b>Resolve</b> on a row: either tell Claude what to do (<b>Resolve – Claude does it</b> — for cash deposits enter the amount the GM confirmed) and Claude fixes it in QuickBooks on its next run, or say what you already fixed.</p><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Issue</th><th>Date</th><th>Description</th><th class="n">Amount</th><th>Detail</th><th></th></tr></thead><tbody>`;
@@ -885,7 +885,6 @@ function renderBank() {
     html += `</tbody></table></div></div>`;
   }
   const gmB = items.filter(x => x.status === 'waiting_gm'); html += gmSection(gmB, false);
-  const depB = depSection(false); html += depB;
   if (!open.length && !pend.length && !gmB.length && !depB) html += `<div class="card"><h2>Nothing open</h2><p class="hint">${runs.length ? 'Every flagged item has been resolved.' : 'No bank clearing has been run yet.'}</p></div>`;
   if (Object.keys(latest).length) {
     html += `<div class="card"><h2>Latest run per account</h2><div class="scroll"><table class="tbl"><thead><tr><th>Company</th><th>Account</th><th>When</th><th>Period</th><th class="n">Bank txns</th><th class="n">Newly cleared</th><th class="n">Already cleared</th><th class="n">Flagged</th></tr></thead><tbody>`;

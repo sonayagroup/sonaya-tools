@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.24c -->
+<!-- v2026.12.24d -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -163,6 +163,16 @@ body {
 .control-select:focus, .control-input:focus {
   outline: 2px solid var(--cat-1); outline-offset: 1px;
 }
+/* Dropdowns: one consistent chevron, inset from the right edge, with room so text never runs under it */
+select:not([multiple]):not([size]) {
+  -webkit-appearance: none; -moz-appearance: none; appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%236b7280' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important; background-position: right 12px center !important; background-size: 12px 8px !important;
+  padding-right: 36px !important; text-overflow: ellipsis; cursor: pointer;
+}
+select::-ms-expand { display: none; }
+select.crm-status-select, select.crm-user-select { padding-right: 26px !important; background-position: right 8px center !important; background-size: 10px 7px !important; }
+select.crm-status-select.s-called, select.crm-status-select.s-interested, select.crm-status-select.s-email_sent { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important; }
 .view-toggle { display: flex; border: 1px solid var(--gridline); border-radius: var(--radius-sm); overflow: hidden; }
 .view-toggle button {
   background: var(--surface-card); border: none;
@@ -190,7 +200,8 @@ body {
   text-transform: uppercase; letter-spacing: 0.5px;
   margin-bottom: 4px;
 }
-.kpi-tile .kpi-value { font-size: 26px; font-weight: 600; line-height: 1.2; }
+.kpi-tile { min-width: 0; container-type: inline-size; }
+.kpi-tile .kpi-value { font-size: clamp(18px, 12cqi, 26px); font-weight: 600; line-height: 1.2; white-space: nowrap; }
 .kpi-tile .kpi-delta {
   font-size: 13px; font-weight: 500; margin-top: 2px;
   display: flex; align-items: center; gap: 4px;
@@ -2583,7 +2594,7 @@ body.tr-lock { overflow: hidden; }
     </div>
     <div style="display:flex;gap:12px;align-items:center;margin-bottom:20px;flex-wrap:wrap;">
       <label style="font-size:13px;font-weight:600;">Store:</label>
-      <select id="finStorePicker" class="date-picker" style="min-width:180px;">
+      <select id="finStorePicker" class="control-select" style="min-width:180px;">
         <option value="all">All Stores (Portfolio)</option>
       </select>
       <label style="font-size:13px;font-weight:600;margin-left:8px;">Period:</label>
@@ -2593,10 +2604,10 @@ body.tr-lock { overflow: hidden; }
         <button data-period="month">Month</button>
       </div>
       <span id="finMonthPickerWrap" style="display:none;">
-        <select id="finMonthPicker" class="date-picker" style="min-width:140px;"></select>
+        <select id="finMonthPicker" class="control-select" style="min-width:140px;"></select>
       </span>
       <span id="finQuarterPickerWrap" style="display:none;">
-        <select id="finQuarterPicker" class="date-picker" style="min-width:140px;">
+        <select id="finQuarterPicker" class="control-select" style="min-width:140px;">
           <option value="Q1">Q1 (Jan–Mar)</option>
           <option value="Q2">Q2 (Apr–Jun)</option>
           <option value="Q3" selected>Q3 (Jul–Sep)</option>
@@ -2764,7 +2775,7 @@ body.tr-lock { overflow: hidden; }
       </div>
       <div class="tr-ctrls">
         <select id="trStore" class="control-select" aria-label="Store"></select>
-        <button class="tr-btn tr-ghost" id="trGuide">? How to use</button>
+        <button class="tr-btn tr-ghost" id="trGuide">Take the Tour</button>
         <button class="tr-btn tr-primary" id="trAdd">+ New hire</button>
       </div>
     </div>
@@ -14343,7 +14354,8 @@ async function init() {
 
   const weeks = generateWeekOptions();
   state.opsWeek = weeks[0];
-  state.foodWeek = weeks[0];
+  // Food reports arrive a day or two after the week closes: open on the newest week that has reports
+  state.foodWeek = weeks.find(w => { const k = foodWeekKey(dataStore.realFoodCost, w); return dataStore.realFoodCost[k] && dataStore.realFoodCost[k].length; }) || weeks[0];
   ['opsWeek', 'foodWeek'].forEach(id => {
     const sel = document.getElementById(id);
     sel.innerHTML = weeks.map(w => {
@@ -14354,6 +14366,7 @@ async function init() {
       return `<option value="${w}">${label}</option>`;
     }).join('');
   });
+  document.getElementById('foodWeek').value = state.foodWeek;
 
   // Initialize month picker with the month of the latest available data
   const latestDateForMonth = getLatestRealDate();
@@ -21145,7 +21158,7 @@ const TR_Practice = (function () {
     renderDrawer();
   }
   function setText() {
-    const map = { trGuide: t('? How to use', '? Cómo usar'), trTitle: t('Training & Onboarding', 'Entrenamiento e integración'), trLede: t('New-hire setup, the interactive onboarding course, station training, greeting certification and Superfan leadership — all in one place.', 'Alta de nuevos empleados, curso interactivo de integración, entrenamiento por estación, certificación de saludo y liderazgo Superfan, todo en un lugar.'),  trNavHires: t('New hires', 'Nuevos empleados'), trNavMgr: t('Manager track', 'Ruta de gerentes'), trNavKit: t('Superfan toolkit', 'Herramientas Superfan'), trNavPrac: t('Practice', 'Práctica') };
+    const map = { trGuide: t('Take the Tour', 'Hacer el recorrido'), trTitle: t('Training & Onboarding', 'Entrenamiento e integración'), trLede: t('New-hire setup, the interactive onboarding course, station training, greeting certification and Superfan leadership — all in one place.', 'Alta de nuevos empleados, curso interactivo de integración, entrenamiento por estación, certificación de saludo y liderazgo Superfan, todo en un lugar.'),  trNavHires: t('New hires', 'Nuevos empleados'), trNavMgr: t('Manager track', 'Ruta de gerentes'), trNavKit: t('Superfan toolkit', 'Herramientas Superfan'), trNavPrac: t('Practice', 'Práctica') };
     Object.keys(map).forEach(k => { const el = $(k); if (el) el.textContent = map[k]; });
   }
 
@@ -21657,7 +21670,7 @@ const TR_Guide = (function () {
       { sel: '#trDrawer .tr-dr-foot', h: t('11 · Finish or archive', '11 · Terminar o archivar'), p: t('When every step is done, mark training complete. If someone leaves, use Remove from list (archive).', 'Cuando todo esté listo, marque el entrenamiento como completo. Si alguien se va, use Quitar de la lista (archivar).') },
       { go: () => closeDrawer(), sel: '.tab-btn[data-tab="training"]', h: t('12 · You’ll be reminded', '12 · Se le recordará'), p: t('The red badge on Training counts check-ins and follow-ups due. You’ll also get an email on the day they’re due, plus permits expiring in 30 days.', 'La insignia roja en Entrenamiento cuenta revisiones y seguimientos pendientes. También recibe un correo el día que vencen, y de permisos que vencen en 30 días.') },
       { sel: '.tr-nav button[data-v="practice"]', h: t('Practice any time', 'Practique cuando quiera'), p: t('Practice has the greeting simulator, “What would you do?” scenarios and Complete the bag. Pick the team member first so their scores save to their record.', 'Práctica tiene el simulador de saludo, los escenarios “¿Qué haría?” y Complete la bolsa. Elija primero al empleado para que se guarden sus resultados.') },
-      { sel: null, h: t('That’s it!', '¡Eso es todo!'), p: t('Keep clicking around the demo people, or tap End demo at the top to go back to your real team. Reopen this guide any time with “? How to use”.', 'Siga explorando con las personas demo, o toque Terminar demo arriba para volver a su equipo real. Abra esta guía cuando quiera con “? Cómo usar”.') }
+      { sel: null, h: t('That’s it!', '¡Eso es todo!'), p: t('Keep clicking around the demo people, or tap End demo at the top to go back to your real team. Reopen this guide any time with “Take the Tour”.', 'Siga explorando con las personas demo, o toque Terminar demo arriba para volver a su equipo real. Abra esta guía cuando quiera con “Hacer el recorrido”.') }
     ],
     dm: () => [
       { go: () => { closeDrawer(); demo('hires'); }, sel: '#trStore', h: t('1 · Pick a store or see them all', '1 · Elija una tienda o véalas todas'), p: t('Everything on this page follows this filter. Demo people are added so you can try things safely — nothing is saved.', 'Todo en esta página sigue este filtro. Se agregan personas demo para practicar sin riesgo; nada se guarda.') },
@@ -21669,7 +21682,7 @@ const TR_Guide = (function () {
       { go: () => { closeDrawer(); view('practice'); }, sel: '.tr-nav button[data-v="practice"]', h: t('7 · Practice games', '7 · Juegos de práctica'), p: t('Greeting simulator (listens to the voice and scores speed, words, upsell and close), “What would you do?” scenarios and Complete the bag. Weak scores create a follow-up automatically.', 'Simulador de saludo (escucha la voz y califica rapidez, palabras, ofrecimiento y cierre), escenarios “¿Qué haría?” y Complete la bolsa. Resultados bajos crean un seguimiento automático.') },
       { go: () => view('toolkit'), sel: '.tr-nav button[data-v="toolkit"]', h: t('8 · Superfan toolkit', '8 · Herramientas Superfan'), p: t('The Core 5, role-play cards, the 10-minute huddle and coaching steps — ready to use in a store visit.', 'Los Core 5, tarjetas de práctica, la reunión de 10 minutos y los pasos para corregir, listos para una visita.') },
       { go: () => view('hires'), sel: null, h: t('9 · Emails you’ll get', '9 · Correos que recibirá'), p: t('Your daily dashboard email now lists Food Handler permits expiring within 30 days and new-hire training that’s due or late. Each GM gets their own store’s list.', 'Su correo diario ahora incluye permisos que vencen en 30 días y entrenamiento pendiente o atrasado. Cada GM recibe la lista de su tienda.') },
-      { sel: null, h: t('All set', 'Listo'), p: t('Keep exploring with the demo people, or tap End demo at the top. Reopen this guide any time with “? How to use”.', 'Siga explorando con las personas demo, o toque Terminar demo arriba. Abra esta guía cuando quiera con “? Cómo usar”.') }
+      { sel: null, h: t('All set', 'Listo'), p: t('Keep exploring with the demo people, or tap End demo at the top. Reopen this guide any time with “Take the Tour”.', 'Siga explorando con las personas demo, o toque Terminar demo arriba. Abra esta guía cuando quiera con “Hacer el recorrido”.') }
     ]
   };
 

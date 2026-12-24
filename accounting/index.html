@@ -313,7 +313,7 @@ async function boot() {
 }
 
 async function loadAll() {
-  const [t, p, l, r, i, s, h, rv, cn, dp, cs] = await Promise.all([
+  const [t, p, l, r, i, s, h, rv, cn, dp, cs, cc] = await Promise.all([
     sb.from('acct_todo').select('*').order('ord').order('due', { nullsFirst: false }),
     sb.from('acct_actions').select('key,done,answer,created_email,created_at,applied_at').or('applied_at.is.null,done.eq.true'),
     sb.from('acct_log').select('*').order('logged_at', { ascending: false }).limit(800),
@@ -325,8 +325,9 @@ async function loadAll() {
     sb.from('acct_claude_notes').select('*').order('created_at', { ascending: false }).limit(300),
     sb.from('dt_deposit_check').select('*').or('status.eq.open,status.eq.linked,checklist_date.gte.' + new Date(Date.now() - 45 * 86400000).toISOString().slice(0, 10)).order('business_date', { ascending: true }).limit(1500),
     sb.from('acct_cash_status').select('*'),
+    sb.from('acct_cash_cleared').select('*').order('sales_day', { ascending: false }).limit(500),
   ]);
-  S.cash = (cs && !cs.error && cs.data) || []; S.cashOk = !(cs && cs.error);
+  S.cash = (cs && !cs.error && cs.data) || []; S.cashOk = !(cs && cs.error); S.cashClr = (cc && !cc.error && cc.data) || [];
   S.dep = (dp && !dp.error && dp.data) || []; S.depOk = !(dp && dp.error);
   S.todo = t.data || []; S.log = l.data || []; S.runs = r.data || []; S.items = i.data || []; S.sync = s.data; S.hist = h.data || []; S.reviewsOk = !rv.error; S.reviews = rv.data || []; S.notes = cn.data || [];
   S.pending = {}; (p.data || []).forEach(a => { S.pending[a.key] = a; });
@@ -373,7 +374,7 @@ function render() {
   $('histSw').classList.toggle('hidden', S.tab !== 'hist');
   $('histSw').querySelectorAll('[data-hv]').forEach(b => b.classList.toggle('on', b.dataset.hv === (S.hv === 'invoices' ? 'invoices' : 'activity')));
   if (S.tab === 'cam') { window.CamModule && CamModule.open(); return; } else { window.CamModule && CamModule.close(); $('syncFoot').classList.remove('hidden'); }
-  const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + cashLate().length;
+  const open = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + cashList().length;
   $('todoCount').textContent = open; $('todoCount').classList.toggle('hidden', !open);
   const bopen = S.items.filter(x => x.status === 'open' && x.kind !== 'cleared' && x.kind !== 'note').length;
   $('bankCount').textContent = bopen; $('bankCount').classList.toggle('hidden', !bopen);
@@ -524,8 +525,8 @@ function coStats(i) {
   const bank = mine(S.items).filter(x => x.status === 'open' && KIND[x.kind]); const gm = mine(S.items).filter(x => x.status === 'waiting_gm').length;
   const runs = mine(S.runs); const lastRun = runs[0] ? runs[0].run_at : null;
   const rev = S.reviews.find(r => r.review_date === todayDen() && coList(r.company).includes(i));
-  const cash = mine(cashLate()).length;
-  const dep = i === DT_IDX ? (S.dep || []).filter(x => x.status === 'open').length + depMissing().length : 0;
+  const cash = mine(cashList()).length;
+  const dep = i === DT_IDX ? (S.dep || []).filter(x => x.status === 'open').length : 0;
   return { dep, cash, q: td.filter(x => x.ord === 1).length, alerts: td.filter(x => x.ord === 5).length, links: td.filter(x => x.ord === 3).length,
     bills: td.filter(x => x.ord === 2).length, bank: bank.length, gm, lastRun, rev, open: td.length + bank.length + dep + cash };
 }
@@ -534,7 +535,7 @@ function renderReview() {
   const stats = COMPANIES.map((c, i) => ({ i, ...coStats(i) }));
   const reviewed = stats.filter(s => s.rev).length, total = COMPANIES.length;
   const sy = S.sync || {}, stale = !sy.last_push || (Date.now() - new Date(sy.last_push)) > 45 * 60000;
-  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length + depMissing().length + cashLate().length;
+  const allOpen = S.todo.filter(x => x.ord !== 4 && !S.pending[x.key]).length + S.items.filter(x => x.status === 'open' && KIND[x.kind]).length + (S.dep || []).filter(x => x.status === 'open').length + cashList().length;
   let html = `<div class="dr-top"><h1>Daily review · ${new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', timeZone: 'America/Denver' })}</h1>
     <div class="prog"><div class="small muted" style="margin-bottom:4px"><b style="color:var(--ink)">${reviewed} of ${total}</b> companies reviewed today · ${allOpen} open item(s)</div><div class="bar"><i style="width:${Math.round(reviewed / total * 100)}%"></i></div></div>
     <span class="chip ${stale ? 'bad' : 'ok'}" title="Invoice script → dashboard sync">${stale ? '⚠ Invoices not synced ' + ago(sy.last_push) : '● Invoices synced ' + ago(sy.last_push)}</span></div>`;
@@ -753,9 +754,9 @@ const depShow = () => S.company === '' || Number(S.company) === DT_IDX;
 const DEP_COVER_SINCE = '2026-12-15'; // first sales day GMs enter deposit amounts for
 const depRange = x => (!x.sales_from || x.sales_from === x.business_date) ? fmtD(x.business_date) : fmtD(x.sales_from) + '–' + fmtD(x.business_date);
 const addDaysISO = (d, n) => { const x = new Date(d + 'T12:00:00'); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
-// sales days (from DEP_COVER_SINCE through 2 days ago) that no GM deposit entry covers, per store
+// sales days (from DEP_COVER_SINCE through 2 days ago) that no GM deposit entry covers AND bank clearing has not found at the bank, per store (Pranav 2026-12-24)
 function depMissing() {
-  const cov = {}; (S.dep || []).forEach(x => { let d = x.sales_from || x.business_date, g = 0; while (d && d <= x.business_date && g++ < 40) { cov[x.store_id + '|' + d] = 1; d = addDaysISO(d, 1); } });
+  const cov = {}; (S.cash || []).forEach(c => (c.banked_dates || []).forEach(d => cov[c.store_no + '|' + d] = 1)); (S.dep || []).forEach(x => { let d = x.sales_from || x.business_date, g = 0; while (d && d <= x.business_date && g++ < 40) { cov[x.store_id + '|' + d] = 1; d = addDaysISO(d, 1); } });
   const end = addDaysISO(todayDen(), -2), out = [];
   Object.keys(DT_STORE).forEach(st => { let d = DEP_COVER_SINCE; while (d <= end) { if (!cov[st + '|' + d]) out.push({ store: st, day: d }); d = addDaysISO(d, 1); } });
   return out;
@@ -765,9 +766,8 @@ function depSection(wrapDetails) {
   const off = (S.dep || []).filter(x => !x.matches && (x.status === 'open' || x.status === 'linked'));
   const open = off.filter(x => x.status === 'open');
   const differs = (S.dep || []).filter(x => x.bank_status === 'differs' && x.status !== 'adjusted');
-  const miss = depMissing();
   const done = (S.dep || []).filter(x => x.status === 'adjusted').sort((a, b) => String(b.adjusted_at).localeCompare(String(a.adjusted_at))).slice(0, 20);
-  if (!off.length && !miss.length && !differs.length && !(done.length && !wrapDetails)) return '';
+  if (!off.length && !differs.length && !(done.length && !wrapDetails)) return '';
   const net = open.reduce((a, x) => a + (x.over_short != null ? Number(x.over_short) : 0), 0);
   let h = '';
   if (off.length) {
@@ -783,46 +783,60 @@ function depSection(wrapDetails) {
   if (differs.length) {
     h += `<div class="note" style="margin-top:10px"><b>GM amount doesn’t match the bank (${differs.length})</b><ul style="margin:6px 0 0">${differs.map(x => `<li>${esc(x.store_id)} ${esc(DT_STORE[x.store_id] || '')} · sales ${depRange(x)}: GM says ${money(x.actual_amount)} deposited, bank shows ${money(x.bank_amount)} on ${fmtD(x.bank_date)} — see the bank item in Bank Clearing.</li>`).join('')}</ul></div>`;
   }
-  if (miss.length) {
-    const byStore = {}; miss.forEach(m => (byStore[m.store] = byStore[m.store] || []).push(m.day));
-    h += `<div class="note" style="margin-top:10px"><b>No deposit entered yet (${miss.length} sales day${miss.length > 1 ? 's' : ''})</b><ul style="margin:6px 0 0">${Object.keys(byStore).map(st => `<li><b>${esc(st)}</b> ${esc(DT_STORE[st] || '')}: ${byStore[st].map(fmtD).join(', ')}</li>`).join('')}</ul><div class="small muted" style="margin-top:4px">The GM hasn’t entered a deposit covering these days on the checklist. Ask the GM, or check the bank for a late or combined deposit.</div></div>`;
-  }
-  if (!off.length && !miss.length && !differs.length) h += `<p class="hint">Nothing waiting. GMs enter the POS and deposited amounts on their daily checklist; any difference shows up here.</p>`;
+  if (!off.length && !differs.length) h += `<p class="hint">Nothing waiting. GMs enter the POS and deposited amounts on their daily checklist; any difference shows up here.</p>`;
   if (done.length && !wrapDetails) h += `<details class="notes"><summary>Recently adjusted (${done.length})</summary><ul>${done.map(x => `<li>${esc(x.store_id)} ${esc(DT_STORE[x.store_id] || '')} · ${depRange(x)} · ${x.over_short != null ? (Number(x.over_short) < 0 ? 'short ' : 'over ') + money(Math.abs(x.over_short)) : money(x.actual_amount)} <span class="muted">(${esc(/Bank clearing/.test(x.adjusted_by || '') ? 'bank clearing' : firstName(x.adjusted_by || ''))} ${fmtD(x.adjusted_at)})</span>${x.bank_item_id ? '' : ` <button class="btn sm" data-depundo="${x.id}">Undo</button>`}</li>`).join('')}</ul></details>`;
-  const why = 'over/short deposits to book, and sales days with no deposit entered';
-  const n = open.length + miss.length;
+  const why = 'over/short deposits to book';
+  const n = open.length;
   return wrapDetails ? `<details class="sec amber" data-key="dep" open><summary>Del Taco deposits from GMs <span class="n">${n}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
     : `<div class="card"><h2>Del Taco deposits from GMs (${n})</h2><p class="hint">From the “Deposit to Bank &amp; Matches POS” item on the GM checklist — GMs enter the POS and deposited amount for every deposit. When bank clearing flags a Del Taco cash deposit, it’s matched to these automatically, so there’s no need to email the GM.</p>${h}</div>`;
 }
-// ----- Cash deposits running late (Great Clips + Del Taco) — Pranav 2026-12-23: alert when a store is MORE THAN 5 days behind -----
-// acct_cash_status is written by Claude on each bank clearing run (cash_deposits.py). Days behind = last bank day checked − oldest sales day not at the bank.
+// ----- Cash deposits missing (Great Clips + Del Taco) - ONE list for the whole page (Pranav 2026-12-24: one line per store, each missing day, no totals, can be cleared) -----
+// acct_cash_status is written by Claude on each bank clearing run (cash_deposits.py): open_list = sales days not at the bank with amounts, banked_dates = days found at the bank.
+// Great Clips: listed at 5 days behind, red when MORE THAN 5 (Pranav 2026-12-23). Del Taco: also any sales day 2+ days old with no GM deposit entry and nothing at the bank.
 // T or C (1357) banks at Citizens Bank, which Claude can't see, so it uses the GM's deposit entries on the daily checklist.
 const CASH_LIMIT = 5;
 const dayDiff = (a, b) => Math.round((new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000);
-function cashRows() {
-  const out = (S.cash || []).filter(x => x.oldest_open).map(x => ({ ...x, behind: dayDiff(x.bank_through, x.oldest_open), src: 'bank' }));
-  if (S.depOk) { const m = depMissing().filter(x => x.store === '1357').map(x => x.day).sort(); const end = addDaysISO(todayDen(), -1);
-    if (m.length) out.push({ store_no: '1357', brand: 'Del Taco', company: COMPANIES[DT_IDX][0], store_name: DT_STORE['1357'], bank_through: end, oldest_open: m[0], open_days: m.length, open_total: null, last_deposited: null, behind: dayDiff(end, m[0]), src: 'gm' }); }
-  return out.sort((a, b) => b.behind - a.behind);
+const cashKey = (st, d) => st + '|' + d;
+function cashList() {
+  const clr = new Set((S.cashClr || []).map(x => cashKey(x.store_no, x.sales_day))), end = addDaysISO(todayDen(), -2), by = {};
+  const put = (x, day, amt) => { const o = by[x.store_no] = by[x.store_no] || { ...x, days: {} }; if (o.days[day] == null) o.days[day] = amt == null ? '' : amt; };
+  (S.cash || []).forEach(x => { const left = (x.open_list || []).filter(o => o.d <= end && !clr.has(cashKey(x.store_no, o.d)));
+    if (left.length && dayDiff(x.bank_through, left.map(o => o.d).sort()[0]) >= CASH_LIMIT) left.forEach(o => put({ ...x, src: 'bank' }, o.d, o.a)); });
+  if (S.depOk && S.cashOk) depMissing().filter(m => !clr.has(cashKey(m.store, m.day))).forEach(m => { const c = (S.cash || []).find(x => x.store_no === m.store), o = c && (c.open_list || []).find(y => y.d === m.day);
+    put(c ? { ...c, src: 'bank' } : { store_no: m.store, brand: 'Del Taco', company: COMPANIES[DT_IDX][0], store_name: DT_STORE[m.store], bank_through: addDaysISO(todayDen(), -1), src: 'gm' }, m.day, o ? o.a : null); });
+  return Object.values(by).map(x => { const list = Object.keys(x.days).sort().map(d => ({ d, a: x.days[d] })); return { ...x, list, behind: dayDiff(x.bank_through, list[0].d) }; })
+    .sort((a, b) => b.behind - a.behind || String(a.store_no).localeCompare(String(b.store_no)));
 }
-const cashLate = () => cashRows().filter(x => x.behind > CASH_LIMIT);
 function cashSection(wrapDetails) {
-  const all = byCo(cashRows()), late = all.filter(x => x.behind > CASH_LIMIT), near = all.filter(x => x.behind === CASH_LIMIT);
-  const upd = (S.cash || []).map(x => x.updated_at).sort().pop(), old = upd && (Date.now() - new Date(upd)) > 4 * 86400000;
   if (!S.cashOk) return '<div class="note">The cash deposit check couldn’t load. Refresh the page; if it stays, tell Pranav.</div>';
-  if (!late.length && !near.length && !(old && S.company === '')) return '';
+  const all = byCo(cashList()), late = all.filter(x => x.behind > CASH_LIMIT);
+  const upd = (S.cash || []).map(x => x.updated_at).sort().pop(), old = upd && (Date.now() - new Date(upd)) > 4 * 86400000;
+  const cleared = wrapDetails ? [] : (S.cashClr || []).filter(x => x.sales_day >= addDaysISO(todayDen(), -30));
+  if (!all.length && !cleared.length && !(old && S.company === '')) return '';
   let h = '';
-  if (late.length) {
-    h += `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th class="n">Days behind</th><th>Cash not deposited since</th><th class="n">Sales days</th><th class="n">Amount</th><th>Last sales day deposited</th><th>Checked through</th></tr></thead><tbody>`;
-    late.forEach(x => h += `<tr><td><b>${esc(x.store_no)}</b> ${esc(x.store_name)}<div class="muted small">${esc(x.brand)}</div></td><td class="n" style="font-weight:700;color:#B00020">${x.behind}</td><td class="nw">${fmtD(x.oldest_open)}</td><td class="n">${x.open_days}</td><td class="n">${x.open_total == null ? '—' : money(x.open_total)}</td><td class="nw">${x.last_deposited ? fmtD(x.last_deposited) : '—'}</td><td class="small">${x.src === 'gm' ? 'GM checklist (Citizens Bank)' : 'Wells Fargo ' + fmtD(x.bank_through)}</td></tr>`);
-    h += `</tbody></table></div><p class="small muted" style="margin:6px 0 0">Call the store, find out where the cash is, and get it to the bank. A store drops off this list by itself once Claude sees the deposits at the bank.</p>`;
+  if (all.length) {
+    h += `<div class="scroll"><table class="tbl"><thead><tr><th>Store</th><th>Sales days with no deposit</th><th></th></tr></thead><tbody>`;
+    all.forEach(x => h += `<tr><td class="nw"><b>${esc(x.store_no)}</b> ${esc(x.store_name)}<div class="muted small">${esc(x.brand)}${x.src === 'gm' ? ' · from the GM checklist' : ''}${x.behind > CASH_LIMIT ? ` · <b style="color:#B00020">${x.behind} days behind</b>` : ''}</div></td>
+      <td class="nt"><div style="display:flex;flex-wrap:wrap;gap:6px">${x.list.map(o => `<span class="pill review" style="display:inline-flex;align-items:center;gap:6px;white-space:nowrap">${fmtD(o.d)}${o.a === '' ? '' : ' · ' + money(o.a)}<button class="btn sm" style="padding:0 6px;min-height:0" data-cashclr="${esc(x.store_no)}|${o.d}|${o.a}" title="Clear ${fmtD(o.d)} from this list" aria-label="Clear ${esc(x.store_no)} ${fmtD(o.d)}">✕</button></span>`).join('')}</div></td>
+      <td><div class="rowacts"><button class="btn sm" data-cashclr="${x.list.map(o => `${esc(x.store_no)}|${o.d}|${o.a}`).join(',')}">Clear store</button></div></td></tr>`);
+    h += `</tbody></table></div><p class="small muted" style="margin:6px 0 0">A day drops off by itself once the deposit reaches the bank. Clear a day if you know where the cash is and don’t need the reminder. Wells Fargo checked through ${fmtD((S.cash || []).map(x => x.bank_through).sort().pop())}.</p>`;
   }
-  if (near.length) h += `<div class="note" style="margin-top:10px"><b>At ${CASH_LIMIT} days — late if not deposited next:</b> ${near.map(x => `${esc(x.store_no)} ${esc(x.store_name)} (since ${fmtD(x.oldest_open)}${x.open_total == null ? '' : ', ' + money(x.open_total)})`).join(' · ')}</div>`;
+  if (cleared.length) h += `<details class="notes"><summary>Cleared by hand (${cleared.length})</summary><ul>${cleared.map(x => `<li>${esc(x.store_no)} · ${fmtD(x.sales_day)} <span class="muted">(${esc(firstName(x.cleared_email || ''))} ${fmtD(x.cleared_at)})</span> <button class="btn sm" data-cashundo="${esc(x.store_no)}|${x.sales_day}">Undo</button></li>`).join('')}</ul></details>`;
   if (old) h += `<div class="note" style="margin-top:10px">This check was last updated ${fmtDT(upd)}. It updates when Claude clears the bank.</div>`;
-  const why = `Great Clips and Del Taco stores more than ${CASH_LIMIT} days behind on cash deposits`;
-  return wrapDetails ? `<details class="sec ${late.length ? 'red' : 'amber'}" data-key="cash" open><summary>Cash deposits late <span class="n">${late.length}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
-    : `<div class="card"><h2>Cash deposits late (${late.length})</h2><p class="hint">${why}.</p>${h}</div>`;
+  const why = 'cash sales not at the bank yet, by store and day';
+  return wrapDetails ? `<details class="sec ${late.length ? 'red' : 'amber'}" data-key="cash" open><summary>Cash deposits missing <span class="n">${all.length}</span><span class="why">${why}</span></summary><div class="secbody">${h}</div></details>`
+    : `<div class="card"><h2>Cash deposits missing (${all.length})</h2><p class="hint">${why}.</p>${h}</div>`;
 }
+async function cashClear(list) {
+  const rows = list.split(',').map(k => { const [store_no, sales_day, a] = k.split('|'); return { store_no, sales_day, amount: a ? Number(a) : null, cleared_by: S.me.user_id, cleared_email: S.me.email }; });
+  const { error } = await sb.from('acct_cash_cleared').upsert(rows, { onConflict: 'store_no,sales_day', ignoreDuplicates: true });
+  if (error) return toast('Couldn’t save: ' + error.message, 5000);
+  await loadAll(); render(); toast(rows.length > 1 ? `${rows.length} days cleared` : 'Cleared');
+}
+async function cashUndo(k) { const [st, d] = k.split('|');
+  const { error } = await sb.from('acct_cash_cleared').delete().eq('store_no', st).eq('sales_day', d);
+  if (error) return toast('Couldn’t save: ' + error.message, 5000);
+  await loadAll(); render(); toast('Back on the list'); }
 async function depSet(id, adjusted) {
   const upd = adjusted ? { status: 'adjusted', adjusted_by: S.me.email, adjusted_at: new Date().toISOString() } : { status: 'open', adjusted_by: null, adjusted_at: null };
   const { error } = await sb.from('dt_deposit_check').update(upd).eq('id', id);
@@ -830,6 +844,8 @@ async function depSet(id, adjusted) {
   await loadAll(); render(); toast(adjusted ? 'Marked adjusted' : 'Moved back to open');
 }
 function wireDep(root) {
+  root.querySelectorAll('[data-cashclr]').forEach(b => b.onclick = () => { b.disabled = true; cashClear(b.dataset.cashclr); });
+  root.querySelectorAll('[data-cashundo]').forEach(b => b.onclick = () => cashUndo(b.dataset.cashundo));
   root.querySelectorAll('[data-depadj]').forEach(b => b.onclick = () => { b.disabled = true; depSet(b.dataset.depadj, true); });
   root.querySelectorAll('[data-depundo]').forEach(b => b.onclick = () => depSet(b.dataset.depundo, false));
   root.querySelectorAll('details.sec[data-key="dep"] .clip').forEach(c => c.onclick = () => c.classList.toggle('open'));

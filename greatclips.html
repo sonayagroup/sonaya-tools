@@ -7440,7 +7440,7 @@ const INV_HOWTO='<details class="inv-howto"><summary>📏 How to count</summary>
 const INV_SECS=[
   {k:"office",t:"Office Supplies",items:[
     {k:"toner",n:"Toner",v:"staples",model:"toner"},{k:"drum",n:"Drum",v:"staples",model:"drum"},
-    {k:"ink",n:"Ink",v:"amazon",free:"Color & model #"},
+    {k:"ink",n:"Ink",v:"amazon",model:"ink",free:"Color(s) needed"},
     {k:"env_clasp",n:"9x12 clasp envelopes",v:"sams",id:"7874224716"},{k:"env_std",n:"Standard white envelopes",v:"sams",id:"7874224722"},
     {k:"postit",n:"Post-It notes",v:"amazon"},{k:"staples",n:"Staples",v:"staples"},{k:"stapler",n:"Stapler",v:"sams",id:"16258861820"},
     {k:"markers",n:"Dry erase markers",v:"sams",id:"7164186603"},{k:"whiteout",n:"White out (Wite-Out tape)",v:"sams",id:"7033052941"},{k:"highlighters",n:"Highlighters",v:"amazon"},
@@ -7527,7 +7527,7 @@ function invOOSList(row,title){const L=invOOSLines(row),K=invSkipLines(row).filt
     +(!L.length?'':'<div class="inv-oosbox"><b>'+esc(title)+'</b><ul>'+L.map(l=>{const o=invOOS(row,l.ok);return '<li>'+esc(l.label)+' <span>— '+esc(INV_VEND[l.v]||"")+(o.d?', marked '+esc(gmShort(o.d)):'')+(o.by?' by '+esc(o.by):'')+'</span></li>';}).join("")+'</ul></div>');}
 function invNeeded(row){const out=[];const it=(row&&row.items)||{};const ex=(row&&row.extras)||{};
   Object.keys(it).forEach(k=>{const d=INV_ITEM[k];const n=it[k]&&it[k].need;if(!d||!(n>0))return;
-    let label=d.n;if(d.model)label+=" — "+(ex[d.model+"_model"]||"model ?");if(d.free&&it[k].txt)label+=" — "+it[k].txt;if(d.size)label+=" — size "+(ex.glove_size||"?");
+    let label=d.n;if(d.model){const mv=ex[d.model+"_model"];if(mv||d.model!=="ink")label+=" — "+(mv||"model ?");}if(d.free&&it[k].txt)label+=" — "+it[k].txt;if(d.size)label+=" — size "+(ex.glove_size||"?");
     out.push({k,ok:k,v:d.v,label,qty:n,oh:it[k].oh,add:!!it[k].added,id:d.id||"",num:d.num||"",url:d.url||"",sec:d.sec});});
   (ex.other||[]).forEach((o,i)=>{if(o&&(o.txt||o.num)&&o.need>0)out.push({k:"other",ok:"o"+i,v:o.v||((o.sec==="si"||o.sec==="backbar")?"mgr":"amazon"),label:o.txt||("Item #"+o.num),qty:o.need,oh:o.oh,req:o.sec==="snacks"&&!o.added_by,add:!!o.added_by,url:o.url||"",id:o.id||"",num:o.num||"",sec:o.sec||"other"});});
   return out;}
@@ -7548,7 +7548,7 @@ async function invLoad(sid){const m=await invPickMonth(sid);INV.month=m;INV.salo
   INV.hist=invHistMap(histRows);INV.past=past||[];
   INV.row=rows[0]||{salon_id:sid,month:m,status:"draft",items:{},extras:{}};INV.prev=prev[0]||null;
   const md=mod[0]||{};const ex=INV.row.extras||(INV.row.extras={});
-  if(ex.toner_model==null&&md.toner_model)ex.toner_model=md.toner_model;if(ex.drum_model==null&&md.drum_model)ex.drum_model=md.drum_model;
+  if(ex.toner_model==null&&md.toner_model)ex.toner_model=md.toner_model;if(ex.drum_model==null&&md.drum_model)ex.drum_model=md.drum_model;if(ex.ink_model==null&&md.ink_model)ex.ink_model=md.ink_model;
   if(!ex.glove_size&&INV.prev&&INV.prev.extras&&INV.prev.extras.glove_size)ex.glove_size=INV.prev.extras.glove_size;
   if(!ex.snack_seed&&INV.row.status!=="submitted"&&INV.prev){((INV.prev.extras||{}).other||[]).filter(o=>o&&o.sec==="snacks"&&o.id&&o.keep!==false).forEach(o=>{
       if(!(ex.other||[]).some(x=>x.id===o.id))(ex.other=ex.other||[]).push({sec:"snacks",v:"sams",id:o.id,url:o.url||"",txt:o.txt||"",need:null,keep:true,saved:true});});ex.snack_seed=true;}}
@@ -7626,8 +7626,8 @@ function invRender(){const o=$("#invFull");if(!o)return;
   INV_SECS.forEach(s=>{const mg=!!s.mgr;
     h+='<section class="inv-s" id="invS_'+s.k+'"><h3>'+esc(s.t)+(mg?'<span class="inv-mgr">You order these</span>':'')+'</h3>'+(s.note?'<div class="inv-note">'+s.note+'</div>':'');
     s.items.forEach(d=>{const v=it[d.k]||{};const p=pv[d.k];let extra='';
-      if(d.model)extra='<input class="inv-model" data-mk="'+d.model+'_model" value="'+esc(ex[d.model+"_model"]||"")+'" placeholder="Model #">';
-      if(d.free)extra='<input class="inv-model" data-txt="'+d.k+'" value="'+esc(v.txt||"")+'" placeholder="'+esc(d.free)+'">';
+      if(d.model)extra='<input class="inv-model" data-mk="'+d.model+'_model" value="'+esc(ex[d.model+"_model"]||"")+'" placeholder="'+(d.model==="ink"?"Printer / ink model":"Model #")+'">';
+      if(d.free)extra+='<input class="inv-model" data-txt="'+d.k+'" value="'+esc(v.txt||"")+'" placeholder="'+esc(d.free)+'">';
       if(d.size)extra='<div class="inv-size">'+["Small","Medium","Large"].map(z=>'<button type="button" data-size="'+z+'" class="'+(ex.glove_size===z?"on":"")+'">'+z+'</button>').join("")+'</div>';
       const has=v.oh!=null||v.need!=null;const rc=mg?null:invRecent(INV.hist,d.k,invRef(r.month));const rec=rc&&rc.recent;const due=!!(rc&&rc.cycle&&rc.days>=rc.cycle);
       const ordLine=rc?'<div class="inv-lastord'+(rec?' on':due?' due':'')+'">'+(rec?'✓ ':due?'⚠ ':'')+'Ordered '+esc(invFull(rc.last))+(rc.cycle?' · usually lasts '+invLasts(rc.cycle):'')+'</div>':'';
@@ -7806,7 +7806,7 @@ function invOSecs(lines){return INV_OSECS.map(([k,t])=>({k,t,lines:lines.filter(
 function invFullView(row){const it=row.items||{},ex=row.extras||{};const sid=row.salon_id;
   const st=row.status==="submitted"?'Submitted '+(row.submitted_at?esc(invFull(gmIso(new Date(row.submitted_at)))):"")+(row.completed_by?' by '+esc(row.completed_by):''):'Draft — not submitted'+(row.completed_by?' ('+esc(row.completed_by)+')':'');
   let h='<div class="inv-fv"><h3>'+esc(sid)+' '+esc(pnameShort(sid))+' — '+esc(invMonthLbl(row.month))+' inventory</h3><div class="inv-fv-st">'+st+(row.ordered_at?' · <b>Ordered '+esc(invFull(gmIso(new Date(row.ordered_at))))+'</b>':'')+' · '+invCounted(row)+' items counted</div>';
-  const mods=[ex.toner_model?'Toner: '+ex.toner_model:'',ex.drum_model?'Drum: '+ex.drum_model:'',ex.glove_size?'Glove size: '+ex.glove_size:''].filter(Boolean);if(mods.length)h+='<div class="inv-fv-st">'+esc(mods.join(" · "))+'</div>';
+  const mods=[ex.toner_model?'Toner: '+ex.toner_model:'',ex.drum_model?'Drum: '+ex.drum_model:'',ex.ink_model?'Ink: '+ex.ink_model:'',ex.glove_size?'Glove size: '+ex.glove_size:''].filter(Boolean);if(mods.length)h+='<div class="inv-fv-st">'+esc(mods.join(" · "))+'</div>';
   INV_SECS.forEach(s=>{const rows=s.items.filter(d=>it[d.k]&&(it[d.k].oh!=null||it[d.k].need!=null));const oth=(ex.other||[]).map((o,i)=>({o,i})).filter(x=>x.o.sec===s.k&&(x.o.txt||x.o.num));
     if(!rows.length&&!oth.length)return;
     h+='<div class="inv-fv-sec">'+esc(s.t)+'</div><table class="inv-fv-t"><thead><tr><th>Item</th><th>On hand</th><th>Need</th></tr></thead><tbody>'

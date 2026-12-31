@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.31a -->
+<!-- v2026.12.31b -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -16796,6 +16796,11 @@ function ctNormDob(s){if(!s)return'';s=s.trim().replace(/\s+/g,' ');
   m=s.match(/^([a-zA-Z]+)\s+(\d{1,2})\s*\w*$/);if(m){const k=m[1].toLowerCase().slice(0,3),d=parseInt(m[2]);if(CT_DOB_ABBR[k]&&d>=1&&d<=31)return CT_DOB_ABBR[k]+' '+d;}
   m=s.match(/^(\d{1,2})\s*\w*\s+([a-zA-Z]+)$/);if(m){const k=m[2].toLowerCase().slice(0,3),d=parseInt(m[1]);if(CT_DOB_ABBR[k]&&d>=1&&d<=31)return CT_DOB_ABBR[k]+' '+d;}
   return s;}
+// Anniversary: picked on a calendar, still stored as "March 15, 2020" (Time Off & Pay reads that text for PTO eligibility)
+function ctAnnivIso(s){const m=ctNormAnniv(s||'').match(/^([A-Za-z]+) (\d{1,2}), (\d{4})$/),mi=m?CT_DOB_MONTHS.indexOf(m[1]):-1;return mi<0?'':m[3]+'-'+String(mi+1).padStart(2,'0')+'-'+m[2].padStart(2,'0');}
+function ctAnnivVal(el){const m=(el.value||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(m)return CT_DOB_MONTHS[+m[2]-1]+' '+(+m[3])+', '+m[1];
+  const raw=el.dataset.raw||'';return raw&&!ctAnnivIso(raw)?raw:'';} // keep older text the calendar can't show
 function ctNormAnniv(s){if(!s)return'';s=s.trim().replace(/\s+/g,' ');
   let m=s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);if(m){const mi=parseInt(m[1]),d=parseInt(m[2]),y=m[3];if(mi>=1&&mi<=12&&d>=1&&d<=31)return CT_DOB_MONTHS[mi-1]+' '+d+', '+y;}
   m=s.match(/^([a-zA-Z]+)\s+(\d{1,2})\s*\w*[,\s]+(\d{4})$/);if(m){const k=m[1].toLowerCase().slice(0,3),d=parseInt(m[2]),y=m[3];if(CT_DOB_ABBR[k]&&d>=1&&d<=31)return CT_DOB_ABBR[k]+' '+d+', '+y;}
@@ -16829,7 +16834,7 @@ function ctAddStaff(){
     <label>Phone</label><input id="ctfPhone">
     <label>Email</label><input id="ctfEmail">
     <label>Birthday</label><input id="ctfDob" placeholder="e.g. June 1 or 6/1">
-    <label>Work Anniversary</label><input id="ctfAnniv" placeholder="e.g. March 15, 2020 or 3/15/2020">
+    <label>Work Anniversary</label><input id="ctfAnniv" type="date">
     <label>Food Handler Permit Expiration</label><input id="ctfFh" type="date">
     <div class="btn-row"><button class="btn-cancel" onclick="this.closest('.ct-modal-bg').remove()">Cancel</button><button class="btn-save" onclick="ctSaveStaff(this)">Save</button></div>`);
 }
@@ -16838,7 +16843,7 @@ async function ctSaveStaff(btn){
   const bg=btn.closest('.ct-modal-bg');
   const body={store_id:ctCurrentStore,name:bg.querySelector('#ctfName').value.trim(),role:bg.querySelector('#ctfRole').value,
     phone:ctNormalizePhone(bg.querySelector('#ctfPhone').value.trim()),email:bg.querySelector('#ctfEmail').value.trim(),
-    dob:ctNormDob(bg.querySelector('#ctfDob').value.trim()),anniversary:ctNormAnniv(bg.querySelector('#ctfAnniv').value.trim()),food_handler_exp:bg.querySelector('#ctfFh').value||null};
+    dob:ctNormDob(bg.querySelector('#ctfDob').value.trim()),anniversary:ctAnnivVal(bg.querySelector('#ctfAnniv')),food_handler_exp:bg.querySelector('#ctfFh').value||null};
   if(!body.name){alert("Name is required");return;}
   btn.disabled=true;btn.textContent="Saving…";
   const h={apikey:SUPABASE_KEY,Authorization:"Bearer "+sbToken(),"Content-Type":"application/json",Prefer:"return=representation"};
@@ -16857,7 +16862,7 @@ function ctEditStaff(id){
     <label>Phone</label><input id="ctfPhone" value="${escapeHtml(c.phone||'')}">
     <label>Email</label><input id="ctfEmail" value="${escapeHtml(c.email||'')}">
     <label>Birthday</label><input id="ctfDob" value="${escapeHtml(c.dob||'')}">
-    <label>Work Anniversary</label><input id="ctfAnniv" value="${escapeHtml(c.anniversary||'')}">
+    <label>Work Anniversary</label><input id="ctfAnniv" type="date" value="${ctAnnivIso(c.anniversary)}" data-raw="${escapeHtml(c.anniversary||'')}">
     <label>Food Handler Permit Expiration</label><input id="ctfFh" type="date" value="${escapeHtml(c.food_handler_exp||'')}">
     <div class="btn-row"><button class="btn-del" onclick="ctDelStaff(${id})">Delete</button><span style="flex:1"></span><button class="btn-cancel" onclick="this.closest('.ct-modal-bg').remove()">Cancel</button><button class="btn-save" onclick="ctUpdateStaff(${id},this)">Save</button></div>`);
 }
@@ -16866,7 +16871,7 @@ async function ctUpdateStaff(id,btn){
   const bg=btn.closest('.ct-modal-bg');
   const body={name:bg.querySelector('#ctfName').value.trim(),role:bg.querySelector('#ctfRole').value,
     phone:ctNormalizePhone(bg.querySelector('#ctfPhone').value.trim()),email:bg.querySelector('#ctfEmail').value.trim(),
-    dob:ctNormDob(bg.querySelector('#ctfDob').value.trim()),anniversary:ctNormAnniv(bg.querySelector('#ctfAnniv').value.trim()),food_handler_exp:bg.querySelector('#ctfFh').value||null};
+    dob:ctNormDob(bg.querySelector('#ctfDob').value.trim()),anniversary:ctAnnivVal(bg.querySelector('#ctfAnniv')),food_handler_exp:bg.querySelector('#ctfFh').value||null};
   if(!body.name){alert("Name is required");return;}
   btn.disabled=true;btn.textContent="Saving…";
   const h={apikey:SUPABASE_KEY,Authorization:"Bearer "+sbToken(),"Content-Type":"application/json",Prefer:"return=representation"};

@@ -12,7 +12,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Del Taco Franchise Dashboard — Patel DT LLC</title>
-<!-- v2026.12.31d -->
+<!-- v2027.01.01a -->
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.3/dist/umd/supabase.min.js"></script>
 <style>
 /* -- Foundation: Del Taco brand palette & tokens -- */
@@ -12857,6 +12857,30 @@ function handleSort(col) {
   renderOps();
 }
 
+/* ===== COMP % vs LAST YEAR (multi-day) =====
+   Comp for a week/month = this year's total vs last year's total. Each day's last-year figure is backed out of PowerBI's
+   daily comp (net / (1 + comp)). Never average the daily percentages: one +167% day (Christmas 2026) skews the result. */
+// Last year's sales for days a store was closed this year (PowerBI > Sales Hourly > Matrix, LY columns)
+const CLOSED_DAY_LY = {
+  '2026-12-25': { '1357': { net: 1925, trans: 125 } },
+};
+function compForDates(dates, storeId, valKey, pctKey, lyKey) { // returns unrounded %, or null when there is no comp data
+  let cur = 0, prior = 0;
+  dates.forEach(dt => {
+    const r = dataStore.realSalesDaily[dt] && dataStore.realSalesDaily[dt][storeId];
+    if (r) { const p = r[pctKey]; if (p != null && p > -100) { const v = r[valKey] || 0; cur += v; prior += v / (1 + p / 100); } }
+    else { const c = CLOSED_DAY_LY[dt] && CLOSED_DAY_LY[dt][storeId]; if (c) prior += c[lyKey]; }
+  });
+  return prior > 0 ? (cur / prior - 1) * 100 : null;
+}
+function salesComp(dates, storeId) { return compForDates(dates, storeId, 'netSales', 'changePct', 'net'); }
+function transComp(dates, storeId) { return compForDates(dates, storeId, 'trans', 'transChangePct', 'trans'); }
+function groupComp(rows) { // group % from store rows that carry netSales + changePct
+  let cur = 0, prior = 0;
+  rows.forEach(d => { if (d.changePct != null && +d.changePct > -100 && d.netSales) { cur += +d.netSales; prior += d.netSales / (1 + d.changePct / 100); } });
+  return prior > 0 ? (cur / prior - 1) * 100 : 0;
+}
+
 /* ===== WEEKLY OPS DATA ===== */
 function getWeeklyOpsData(weekEndStr) {
   const weekEnd = new Date(weekEndStr + 'T12:00:00');
@@ -12875,8 +12899,8 @@ function getWeeklyOpsData(weekEndStr) {
       const totalGross = storeDays.reduce((sum, d) => sum + (d.grossSales || 0), 0);
       const totalNet = storeDays.reduce((sum, d) => sum + (d.netSales || 0), 0);
       const totalTrans = storeDays.reduce((sum, d) => sum + (d.trans || 0), 0);
-      const avgChangePct = (() => { let curSum = 0, priorSum = 0; storeDays.forEach(d => { if (d.changePct !== undefined && d.changePct !== null) { const ns = d.netSales || 0; curSum += ns; priorSum += ns / (1 + d.changePct / 100); } }); return priorSum > 0 ? +((curSum / priorSum - 1) * 100).toFixed(2) : 0; })();
-      const avgTransChangePct = (() => { let curSum = 0, priorSum = 0; storeDays.forEach(d => { if (d.transChangePct !== undefined && d.transChangePct !== null) { const t = d.trans || 0; curSum += t; priorSum += t / (1 + d.transChangePct / 100); } }); return priorSum > 0 ? +((curSum / priorSum - 1) * 100).toFixed(1) : null; })();
+      const avgChangePct = +(salesComp(dates, s.id) || 0).toFixed(2);
+      const avgTransChangePct = (v => v == null ? null : +v.toFixed(1))(transComp(dates, s.id));
       const gcaVal = totalTrans > 0 ? +(totalNet / totalTrans).toFixed(2) : 0;
       const labor = laborForDates(dates, s.id) || (laborData ? laborData[s.id] : null);
       const lpWk = lpForDates(dates, s.id) || findLPWeeklyForStore(weekEndStr, s.id);
@@ -13023,28 +13047,8 @@ function getMonthlyOpsData(monthStr) {
     const totalGross = storeDays.reduce((sum, d) => sum + (d.grossSales || 0), 0);
     const totalNet = storeDays.reduce((sum, d) => sum + (d.netSales || 0), 0);
     const totalTrans = storeDays.reduce((sum, d) => sum + (d.trans || 0), 0);
-    const avgChangePct = (() => {
-      let curSum = 0, priorSum = 0;
-      storeDays.forEach(d => {
-        if (d.changePct !== undefined && d.changePct !== null) {
-          const ns = d.netSales || 0;
-          curSum += ns;
-          priorSum += ns / (1 + d.changePct / 100);
-        }
-      });
-      return priorSum > 0 ? +((curSum / priorSum - 1) * 100).toFixed(2) : 0;
-    })();
-    const avgTransChangePct = (() => {
-      let curSum = 0, priorSum = 0;
-      storeDays.forEach(d => {
-        if (d.transChangePct !== undefined && d.transChangePct !== null) {
-          const t = d.trans || 0;
-          curSum += t;
-          priorSum += t / (1 + d.transChangePct / 100);
-        }
-      });
-      return priorSum > 0 ? +((curSum / priorSum - 1) * 100).toFixed(1) : null;
-    })();
+    const avgChangePct = +(salesComp(dates, s.id) || 0).toFixed(2);
+    const avgTransChangePct = (v => v == null ? null : +v.toFixed(1))(transComp(dates, s.id));
     const gcaVal = totalTrans > 0 ? +(totalNet / totalTrans).toFixed(2) : 0;
     const labor = laborByStore[s.id];
     const laborW = laborForDates(dates, s.id);
@@ -13293,9 +13297,7 @@ function renderOps() {
   const totalNet = data.reduce((s,d) => s + (+d.netSales || 0), 0);
   const totalTrans = data.reduce((s,d) => s + (+d.trans || 0), 0);
   const avgGCA = totalTrans > 0 ? (totalNet / totalTrans).toFixed(2) : '0.00';
-  const _weightedChangeNum = data.reduce((s,d) => s + ((+d.changePct || 0) * (+d.netSales || 0)), 0);
-  const _weightedChangeDen = data.reduce((s,d) => s + (+d.netSales || 0), 0);
-  const avgChangePct = _weightedChangeDen > 0 ? (_weightedChangeNum / _weightedChangeDen).toFixed(2) : '0.00';
+  const avgChangePct = groupComp(data).toFixed(2);
   const laborStores = data.filter(d => d.laborPct != null);
   const avgLabor = laborStores.length > 0 ? (laborStores.reduce((s,d) => s + +d.laborPct, 0) / laborStores.length).toFixed(2) : '--';
 
@@ -13390,9 +13392,7 @@ function renderOps() {
   const withData = data.filter(d => !d._noData);
   const n = withData.length || 1;
   const avgNet = withData.reduce((s, d) => s + (d.netSales || 0), 0) / n;
-  const _ftWN = withData.filter(d => d.changePct != null).reduce((s, d) => s + (+d.changePct * (+d.netSales || 0)), 0);
-  const _ftWD = withData.filter(d => d.changePct != null).reduce((s, d) => s + (+d.netSales || 0), 0);
-  const avgChange = _ftWD > 0 ? _ftWN / _ftWD : 0;
+  const avgChange = groupComp(withData);
   const avgTrans = withData.reduce((s, d) => s + (d.trans || 0), 0) / n;
   const avgTotalNet = withData.reduce((s, d) => s + (d.netSales || 0), 0);
   const avgTotalTrans = withData.reduce((s, d) => s + (d.trans || 0), 0);
@@ -15828,18 +15828,9 @@ const RECAP_KPI_RULES = [
   { key: 'salesComp', label: 'Sales Comp %',
     desc: 'Flagged when weekly comp is negative',
     getValue: (storeId, weekDates) => {
-      let weightedSum = 0, totalNS = 0;
-      weekDates.forEach(d => {
-        const day = dataStore.realSalesDaily[d];
-        if (day && day[storeId] && day[storeId].changePct !== undefined) {
-          const ns = day[storeId].netSales || 0;
-          weightedSum += day[storeId].changePct * ns;
-          totalNS += ns;
-        }
-      });
-      if (totalNS === 0) return null;
-      const wAvg = weightedSum / totalNS;
-      return { value: +wAvg.toFixed(1), display: wAvg.toFixed(1) + '%' };
+      const c = salesComp(weekDates, storeId);
+      if (c == null) return null;
+      return { value: +c.toFixed(1), display: c.toFixed(1) + '%' };
     },
     isFlagged: (v) => v < 0,
     severity: (v) => v < -10 ? 'critical' : v < -5 ? 'serious' : 'warn'
@@ -24330,10 +24321,10 @@ function wrStoreWeek(id, weekEnd) {
   const dates = getWeekDates(weekEnd);
   const sd = dataStore.realSalesDaily || {}, ld = dataStore.realLaborDaily || {};
   const o = { weekEnd };
-  // sales + comp (sales-weighted daily comp from PowerBI)
-  let ns = 0, sDays = 0, wc = 0, wcs = 0;
-  dates.forEach(d => { const r = sd[d] && sd[d][id]; if (r && r.netSales != null) { ns += r.netSales; sDays++; if (r.changePct != null) { wc += r.changePct * r.netSales; wcs += r.netSales; } } });
-  o.sales = sDays ? ns : null; o.salesDays = sDays; o.comp = wcs ? +(wc / wcs).toFixed(1) : null;
+  // sales + comp (week total vs last year's total)
+  let ns = 0, sDays = 0;
+  dates.forEach(d => { const r = sd[d] && sd[d][id]; if (r && r.netSales != null) { ns += r.netSales; sDays++; } });
+  o.sales = sDays ? ns : null; o.salesDays = sDays; const cp = salesComp(dates, id); o.comp = cp == null ? null : +cp.toFixed(1);
   // labor (sales-weighted actual vs PowerBI target)
   let la = 0, lt = 0, lw = 0, lDays = 0;
   dates.forEach(d => { const l = ld[d] && ld[d][id]; const g = sd[d] && sd[d][id] ? (sd[d][id].grossSales || 0) : 0; if (l && l.laborPct != null && l.laborTarget != null && g > 0) { la += l.laborPct * g; lt += l.laborTarget * g; lw += g; lDays++; } });

@@ -1123,6 +1123,7 @@ body.gc-linksonly section.panel,body.gc-linksonly #gcTourBtn,body.gc-linksonly .
   <div class="ctrls">
     <label>Salon</label><select id="salonSel"></select>
     <label>Day</label><select id="dateSel"></select>
+    <label>Year</label><select id="yearSel" title="Jump the whole dashboard to a year (YTD, months, weeks)"></select>
     <label>Week</label><select id="weekSel"></select>
   </div>
   <div class="hdr-meta" id="hdrMeta"></div>
@@ -1628,14 +1629,15 @@ function dTrend(salon,metric){const idx=SALIDX[metric];if(idx==null)return [];co
   return out;}
 // --- YTD aggregation ---
 let portMode="day";
-function ytdYear(){return DATES.length?DATES[0].slice(0,4):String(new Date().getFullYear());}
+function ytdYear(){return (curDate||DATES[0]||String(new Date().getFullYear())).slice(0,4);}
+function ytdEnd(){const yr=ytdYear();return curDate&&curDate.slice(0,4)===yr?curDate:(DATES.find(d=>d.slice(0,4)===yr)||yr+"-12-31");}
 function computeYTD(){
-  const yr=ytdYear(),prefix=yr+"-";
+  const yr=ytdYear(),prefix=yr+"-",end=ytdEnd();
   const sids=Object.keys(DATA.salons||{});
   // Daily accumulators for totals (sales, cust) + monthly breakdowns + fallback averages
   const acc={};sids.forEach(id=>{acc[id]={sales:0,svcSales:0,prodSales:0,cust:0,paySum:0,hcSum:0,cphSum:0,prodSum:0,waitSum:0,w15Sum:0,cgSum:0,sgSum:0,days:0,monthly:{}};});
   Object.keys(DATA.days||{}).sort().forEach(d=>{
-    if(!d.startsWith(prefix))return;
+    if(!d.startsWith(prefix)||d>end)return;
     const mo=d.slice(0,7);
     (DATA.days[d].SAL||[]).forEach(s=>{
       const id=String(s[0]);if(!acc[id])return;const a=acc[id];
@@ -1649,7 +1651,7 @@ function computeYTD(){
   // these are GC's own properly-weighted aggregates, not simple daily averages.
   const wacc={};sids.forEach(id=>{wacc[id]={paySum:0,hcSum:0,cphSum:0,prodSum:0,waitSum:0,w15Sum:0,cgSum:0,sgSum:0,weeks:0};});
   Object.keys(DATA.weeklies||{}).sort().forEach(wk=>{
-    if(!wk.startsWith(prefix))return;
+    if(!wk.startsWith(prefix)||wk>end)return;
     const wsalWeek=(DATA.weeklies[wk]||{}).WSAL||{};
     sids.forEach(id=>{
       const ws=wsalWeek[id];if(!ws)return;const w=wacc[id];
@@ -1667,7 +1669,7 @@ function computeYTD(){
   // Find the latest date with YTD growth data per salon.
   const ytdGrowth={};
   Object.keys(DATA.days||{}).sort().reverse().forEach(d=>{
-    if(!d.startsWith(prefix))return;
+    if(!d.startsWith(prefix)||d>end)return;
     (DATA.days[d].SAL||[]).forEach(s=>{
       const id=String(s[0]);
       if(!ytdGrowth[id]&&(s[15]!=null||s[16]!=null))ytdGrowth[id]={cg:s[15],sg:s[16]};
@@ -1684,7 +1686,7 @@ function computeYTD(){
       yg.cg!=null?Number(yg.cg):(wn?w.cgSum/wn:(a.cgN?a.cgSum/a.cgN:null)),
       yg.sg!=null?Number(yg.sg):(wn?w.sgSum/wn:(a.sgN?a.sgSum/a.sgN:null))]);
   });
-  return {rows,acc,year:yr};
+  return {rows,acc,year:yr,end};
 }
 // --- WTD (Week-to-Date) aggregation — GC weeks run Sat–Fri ---
 function gcWeekStart(dateStr){
@@ -1832,8 +1834,10 @@ function onBoot(b){
   const ws=$("#weekSel");ws.innerHTML="";WEEKS.forEach(w=>opt(ws,w,"wk "+fmtDate(w)));
   curDate=DATES[0]||null;curWeek=latestDataWeek();if(curDate)ds.value=curDate;if(curWeek)ws.value=curWeek;
   ss.onchange=()=>{current=ss.value;[renderDetail,renderReps,renderTeam,renderAA,renderRecap,loadTrend,ctRender].forEach(function(fn){try{fn();}catch(e){}});};
-  ds.onchange=()=>{curDate=ds.value;loadDay();};
-  ws.onchange=()=>{curWeek=ws.value;loadWeek();};
+  ds.onchange=()=>{curDate=ds.value;syncYearSel();loadDay();};
+  ws.onchange=()=>{curWeek=ws.value;syncYearSel();loadWeek();};
+  const ys=$("#yearSel");ys.innerHTML="";gcYears().forEach(y=>opt(ys,y,y));syncYearSel();
+  ys.onchange=()=>gcSetYear(ys.value);
   $("#trendMetric").onchange=loadTrend;
   $("#trendMonth").onchange=loadTrend;
   // Populate month picker from available dates
@@ -1846,6 +1850,20 @@ function onBoot(b){
   if(!DATES.length&&!WEEKS.length){$("#emptyBanner").innerHTML='<div class="banner warn">No data stored yet. Once the daily/weekly tasks run (or a day is ingested), pick a date here and it appears.</div>';}
   loadDay();loadWeek();
   if(typeof gcApplyAccess==="function")gcApplyAccess();
+}
+// --- Year selector: picks the latest day and week of that year so every Day/Week/Month/YTD view follows it ---
+function gcYears(){const set=new Set();DATES.forEach(d=>set.add(d.slice(0,4)));WEEKS.forEach(w=>set.add(w.slice(0,4)));return [...set].sort().reverse();}
+function selYear(){return (curWeek||curDate||DATES[0]||String(new Date().getFullYear())).slice(0,4);}
+function syncYearSel(){const ys=document.getElementById("yearSel");if(ys)ys.value=selYear();}
+function gcSetYear(y){
+  const d=DATES.find(x=>x.slice(0,4)===y),w=WEEKS.find(x=>x.slice(0,4)===y);
+  if(d){curDate=d;$("#dateSel").value=d;}
+  if(w){curWeek=w;$("#weekSel").value=w;}
+  if(typeof portMonth!=="undefined"){const m=(d||w||"").slice(0,7);if(m)portMonth=(typeof portMonths==="function"&&portMonths().includes(m))?m:portMonth;}
+  syncYearSel();loadDay();loadWeek();
+  try{if(SC_INIT){scPopMonths();const ms=$("#scMonth");const mm=[...ms.options].map(o=>o.value).find(v=>v.slice(0,4)===y);if(mm)ms.value=mm;if(w)$("#scWeek").value=w;const sv=$("#scStylist").value;scPopStylists();if(sv&&[...$("#scStylist").options].some(o=>o.value===sv))$("#scStylist").value=sv;scRender();}}catch(e){}
+  try{if(typeof MK!=="undefined"&&MK.loaded){const mw=MK.weeks.find(x=>x.slice(0,4)===y);if(mw){MK.wk=mw;mkRender();}}}catch(e){}
+  try{renderRecap();}catch(e){}
 }
 function fmtDate(iso){if(!iso)return"";const p=String(iso).split("-");return p.length===3?(+p[1])+"/"+(+p[2])+"/"+p[0]:iso;}
 function updMeta(){$("#hdrMeta").innerHTML="Day <b>"+(curDate?fmtDate(curDate):"—")+"</b> · Week <b>"+(curWeek?fmtDate(curWeek):"—")+"</b>";}
@@ -1951,7 +1969,7 @@ function renderPort(){try{renderEarlyCard();}catch(e){}
 }
 function renderPortYTD(){
   const ytd=computeYTD();const SAL=portWkCust(ytd.rows,s=>(ytd.acc[String(s[0])]||{}).dn);const yr=ytd.year;
-  $("#portModeHint").textContent="Jan 1 – "+fmtDate(DATES[0]||"");
+  $("#portModeHint").textContent="Jan 1 – "+fmtDate(ytd.end);
   $("#portTitle").textContent="All salons — YTD "+yr+"  · click a row to open its detail";
   let t={sales:0,cust:0,pay:0,payN:0,cg:0,sg:0,hc:0,hcN:0,cph:0,cphN:0,prod:0,wait:0,waitN:0,n:SAL.length||1};SAL.forEach(s=>{t.sales+=s[4];t.cust+=s[5];if(s[6]!==null&&s[6]!==undefined){t.pay+=s[6];t.payN++;}if(s[12]!=null){t.cg+=s[12];t.cgN=(t.cgN||0)+1;}if(s[13]!=null){t.sg+=s[13];t.sgN=(t.sgN||0)+1;}if(s[7]!==null&&s[7]!==undefined){t.hc+=s[7];t.hcN++;}if(s[8]!==null&&s[8]!==undefined){t.cph+=s[8];t.cphN++;}t.prod+=s[3]||0;if(s[11]!==null&&s[11]!==undefined){t.wait+=s[11];t.waitN++;}});
   const over=SAL.filter(s=>s[6]>40).length;
@@ -2203,7 +2221,7 @@ function renderDetailWTD(){
 }
 function renderDetailYTD(){
   const ytd=computeYTD();const yr=ytd.year;const a=ytd.acc[current];
-  $("#detModeHint").textContent="Jan 1 – "+fmtDate(DATES[0]||"");
+  $("#detModeHint").textContent="Jan 1 – "+fmtDate(ytd.end);
   $("#detTitle").textContent=(current||"")+" — "+sName(current)+" · YTD "+yr;
   const k=$("#detKpis");
   if(a&&a.days){const n=a.days;
@@ -3704,7 +3722,7 @@ async function scLoadEarnings(){
 // Est. cash tips/hr defaults to the stylist's credit card tips per hour; a manager can override it per stylist.
 function scCashOverride(sid,sty){let v=NaN;try{const r=localStorage.getItem(SC_CASH_KEY+sid+"|"+sty);if(r!==null)v=parseFloat(r);}catch(e){}return isFinite(v)&&v>=0?v:null;}
 function scSetCashOverride(sid,sty,v){try{const k=SC_CASH_KEY+sid+"|"+sty;if(v===null)localStorage.removeItem(k);else localStorage.setItem(k,String(v));}catch(e){}}
-function scYear(){const w=[...DATA.weeks].sort();return w.length?w[w.length-1].slice(0,4):String(new Date().getFullYear());}
+function scYear(){const m=(SC_MODE==="monthly"&&$("#scMonth").value)||"";if(m)return m.slice(0,4);if(SC_MODE==="weekly"&&$("#scWeek").value)return $("#scWeek").value.slice(0,4);return selYear();}
 function scYearWeeks(){const y=scYear();return DATA.weeks.filter(w=>w.slice(0,4)===y).sort();}
 
 function scInit(){
@@ -3734,6 +3752,7 @@ function scInit(){
   $("#scMonth").onchange=()=>scRender();
   $("#scPrint").onclick=scPrint;
   scPopWeeks();scPopMonths();scModeUi();
+  {const y=selYear(),mm=[...$("#scMonth").options].map(o=>o.value).find(v=>v.slice(0,4)===y);if(mm)$("#scMonth").value=mm;if(curWeek)$("#scWeek").value=curWeek;}
   // default to the salon picked in the header (a manager's own salon); a manager with several salons gets their first one
   const def=(typeof current!=="undefined"&&current&&sids.includes(String(current)))?String(current):((sids.length===1||(typeof gcIsMgr==="function"&&gcIsMgr()))?sids[0]:"");
   if(def){salSel.value=def;scPopStylists();}
@@ -3752,7 +3771,8 @@ function scPopStylists(){
   if(!sid) return;
   const names=new Set();
   // only stylists who worked at this salon in the last 4 weeks of data (others have usually left or were floating)
-  [...DATA.weeks].sort().slice(-4).forEach(wk=>{const e=DATA.weeklies[wk]&&DATA.weeklies[wk].EPP;if(e&&e[sid])e[sid].forEach(row=>{if((Number(row[1])||0)>0||(Number(row[2])||0)>0)names.add(row[0]);});});
+  const _aw=[...DATA.weeks].sort(),_cw=curWeek||_aw[_aw.length-1];
+  [...new Set(_aw.slice(-4).concat(_aw.filter(w=>w<=_cw).slice(-4)))].forEach(wk=>{const e=DATA.weeklies[wk]&&DATA.weeklies[wk].EPP;if(e&&e[sid])e[sid].forEach(row=>{if((Number(row[1])||0)>0||(Number(row[2])||0)>0)names.add(row[0]);});});
   [...names].sort().forEach(n=>opt(stySel,n,n));
 }
 function scPopWeeks(){
@@ -3761,7 +3781,7 @@ function scPopWeeks(){
 }
 function scPopMonths(){
   const mSel=$("#scMonth");mSel.innerHTML="";
-  const months=new Set(scYearWeeks().map(w=>w.substring(0,7)));
+  const months=new Set([...DATA.weeks].map(w=>w.substring(0,7)));
   [...months].sort().reverse().forEach(m=>{const [y,mo]=m.split("-");opt(mSel,m,new Date(+y,+mo-1,1).toLocaleDateString("en-US",{month:"long",year:"numeric"}));});
 }
 

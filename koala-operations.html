@@ -5134,7 +5134,7 @@ function crmTempNext(stage, temp) {
   if (temp === 'cold' && base.fu != null) return { stage: base.stage, days: 30, fu: crmBizDate(suAddDays(localTodayISO(), 30)), temp };
   return Object.assign({ temp }, base);
 }
-function crmBizDate(iso) { let d = iso; for (let i = 0; i < 3 && [0, 6].includes(new Date(d + 'T12:00:00').getDay()); i++) d = suAddDays(d, 1); return d; }
+function crmBizDate(iso) { let d = iso; for (let i = 0; i < 10 && !koalaIsWorkday(d); i++) d = suAddDays(d, 1); return d; }   // weekends and company holidays roll forward
 function crmCadenceNext(stage) { const c = CRM_CADENCE[stage]; return c ? { stage: c[0], days: c[1], fu: c[1] == null ? null : crmBizDate(suAddDays(localTodayISO(), c[1])) } : null; }
 function crmFmtPhone(raw) { const t = String(raw || '').trim(); const dg = t.replace(/\D/g, ''); const d10 = dg.length === 11 && dg[0] === '1' ? dg.slice(1) : dg; return d10.length === 10 ? `(${d10.slice(0, 3)}) ${d10.slice(3, 6)}-${d10.slice(6)}` : t; }
 function crmQuickHtml(d) {
@@ -6049,16 +6049,39 @@ function suAddDays(iso, n) {
   d.setDate(d.getDate() + n);
   return suLocalISO(d);
 }
+// Company holidays (1/2/2027, per Pranav — from the handbook): the business is closed, so nobody is scored on these
+// days (Estimator Health, 2-2-1 / daily prospecting, stand-up, follow-up dates; Front Office and Field Ops use the same
+// list in the koala-office / koala-fieldops-kpi functions). A holiday on a Saturday is taken the Friday before, on a
+// Sunday the Monday after. Computed from the calendar, so it never needs a yearly update.
+const KOALA_HOL = {};
+function koalaHolidays(y) {
+  if (KOALA_HOL[y]) return KOALA_HOL[y];
+  const p2 = (n) => String(n).padStart(2, '0'), wd = (m, d) => new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  const iso = (m, d) => new Date(Date.UTC(y, m - 1, d)).toISOString().slice(0, 10);
+  const nth = (m, w, n) => 1 + ((w - wd(m, 1) + 7) % 7) + 7 * (n - 1);
+  const last = (m, w) => { const dim = new Date(Date.UTC(y, m, 0)).getUTCDate(); return dim - ((wd(m, dim) - w + 7) % 7); };
+  const obs = (m, d) => { const w = wd(m, d); return iso(m, d + (w === 6 ? -1 : w === 0 ? 1 : 0)); };
+  const tg = nth(11, 4, 4), h = {};
+  h[obs(1, 1)] = "New Year's Day"; h[iso(5, last(5, 1))] = 'Memorial Day'; h[obs(7, 4)] = 'Independence Day';
+  h[iso(9, nth(9, 1, 1))] = 'Labor Day'; h[iso(11, tg)] = 'Thanksgiving'; h[iso(11, tg + 1)] = 'Day after Thanksgiving'; h[obs(12, 25)] = 'Christmas Day';
+  void p2; return (KOALA_HOL[y] = h);
+}
+function koalaHoliday(iso) { if (!iso || !/^\d{4}-/.test(iso)) return null; const y = Number(iso.slice(0, 4)); return koalaHolidays(y)[iso] || koalaHolidays(y + 1)[iso] || null; }
+function koalaIsWorkday(iso) { const w = new Date(iso + 'T12:00:00').getDay(); return w >= 1 && w <= 5 && !koalaHoliday(iso); }
+// A due date that lands on a holiday isn't late until the next workday has passed.
+function koalaDueGrace(iso) { if (!iso || !koalaHoliday(iso)) return iso; let d = iso; do { d = suAddDays(d, 1); } while (!koalaIsWorkday(d)); return d; }
+// Weekday holidays after fromIso, up to and including toIso.
+function koalaHolidaysBetween(fromIso, toIso) { let n = 0; if (!fromIso || !toIso) return 0; for (let d = suAddDays(fromIso, 1), i = 0; d <= toIso && i < 400; d = suAddDays(d, 1), i++) { const w = new Date(d + 'T12:00:00').getDay(); if (w >= 1 && w <= 5 && koalaHoliday(d)) n++; } return n; }
 function suPrevBizDay(iso) {
   let d = suAddDays(iso, -1);
-  while ([0, 6].includes(new Date(d + 'T12:00:00').getDay())) d = suAddDays(d, -1);
+  while (!koalaIsWorkday(d)) d = suAddDays(d, -1);
   return d;
 }
 function suNextBizDay(iso, n = 1) {
   let d = iso;
   for (let i = 0; i < n; i++) {
     d = suAddDays(d, 1);
-    while ([0, 6].includes(new Date(d + 'T12:00:00').getDay())) d = suAddDays(d, 1);
+    while (!koalaIsWorkday(d)) d = suAddDays(d, 1);
   }
   return d;
 }
@@ -6693,10 +6716,10 @@ function suPdHtml(rep) {
   const src = { t221rows: t221.rows, acts: t221.acts || [], dealById: suDealsById() };
   const x = pdDay(rep, today, src), b = pdBonus(rep, today, src);
   const days = t221WeekDays(today).filter(d => d >= PD_START && d <= today).map(d => { const y = pdDay(rep, d, src); const req = pdIsRequired(d);
-    return `<span class="su-pd-day ${y.full ? 'good' : req && d < today ? 'bad' : ''}" title="2-2-1 ${y.credit221}/5 · follow-ups ${y.fu}/3${req ? '' : ' (bonus day)'}">${pdDayName(d)} ${y.total}/8${req ? '' : '*'}</span>`; }).join(' ');
+    return `<span class="su-pd-day ${y.full ? 'good' : req && d < today ? 'bad' : ''}" title="2-2-1 ${y.credit221}/5 · follow-ups ${y.fu}/3${koalaHoliday(d) ? ' (closed — ' + koalaHoliday(d) + ')' : req ? '' : ' (bonus day)'}">${pdDayName(d)} ${y.total}/8${req ? '' : '*'}</span>`; }).join(' ');
   const left = pdLeftText(x);
   return `<div class="su-target" style="display:block;">
-    <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;"><div style="font-size:12px;font-weight:600;">Daily prospecting — ${x.required ? 'required today' : 'bonus day today'}</div>${b.pts ? `<span class="eh-bonus">⭐ +${b.pts} bonus</span>` : ''}</div>
+    <div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;"><div style="font-size:12px;font-weight:600;">Daily prospecting — ${koalaHoliday(today) ? 'closed today (' + koalaHoliday(today) + ')' : x.required ? 'required today' : 'bonus day today'}</div>${b.pts ? `<span class="eh-bonus">⭐ +${b.pts} bonus</span>` : ''}</div>
     <div class="su-item-meta" style="margin-top:2px;">2-2-1 <b>${x.credit221}/5</b> (${x.newUsed} new, ${x.exUsed} existing) · follow-ups <b>${x.fu}/3</b>${x.full ? ' · ✓ done' : left.length ? ' · left: ' + crmEsc(left.join('; ')) : ''}</div>
     <div class="su-item-meta" style="margin-top:4px;">${days || '—'}${days.includes('*') ? ' <span style="opacity:.7">(* bonus day)</span>' : ''}</div>
   </div>`;
@@ -7053,9 +7076,9 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
     const fuPool = mine.filter(d => EH_FOLLOWUP_STAGES.has(d.stage) && !smClosed.has(d.id));
     const smDone = mine.filter(d => smClosed.has(d.id));
     const fuMissing = fuPool.filter(d => !d.next_followup_date);
-    const fuOverdue = fuPool.filter(d => d.next_followup_date && d.next_followup_date < today);
+    const fuOverdue = fuPool.filter(d => d.next_followup_date && koalaDueGrace(d.next_followup_date) < today);   // a date on a holiday gets until the next workday
     const fuOk = fuPool.length - fuMissing.length - fuOverdue.length;
-    const fuUpcoming = fuPool.filter(d => d.next_followup_date && d.next_followup_date >= today).sort((a, b) => a.next_followup_date.localeCompare(b.next_followup_date));
+    const fuUpcoming = fuPool.filter(d => d.next_followup_date && koalaDueGrace(d.next_followup_date) >= today).sort((a, b) => a.next_followup_date.localeCompare(b.next_followup_date));
     parts.followups = fuPool.length ? { value: 100 * fuOk / fuPool.length, ok: fuOk, n: fuPool.length,
       groups: [
         { title: 'Follow-up overdue', bad: true, rows: fuOverdue.slice().sort((a, b) => a.next_followup_date.localeCompare(b.next_followup_date)).map(d => ({ d, status: `overdue since ${suShort(d.next_followup_date)}`, bad: true })) },
@@ -7069,17 +7092,19 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
               ...fuMissing.sort((a, b) => (Number(b.value) || 0) - (Number(a.value) || 0) || crmDaysStale(b.last_activity_at) - crmDaysStale(a.last_activity_at)).map(d => ({ d, note: 'no follow-up date' }))] } : null;
 
     // Freshness
+    // Company holidays don't count toward the 14 days (1/2/2027).
+    const ehStaleDays = (ts) => ts ? Math.max(0, crmDaysStale(ts) - koalaHolidaysBetween(pdLocalDay(ts), today)) : 0;
     const frPool = mine.filter(d => EH_FRESH_STAGES.has(d.stage) && !smClosed.has(d.id));
-    const stale = frPool.filter(d => crmDaysStale(d.last_activity_at) >= 14).sort((a, b) => crmDaysStale(b.last_activity_at) - crmDaysStale(a.last_activity_at));
-    const freshOk = frPool.filter(d => crmDaysStale(d.last_activity_at) < 14).sort((a, b) => crmDaysStale(a.last_activity_at) - crmDaysStale(b.last_activity_at));
+    const stale = frPool.filter(d => ehStaleDays(d.last_activity_at) >= 14).sort((a, b) => ehStaleDays(b.last_activity_at) - ehStaleDays(a.last_activity_at));
+    const freshOk = frPool.filter(d => ehStaleDays(d.last_activity_at) < 14).sort((a, b) => ehStaleDays(a.last_activity_at) - ehStaleDays(b.last_activity_at));
     parts.fresh = frPool.length ? { value: 100 * (frPool.length - stale.length) / frPool.length, ok: frPool.length - stale.length, n: frPool.length,
       groups: [
-        { title: 'Needs a touch — 14+ days', bad: true, rows: stale.map(d => ({ d, status: `${crmDaysStale(d.last_activity_at)} days since last activity`, bad: true })) },
-        { title: 'Touched in the last 14 days', rows: freshOk.map(d => { const n = crmDaysStale(d.last_activity_at); return { d, status: n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'} ago` }; }) },
+        { title: 'Needs a touch — 14+ days', bad: true, rows: stale.map(d => ({ d, status: `${ehStaleDays(d.last_activity_at)} days since last activity`, bad: true })) },
+        { title: 'Touched in the last 14 days', rows: freshOk.map(d => { const n = ehStaleDays(d.last_activity_at); return { d, status: n === 0 ? 'today' : `${n} day${n === 1 ? '' : 's'} ago` }; }) },
       ],
-      rule: 'Deals being worked (Prospecting 1st–3rd Contact, Plans Received, Takeoff In Process, Estimate Completed) should have CRM activity — a note, stage move or edit — at least every 14 days.',
+      rule: 'Deals being worked (Prospecting 1st–3rd Contact, Plans Received, Takeoff In Process, Estimate Completed) should have CRM activity — a note, stage move or edit — at least every 14 days (company holidays aren’t counted).',
       detail: `${frPool.length - stale.length} of ${frPool.length} worked deals touched in the last 14 days`,
-      items: stale.map(d => ({ d, note: `${crmDaysStale(d.last_activity_at)} days since last activity` })) } : null;
+      items: stale.map(d => ({ d, note: `${ehStaleDays(d.last_activity_at)} days since last activity` })) } : null;
 
     // Bid timeliness
     const bids = [];
@@ -7121,7 +7146,7 @@ function ehCompute({ deals, archived, moves, touches, commitments, proposals, sn
         if (d && (d.stage === 'Estimate Lost' || d.stage === 'Dead Prospecting List')) smPool.push({ ...base, d, decided: true, how: 'crm-lost' });
         else if (d && (d.stage === 'Estimate Won' || d.stage === 'Prospect Won')) smPool.push({ ...base, d, decided: true, how: 'crm-won' });
         else if (d && (EH_PRESEND_STAGES.has(d.stage) || d.stage === 'Estimate Completed')) {
-          const fu = d.next_followup_date && d.next_followup_date >= today;
+          const fu = d.next_followup_date && koalaDueGrace(d.next_followup_date) >= today;
           smPool.push({ ...base, d, decided: !!fu, how: fu ? 'crm-following' : (d.next_followup_date ? 'crm-overdue' : 'crm-nofu') });
         } else smPool.push({ ...base, d: d || null, decided: false, how: d ? 'crm-other' : 'no-crm' });
       }
@@ -10548,7 +10573,7 @@ function renderOffice() {
       <button class="of-btn ghost" ${office.loading ? 'disabled' : ''} onclick="officeLoad({force:true,refresh:true})">${OF_ICON.refresh}${office.loading ? 'Refreshing…' : 'Refresh'}</button></div>
     </div>
     ${office.error ? `<div class="of-error">${officeEsc(office.error)}</div>` : ''}
-    ${!d.isBizDay ? `<div class="of-note">${OF_ICON.info}It's the weekend — lead days and the checklist pick back up ${officeDay(d.window[0])}. New leads that come in now start their day 1 then.</div>` : ''}
+    ${!d.isBizDay ? `<div class="of-note">${OF_ICON.info}${d.holiday ? `Closed today for ${officeEsc(d.holiday)} — nothing today counts toward Office Health.` : `It's the weekend —`} Lead days and the checklist pick back up ${officeDay(d.window[0])}. New leads that come in now start their day 1 then.</div>` : ''}
     <div class="of-top">${officeTodayHtml(d)}${officeHealthHtml(d.health)}</div>
     <div class="of-main">
       <div class="of-col of-main-l">
@@ -11836,7 +11861,7 @@ const PD_REQUIRED = new Set([2, 3, 4]);       // Tue, Wed, Thu
 const PD_SLOTS = { email: 2, call: 2, visit: 1 };
 const PD_EXIST_MAX = 3, PD_NEW_MIN = 2, PD_FU = 3;
 const PD_BONUS_FULL_DAY = 3, PD_BONUS_PER_EXTRA = 3, PD_BONUS_MAX = 10;
-function pdIsRequired(iso) { return PD_REQUIRED.has(new Date(iso + 'T12:00:00').getDay()); }
+function pdIsRequired(iso) { return PD_REQUIRED.has(new Date(iso + 'T12:00:00').getDay()) && !koalaHoliday(iso); }   // never on a company holiday
 function pdDayName(iso) { return new Date(iso + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short' }); }
 function pdLocalDay(ts) { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
 function pdActKind(detail) {
@@ -11940,7 +11965,7 @@ function pdSrc() {
 
 function t221Esc(s) { return crmEsc(s); }
 function t221Dow(iso) { return new Date(iso + 'T12:00:00').getDay(); }
-function t221IsWorkday(iso) { const d = t221Dow(iso); return d >= 1 && d <= 5; }
+function t221IsWorkday(iso) { return koalaIsWorkday(iso); }   // Mon–Fri, not a company holiday
 function t221Counts(rows) { const c = { email: 0, call: 0, visit: 0 }; rows.forEach(r => { if (c[r.kind] != null) c[r.kind]++; }); return c; }
 function t221Credit(c) { return Math.min(c.email, 2) + Math.min(c.call, 2) + Math.min(c.visit, 1); }
 function t221DayRows(rows, rep, iso) { return rows.filter(r => r.logged_on === iso && suSameRep(r.rep, rep)); }
@@ -12017,6 +12042,7 @@ function t221Render() {
   const dayName = pdDayName(today);
   let banner;
   if (today < PD_START) banner = '';
+  else if (koalaHoliday(today)) banner = `<div class="t221-banner good">Closed today for ${koalaHoliday(today)} — nothing is required and it doesn’t count against anyone.${x.full ? ' (A full day still earns the bonus.)' : ''}</div>`;
   else if (x.required) banner = x.full
     ? `<div class="t221-banner good">${dayName} is done ✓ — 2-2-1 and 3 follow-ups${x.extra ? ` · ${x.extra} extra toward bonus` : ''}</div>`
     : `<div class="t221-banner todo">${dayName} is a required day. ${isMe ? 'Still to do' : 'Still to do for ' + first}: ${left.join(' · ')}.</div>`;
@@ -12028,7 +12054,8 @@ function t221Render() {
     const lbl = `${pdDayName(d)} ${suShort(d)}`;
     const na = d > today || d < PD_START;
     const cls = na ? 'na' : y.full ? 'full' : req && d < today ? 'short' : '';
-    return `<div class="t221-day ${cls}${d === today ? ' today' : ''}${req ? '' : ' opt'}" title="${req ? 'Required' : 'Bonus day'} · 2-2-1 ${y.credit221}/5 · follow-ups ${y.fu}/3${y.extra ? ` · ${y.extra} extra` : ''}">${lbl}<b>${na ? '—' : y.total + '/8'}</b><i>${req ? 'required' : 'bonus'}</i></div>`;
+    const hol = koalaHoliday(d);
+    return `<div class="t221-day ${cls}${d === today ? ' today' : ''}${req ? '' : ' opt'}" title="${hol ? 'Closed — ' + hol : req ? 'Required' : 'Bonus day'} · 2-2-1 ${y.credit221}/5 · follow-ups ${y.fu}/3${y.extra ? ` · ${y.extra} extra` : ''}">${lbl}<b>${na ? '—' : y.total + '/8'}</b><i>${hol ? 'closed' : req ? 'required' : 'bonus'}</i></div>`;
   }).join('');
   const bonusChip = `<span class="t221-bonus${bonus.pts ? ' on' : ''}" title="Last 7 days: ${bonus.fullDays} full bonus day${bonus.fullDays === 1 ? '' : 's'} (+${PD_BONUS_FULL_DAY} each) and ${bonus.extra} extra activit${bonus.extra === 1 ? 'y' : 'ies'} (+1 per ${PD_BONUS_PER_EXTRA}; new contacts count double). Max +${PD_BONUS_MAX}, added on top of the health score.">⭐ ${bonus.pts ? '+' + bonus.pts + ' bonus' : 'No bonus yet'}</span>`;
   top.innerHTML = `<div class="t221-top"><div class="t221-who">${who}${bonusChip}</div>${btns}</div>
